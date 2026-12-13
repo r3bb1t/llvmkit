@@ -23,6 +23,11 @@
 //! seeding a `br_call` / `cond_br_call` branch — reuses these
 //! same markers.
 //!
+//! A block keeps its identity when its original parameter prefix changes.
+//! The existing typed IDs then refuse fresh resolution. Historical snapshots
+//! can still identify the block. Resolve the ID with its parameter marker
+//! explicitly erased to inspect or edit the current untyped prefix.
+//!
 //! The base trait is **sealed** — the set of parameter-shape markers is
 //! closed, not an extension point.
 
@@ -47,13 +52,17 @@ pub trait BlockParams: sealed::Sealed + Copy + 'static + core::fmt::Debug {}
 /// promise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BlockParamsDyn;
-impl sealed::Sealed for BlockParamsDyn {}
+impl sealed::Sealed for BlockParamsDyn {
+    const TYPED_ARITY: Option<u8> = None;
+}
 impl BlockParams for BlockParamsDyn {}
 
 // The unit tuple is the arity-0 typed inhabitant, mirroring
 // `FunctionParamList for ()` — a block that statically promises *no*
 // block-arguments, distinct from the erased `BlockParamsDyn`.
-impl sealed::Sealed for () {}
+impl sealed::Sealed for () {
+    const TYPED_ARITY: Option<u8> = Some(0);
+}
 impl BlockParams for () {}
 
 /// Seal + implement [`BlockParams`] for each parameter tuple that is also
@@ -69,6 +78,10 @@ macro_rules! impl_block_params_tuple {
         where
             $($param: FunctionParam + Copy + core::fmt::Debug,)+
         {
+            // Count the sealed tuple's own positions. These impls cover
+            // only the tuple arities that satisfy BlockParams.
+            const TYPED_ARITY: Option<u8> =
+                Some(0 $(+ { let _ = core::marker::PhantomData::<$param>; 1 })+);
         }
 
         impl<$($param),+> BlockParams for ($($param,)+)
@@ -98,8 +111,14 @@ impl_block_params_tuple!(A0, A1, A2, A3, A4, A5, A6, A7, A8, A9);
 impl_block_params_tuple!(A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10);
 impl_block_params_tuple!(A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11);
 
+pub(crate) fn typed_arity<Params: BlockParams>() -> Option<u8> {
+    <Params as sealed::Sealed>::TYPED_ARITY
+}
+
 mod sealed {
-    pub trait Sealed {}
+    pub trait Sealed {
+        const TYPED_ARITY: Option<u8>;
+    }
 }
 
 #[cfg(test)]

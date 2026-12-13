@@ -750,6 +750,10 @@ pub enum VerifierRule {
     /// `switch` condition is not integer-typed, or a case value type
     /// disagrees with the condition. Mirrors `Verifier::visitSwitchInst`.
     SwitchOperandTypeMismatch,
+    /// `Verifier::visitSwitchInst` requires each case to be a ConstantInt.
+    SwitchCaseNotIntegerConstant,
+    /// `Verifier::visitSwitchInst` requires unique case values.
+    DuplicateSwitchCase,
     /// `indirectbr` address operand is not a pointer. Mirrors
     /// `Verifier::visitIndirectBrInst`.
     IndirectBrNonPointerAddress,
@@ -1029,6 +1033,8 @@ impl fmt::Display for VerifierRule {
             }
             Self::AtomicRmwOperandTypeMismatch => "atomicrmw operand type does not match operation",
             Self::SwitchOperandTypeMismatch => "switch operand types disagree",
+            Self::SwitchCaseNotIntegerConstant => "switch case value is not a constant integer",
+            Self::DuplicateSwitchCase => "duplicate switch case value",
             Self::IndirectBrNonPointerAddress => "indirectbr address operand is not a pointer",
             Self::GlobalInitializerTypeMismatch => {
                 "global variable initializer type does not match value type"
@@ -2076,6 +2082,10 @@ pub enum IrError {
         block: String,
     },
 
+    /// Two cases in a checked switch share the same integer value.
+    #[error("Duplicate integer as switch case")]
+    DuplicateSwitchCase,
+
     /// [`crate::SsaBuilder::seal_block`] was called twice on the same
     /// block.
     #[error("SSA block {block:?} is already sealed")]
@@ -2149,6 +2159,10 @@ pub enum IrError {
     /// Detaching an instruction keeps its identity live.
     #[error("IR value has been erased")]
     ErasedValueId,
+
+    /// The block remains live, but its original typed parameter list changed.
+    #[error("the block's typed parameter list has been retired")]
+    RetiredBlockParameters,
 
     /// Retiring a definition with outstanding uses would leave dangling operands.
     #[error("instruction still has uses")]
@@ -2563,6 +2577,7 @@ impl IrError {
             // sequencing or by mixing handles between builders.
             Self::SsaUseOfUndefinedVariable { .. }
             | Self::SsaBranchToSealedBlock { .. }
+            | Self::DuplicateSwitchCase
             | Self::SsaBlockAlreadySealed { .. }
             | Self::SsaBlockAlreadyFilled { .. }
             | Self::SsaUnfilledBlock { .. }
@@ -2578,6 +2593,7 @@ impl IrError {
             Self::InstructionHasNoParent
             | Self::InstructionStillUsed
             | Self::ErasedValueId
+            | Self::RetiredBlockParameters
             | Self::ValueIdKindMismatch
             | Self::UnresolvedForwardReference
             | Self::OperandIndexOverflow => Blame::UsageError,

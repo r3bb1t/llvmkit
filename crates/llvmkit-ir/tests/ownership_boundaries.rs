@@ -1,7 +1,8 @@
 //! Admission and verification at the M5 ownership boundary.
 
 use llvmkit_ir::{
-    BuilderError, IntValue, IrBuilder, IrError, IrResult, Linkage, MetadataKind, Module, NoFolder,
+    BlockError, BuilderError, IntValue, IrBuilder, IrError, IrResult, Linkage, MetadataKind,
+    Module, NoFolder,
 };
 
 /// LLVM unittests/IR/VerifierTest.cpp, VerifierTest.CrossFunctionRef.
@@ -321,19 +322,22 @@ fn foreign_argument_on_phi_edge() -> IrResult<()> {
         .globals()
         .add_function_dyn("second", signature, Linkage::External)?;
     let input = IntValue::<i32, _>::try_from(ir.resolve(first)?.param(0)?.as_erased())?;
-    let entry = ir.resolve(second)?.append_basic_block(&mut key, "entry")?;
-    let (join, params) = IrBuilder::new_for::<llvmkit_ir::Dyn>(&mut key).append_block_with_params(
-        ir.resolve(second)?,
-        &[ty.as_type()],
-        "join",
-    )?;
+    let second = ir.resolve(second)?;
+    let entry = second.append_basic_block(&mut key, "entry")?;
+    let entry_id = entry.id();
+    let join = second.append_basic_block(&mut key, "join")?;
     let mut builder = IrBuilder::at_end(&mut key, entry)?;
     assert!(matches!(
         builder.with_position(|position| position.available_value(input.id()).map(|_| ())),
         Err(IrError::Builder(BuilderError::OperandUnavailable))
     ));
-    builder.br_with_args(join.id(), &[input.as_erased()])?;
-    IrBuilder::at_end(&mut key, join)?.ret(params[0])?;
+    builder.br(join.id())?;
+    // The parser bridge can construct unverified IR for the verifier. The
+    // block-argument builder now refuses this operand before publication.
+    let builder = IrBuilder::at_end(&mut key, join)?;
+    let phi = builder.int_phi_dyn(ty.as_dyn(), "incoming")?;
+    builder.phi_add_incoming_from_value(phi, input, entry_id)?;
+    builder.ret(ir.resolve(phi)?.as_int_value())?;
     assert!(matches!(
         module.verify_borrowed(),
         Err(IrError::VerifierFailure {
@@ -640,4 +644,78 @@ fn erased_return_categories_preserve_exact_signature() -> IrResult<()> {
     assert!(!integer.as_erased().has_uses()?);
     assert!(!float.as_erased().has_uses()?);
     Ok(())
+}
+
+/// LLVM's `Verifier::visitInstruction` checks local operands belong to the
+/// same function. The block-argument API must refuse a known contradiction
+/// before publishing any incoming PHI operands, including an earlier arm.
+#[test]
+fn seeded_edges_reject_known_foreign_function_membership_before_either_arm() -> IrResult<()> {
+    let mut module = Module::dynamic("seeded-edge-membership")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let g = key
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("g", Linkage::External)?;
+    let f = ir.resolve(f)?;
+    let g = ir.resolve(g)?;
+    let (param,) = f.params();
+    let (foreign_param,) = g.params();
+    let entry = f.append_basic_block(&mut key, "entry")?;
+    let entry_id = entry.id();
+    let blocks = IrBuilder::new_for::<i32>(&mut key);
+    let (local, _) = blocks.append_block_typed::<(i32,), _, _>(f.as_function(), "local")?;
+    let (foreign, _) = blocks.append_block_typed::<(i32,), _, _>(g.as_function(), "foreign")?;
+    let local_call = local.call((param,));
+    let foreign_call = foreign.call((param,));
+    let before = ir.to_string();
+
+    assert!(matches!(
+        IrBuilder::at_end(&mut key, entry)?.cond_br_call(true, local_call, foreign_call),
+        Err(IrError::Block(BlockError::BlockNotInFunction))
+    ));
+    assert_eq!(ir.to_string(), before);
+    assert!(!param.as_erased().has_uses()?);
+
+    let builder = IrBuilder::new_for::<i32>(&mut key).position_at_end_dyn(entry_id)?;
+    assert!(matches!(
+        builder.br_with_args(local.id(), &[foreign_param.as_erased()]),
+        Err(IrError::Block(BlockError::BlockNotInFunction))
+    ));
+    assert_eq!(ir.to_string(), before);
+    assert!(!foreign_param.as_erased().has_uses()?);
+    Ok(())
+}
+
+/// LLVM's LLParser uses placeholders which may become local operands after
+/// construction. A seeded edge can publish a pending value without
+/// establishing verified membership or availability.
+#[test]
+fn seeded_edges_keep_ordinary_forward_values_until_resolution() -> IrResult<()> {
+    let mut module = Module::dynamic("seeded-edge-forward")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let f = ir.resolve(f)?;
+    let (param,) = f.params();
+    let entry = f.append_basic_block(&mut key, "entry")?;
+    let (target, (phi,)) = IrBuilder::new_for::<i32>(&mut key)
+        .append_block_typed::<(i32,), _, _>(f.as_function(), "target")?;
+    let pending = key
+        .constants()
+        .forward_ref_value_placeholder(ir.i32_type().as_type())?;
+
+    IrBuilder::at_end(&mut key, entry)?.br_with_args(target.id(), &[pending.as_value()])?;
+    IrBuilder::at_end(&mut key, target)?.ret(phi)?;
+    assert!(matches!(
+        ir.verify_borrowed(),
+        Err(IrError::UnresolvedForwardReference)
+    ));
+    pending.replace_all_uses_with(&mut key, param.as_erased())?;
+    module.verify().map(|_| ())
 }

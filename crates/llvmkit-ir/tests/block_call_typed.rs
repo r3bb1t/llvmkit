@@ -224,3 +224,118 @@ fn erased_build_br_with_args_still_works() -> Result<(), IrError> {
     module.verify()?;
     Ok(())
 }
+
+/// llvmkit-specific. LLVM Instruction::eraseFromParent leaves the containing
+/// block alive. Erasing a head PHI must also expire llvmkit's typed block
+/// parameter interpretation and any call prepared with it.
+#[test]
+fn erased_head_phi_retires_typed_block_id_and_call() -> Result<(), IrError> {
+    use llvmkit_ir::{
+        Analyses, BodyEditor, Dyn, DynBrand, FunctionView, InstructionView, Module,
+        inspect_then_patch, run_function_pass,
+    };
+
+    let mut module = Module::dynamic("typed-block-retirement")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let f = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?
+        .as_function()
+        .as_dyn();
+    let function = ir.resolve(f)?;
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let builder = IrBuilder::new_for::<Dyn>(&mut layout);
+    let (head, (phi,)) = builder.append_block_typed::<(i32,), _, _>(function, "head")?;
+    let typed = head.id();
+    let saved_call = head.call((7_i32,));
+    builder
+        .try_position_at_end(entry)?
+        .br_call(head.call((0_i32,)))?;
+    IrBuilder::at_end(&mut layout, head)?.ret_void()?;
+    assert_eq!(ir.resolve(typed)?.id(), typed);
+    let phi = phi.as_erased().id();
+    let pass = inspect_then_patch(
+        move |_: FunctionView<'_, DynBrand>| Some(phi),
+        |editor: &mut BodyEditor<'_, DynBrand>, phi| {
+            let view = InstructionView::try_from(editor.module().resolve(phi)?)?;
+            let dead = view.as_non_terminator().expect("head PHI");
+            editor.erase(&dead)
+        },
+    );
+    let mut output = run_function_pass(pass, module.verify()?, f, &mut Analyses::new())?;
+    let mut layout = output.layout_token();
+    let ir = layout.module();
+    assert!(matches!(
+        ir.resolve(typed),
+        Err(IrError::RetiredBlockParameters)
+    ));
+    let erased = typed.as_dyn();
+    assert_eq!(ir.resolve(erased)?.id(), erased);
+
+    let function = ir.resolve(f)?;
+    let orphan_edge = function.append_basic_block(&mut layout, "retry")?;
+    let retry = orphan_edge.id();
+    assert!(matches!(
+        IrBuilder::at_end(&mut layout, orphan_edge)?.br_call(saved_call),
+        Err(IrError::RetiredBlockParameters)
+    ));
+    let retry = function.basic_block_for_construction(ir, ir.resolve(retry)?.to_erased())?;
+    IrBuilder::at_end(&mut layout, retry)?.br(erased)?;
+    output.verify()?;
+    Ok(())
+}
+
+/// llvmkit-specific. IRBuilderBase::CreatePHI can insert a head PHI after
+/// ordinary body instructions have been built. This retires a typed empty
+/// tuple while keeping the original manual incoming policy.
+#[test]
+fn typed_empty_parameters_retire_without_adding_automatic_incomings() -> Result<(), IrError> {
+    use llvmkit_ir::{
+        Analyses, BodyEditor, DynBrand, FunctionView, InstructionView, Module, NoFolder,
+        inspect_then_patch, run_function_pass,
+    };
+
+    let mut module = Module::dynamic("typed-empty-retirement")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let f = layout
+        .globals()
+        .add_typed_function::<(), (i32,), _>("f", Linkage::External)?
+        .as_function()
+        .as_dyn();
+    let function = ir.resolve(f)?;
+    let input: IntValue<'_, i32, _> = function.param(0)?.try_into()?;
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let predecessor = entry.id();
+    let builder = IrBuilder::with_folder(&mut layout, NoFolder);
+    let (head, ()) = builder.append_block_typed::<(), _, _>(function, "head")?;
+    let typed = head.id();
+    let builder = builder.try_position_at_end(head)?;
+    builder.int_add::<i32, _, _, _>(input, 1_i32, "ordinary")?;
+    assert_eq!(ir.resolve(typed)?.id(), typed);
+    let phi = builder.int_phi_dyn(ir.i32_type().as_dyn(), "manual")?;
+    let phi = builder.resolve(phi)?.to_erased();
+    builder.phi_add_incoming_from_value(phi, ir.i32_type().const_int(9_i32), predecessor)?;
+    builder.ret_void()?;
+    assert!(matches!(
+        ir.resolve(typed),
+        Err(IrError::RetiredBlockParameters)
+    ));
+    IrBuilder::at_end(&mut layout, entry)?.br(typed.as_dyn())?;
+    let phi = phi.id();
+    let pass = inspect_then_patch(
+        move |_: FunctionView<'_, DynBrand>| Some(phi),
+        |editor: &mut BodyEditor<'_, DynBrand>, phi| {
+            let view = InstructionView::try_from(editor.module().resolve(phi)?)?;
+            let dead = view.as_non_terminator().expect("manual PHI");
+            editor.erase(&dead)
+        },
+    );
+    let restored = run_function_pass(pass, module.verify()?, f, &mut Analyses::new())?.verify()?;
+    assert!(matches!(
+        restored.resolve(typed),
+        Err(IrError::RetiredBlockParameters)
+    ));
+    Ok(())
+}

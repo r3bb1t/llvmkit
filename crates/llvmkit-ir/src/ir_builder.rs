@@ -42,16 +42,17 @@ pub mod folder;
 pub mod no_folder;
 
 use crate::Branded;
-use crate::CrateOnly;
 use crate::layout_token::ConstantPublication;
+use crate::slot_hash::SlotSet;
+use crate::{CrateOnly, IntoIrResult};
 use core::marker::PhantomData;
 use core::num::NonZeroU32;
 
 use super::array_len::ArrayLen;
 use super::atomicrmw_binop::AtomicRmwBinOp;
 use super::basic_block::{
-    BasicBlock, BasicBlockLabel, BlockCall, IntoBasicBlockLabel, block_parameter_phis,
-    require_no_block_parameters,
+    BasicBlock, BasicBlockLabel, BlockCall, IntoBasicBlockLabel, ParameterState,
+    block_parameter_phis, require_no_block_parameters,
 };
 use super::block_params::{BlockParams, BlockParamsDyn};
 use super::block_state::{Terminated, Unterminated};
@@ -59,14 +60,14 @@ use super::calling_conv::CallingConv;
 use super::capability::{Capability, Mutable, ReadOnly};
 use super::cmp_predicate::CmpPredicate;
 use super::cmp_predicate::{FloatPredicate, IntPredicate};
-use super::constant::{Constant, ConstantExprFlags, ConstantExprOpcode};
+use super::constant::{Constant, ConstantData, ConstantExprFlags, ConstantExprOpcode};
 use super::constant_fold;
-use super::constants::ConstantExprOptions;
+use super::constants::{ConstantExprOptions, ConstantIntValue};
 use super::derived_types::{FloatType, FunctionType, IntType, PointerType, StructType};
 use super::element::{ElemDyn, StaticVecElem, VecElem, WrapWitness};
 use super::error::{
-    AggregateInstruction, ArithmeticFamily, BlockError, BuilderError, IrError, IrResult,
-    OperandCheck, PhiInsertionError, TypeKindLabel,
+    AggregateInstruction, ArithmeticFamily, BlockError, BuilderError, ConstantError, IrError,
+    IrResult, OperandCheck, PhiInsertionError, TypeKindLabel,
 };
 use super::float_kind::{Bfloat, Fp128, Half, PpcFp128, StaticFloatKind, X86Fp80};
 use super::float_kind::{FloatDyn, FloatKind, FloatWiderThan, IntoFloatValue};
@@ -107,7 +108,7 @@ use super::instructions::{
     InvokeInst, LandingPadInst, ShuffleVectorInst, StoreInst, SwitchInst,
 };
 use super::int_width::WiderThan;
-use super::int_width::{IntDyn, IntWidth, IntoIntValue, StaticIntWidth};
+use super::int_width::{IntDyn, IntWidth, IntoConstantInt, IntoIntValue, StaticIntWidth};
 use super::intrinsic_inst::IntrinsicInst;
 use super::intrinsics::{BinaryIntrinsic, IntrinsicDescriptor, IntrinsicId};
 use super::ir_builder::constant_folder::ConstantFolder;
@@ -247,12 +248,12 @@ pub type TerminatedBlockSwitchTypedClosed<'ctx, R, W, B> = (
 );
 
 /// One `switch` case edge after the block-argument switch builders have
-/// lowered it: the erased case value, its resolved target label, and the block
-/// arguments that edge carries into the target's parameters. Crate-internal —
+/// lowered it: the admitted integer constant slot, its resolved target label,
+/// and the block arguments carried into the target's parameters. Crate-internal —
 /// the shared seeding tail's working shape, named so the signature stays
 /// readable.
 type LoweredSwitchCase<'ctx, 'args, R, B> = (
-    Value<'ctx, B>,
+    ValueSlot,
     BasicBlockLabel<'ctx, R, B>,
     &'args [Value<'ctx, B>],
 );
@@ -1776,6 +1777,20 @@ where
         Name: Into<String>,
         S: Repositionable,
     {
+        self.append_block_with_parameter_state(function, param_types, name, None)
+    }
+
+    fn append_block_with_parameter_state<Name, C: Capability, TypeCapability: Capability>(
+        &self,
+        function: FunctionValue<'ctx, R, B, C>,
+        param_types: &[Type<'ctx, B, TypeCapability>],
+        name: Name,
+        typed_arity: Option<u8>,
+    ) -> IrResult<BlockWithParams<'ctx, R, B>>
+    where
+        Name: Into<String>,
+        S: Repositionable,
+    {
         // Boundary: the caller's function and parameter types, admitted
         // before the block is appended; the function is re-minted at the
         // builder's reference, so one of either capability names it.
@@ -1796,7 +1811,13 @@ where
         for ty in param_slots {
             params.push(self.make_phi_in_block(&edit, bb_id, ty));
         }
-        bb.set_parameter_count(&edit, params.len());
+        bb.set_parameters(
+            &edit,
+            typed_arity.map_or_else(
+                || ParameterState::for_erased_count(params.len()),
+                ParameterState::Typed,
+            ),
+        );
         edit.complete();
         Ok((bb, params))
     }
@@ -1864,7 +1885,7 @@ where
                 PhiPlacement::AfterPhis,
             ));
         }
-        bb.set_parameter_count(&edit, out.len());
+        bb.set_parameters(&edit, ParameterState::for_erased_count(out.len()));
         edit.complete();
         Ok((bb, out))
     }
@@ -1928,7 +1949,12 @@ where
         let mut types =
             crate::SignatureTypes::new(self.mutable_ref(), self.publication_authority())?;
         let param_types = Params::ir_types(&mut types)?;
-        let (bb, phi_values) = self.append_block_with_params(function, &param_types, name)?;
+        let (bb, phi_values) = self.append_block_with_parameter_state(
+            function,
+            &param_types,
+            name,
+            crate::block_params::typed_arity::<Params>(),
+        )?;
         // One head-phi per `ir_types` entry was built in order, so the
         // per-position `values_from_phi_values` wraps cannot mistype; the
         // capability token is minted here exactly as `TypedFunctionValue`
@@ -9563,8 +9589,11 @@ where
         ])
     }
 
-    /// Targets and arguments have passed owner and liveness admission.
-    /// The leading PHIs may have changed since a stored BlockCall was made.
+    /// Targets and arguments have passed module and liveness admission.
+    /// The leading PHIs and their block's membership may have changed since
+    /// a stored BlockCall was made. Refuse conflicting known memberships
+    /// before writing PHI operands. Ordinary construction can still use
+    /// pending references and definitions whose placement is incomplete.
     fn admit_edge<'args>(
         &self,
         target: BasicBlockLabel<'ctx, R, B>,
@@ -9579,7 +9608,29 @@ where
                 got: args.len(),
             });
         }
+        let function = if params.is_empty() {
+            None
+        } else {
+            // The positioned writer keeps the insertion block live and its
+            // placement stable. An ordinary builder can position at an
+            // orphan, so only a known contradiction is rejected here.
+            let source = self.insert_block().parent_id();
+            let destination = target.to_erased().local_parent_function_id();
+            if let (Some(source), Some(destination)) = (source, destination)
+                && source != destination
+            {
+                return Err(BlockError::BlockNotInFunction.into());
+            }
+            source.or(destination)
+        };
         for (phi, arg) in params.iter().zip(args) {
+            if let Some(function) = function
+                && arg
+                    .local_parent_function_id()
+                    .is_some_and(|parent| parent != function)
+            {
+                return Err(BlockError::BlockNotInFunction.into());
+            }
             let expected = phi.ty;
             if arg.ty().slot_trusting_same_module() != expected {
                 return Err(IrError::TypeIdentityMismatch {
@@ -9825,9 +9876,11 @@ where
     /// Typed member of the pair, so it takes the unsuffixed name and its erased
     /// sibling is
     /// [`switch_dyn_with_args`](Self::switch_dyn_with_args): the
-    /// condition width `W` is inferred from `cond` and every case value shares
-    /// it, so a wrong-width case is a *compile* error exactly as in
-    /// [`switch`](Self::switch).
+    /// condition width `W` is inferred from `cond`. A statically typed case
+    /// must be an integer constant of that width or a literal that lifts to
+    /// one. With `IntDyn`, the builder admits the exact width at runtime.
+    /// Two cases with the same integer value are rejected even if their
+    /// destinations agree ([`IrError::DuplicateSwitchCase`]).
     ///
     /// Consumes `self`; every target may be in any termination state.
     pub fn switch_with_args<'args, W, C, DefaultTarget, Cases, CaseValue, CaseTarget, Name>(
@@ -9844,20 +9897,28 @@ where
         Name: AsRef<str>,
         DefaultTarget: IntoBasicBlockLabel<'ctx, R, B>,
         Cases: IntoIterator<Item = (CaseValue, CaseTarget, &'args [Value<'ctx, B>])>,
-        CaseValue: IntoIntValue<'ctx, W, B>,
+        CaseValue: IntoConstantInt<'ctx, W, B>,
+        Result<ConstantIntValue<'ctx, W, B>, CaseValue::Error>:
+            IntoIrResult<ConstantIntValue<'ctx, W, B>>,
         CaseTarget: IntoBasicBlockLabel<'ctx, R, B>,
     {
         let module_ref = self.mutable_ref();
-        let cond_id = cond.into_int_value(module_ref)?.slot_trusting_same_module();
+        let cond = cond.into_int_value(module_ref)?;
+        let cond_ty = cond.ty();
         let lowered = cases
             .into_iter()
             .map(|(case_value, case_target, case_args)| {
-                let value = IsValue::as_erased(case_value.into_int_value(module_ref)?);
+                let case = case_value.into_constant_int(cond_ty).into_ir_result()?;
+                // This conversion is open to downstream implementations.
+                let value = case.slot_in(module_ref.id())?;
+                if W::static_bits().is_none() {
+                    cond_ty.as_type().require_match(case.ty().as_type())?;
+                }
                 let target = case_target.into_basic_block_label(module_ref)?;
                 Ok((value, target, case_args))
             })
             .collect::<IrResult<Vec<_>>>()?;
-        self.switch_over_seeded_edges(cond_id, default, lowered, name)
+        self.switch_over_seeded_edges(cond.slot_trusting_same_module(), default, lowered, name)
     }
 
     /// Produce a width-ERASED `switch` whose default edge and every case edge
@@ -9866,10 +9927,9 @@ where
     /// the edge/argument contract, which is identical.
     ///
     /// `cond` and each case value are bound by [`IntoErasedValue`], so the
-    /// condition's width is not pinned and each case value's width is checked
-    /// against it at *runtime* ([`IrError::TypeMismatch`]), exactly as
-    /// [`switch_dyn`](Self::switch_dyn) + [`SwitchInst::add_case`]
-    /// do. Prefer the typed form where the width is statically known.
+    /// builder checks that the condition is a scalar integer and each case is
+    /// an integer constant of exactly that type. Prefer the typed form where
+    /// the width is statically known.
     pub fn switch_dyn_with_args<'args, C, DefaultTarget, Cases, CaseValue, CaseTarget, Name>(
         self,
         cond: C,
@@ -9887,18 +9947,40 @@ where
         CaseTarget: IntoBasicBlockLabel<'ctx, R, B>,
     {
         let module_ref = self.mutable_ref();
-        let cond_id = cond
-            .into_erased_value(module_ref)?
-            .slot_trusting_same_module();
+        let cond = cond.into_erased_value(module_ref)?;
+        let cond_ty = cond.ty();
+        if cond_ty.data().as_integer().is_none() {
+            return Err(IrError::TypeMismatch {
+                expected: TypeKindLabel::Integer,
+                got: cond_ty.kind_label(),
+            });
+        }
         let lowered = cases
             .into_iter()
             .map(|(case_value, case_target, case_args)| {
                 let value = case_value.into_erased_value(module_ref)?;
+                if !matches!(
+                    &value.data().kind,
+                    ValueKindData::Constant(ConstantData::Int(_))
+                ) {
+                    return Err(ConstantError::NotAnIntegerConstant.into());
+                }
+                if value.ty().slot_trusting_same_module() != cond_ty.slot_trusting_same_module() {
+                    return Err(IrError::TypeMismatch {
+                        expected: cond_ty.kind_label(),
+                        got: value.ty().kind_label(),
+                    });
+                }
                 let target = case_target.into_basic_block_label(module_ref)?;
-                Ok((value, target, case_args))
+                Ok((value.slot_trusting_same_module(), target, case_args))
             })
             .collect::<IrResult<Vec<_>>>()?;
-        self.switch_over_seeded_edges::<IntDyn, _, _>(cond_id, default, lowered, name)
+        self.switch_over_seeded_edges::<IntDyn, _, _>(
+            cond.slot_trusting_same_module(),
+            default,
+            lowered,
+            name,
+        )
     }
 
     /// Seed every edge of a `switch` and then emit it, cases included.
@@ -9908,8 +9990,8 @@ where
     /// which differ only in how they lower the condition and the case values.
     /// The default edge is seeded first, then each case in order; the
     /// terminator is emitted only once every edge's arguments have been
-    /// accepted. Validate all case widths and independent operand identities
-    /// up front and link the complete switch in a single publication.
+    /// accepted. The condition, case values and widths are already admitted.
+    /// Check for duplicate cases before seeding, then link the complete switch.
     fn switch_over_seeded_edges<'args, W, DefaultTarget, Name>(
         self,
         cond_id: ValueSlot,
@@ -9928,25 +10010,23 @@ where
         let default_target = default_target.into_basic_block_label(module_ref)?;
         // Preserve the name conversion before any publication. Switch is void.
         let _ = name.as_ref();
-        let cond_ty = module_ref.live_value_data(cond_id)?.ty;
         let mut payload = SwitchInstData::new(cond_id, default_target.slot_trusting_same_module());
         for argument in default_args {
             argument.slot_in(self.module.id())?;
         }
         crate::instr_types::HungOffOperands::Switch.require_room(0, cases.len())?;
         payload.cases.get_mut().reserve(cases.len());
+        let mut seen = SlotSet::default();
         for (value, target, args) in &cases {
             for argument in *args {
                 argument.slot_in(self.module.id())?;
             }
-            if value.ty().slot_trusting_same_module() != cond_ty {
-                return Err(IrError::TypeMismatch {
-                    expected: Type::new(cond_ty, module_ref).kind_label(),
-                    got: value.ty().kind_label(),
-                });
+            // Each exact integer constant has one canonical slot in the owner.
+            if !seen.insert(*value) {
+                return Err(IrError::DuplicateSwitchCase);
             }
             payload.cases.get_mut().push((
-                crate::publication_cell::PublicationCell::new(value.slot_trusting_same_module()),
+                crate::publication_cell::PublicationCell::new(*value),
                 target.slot_trusting_same_module(),
             ));
         }

@@ -66,6 +66,36 @@ enum BlockPlacementState {
     Erased,
 }
 
+/// How this block admits branch arguments. Only the typed constructor
+/// establishes an ordered parameter prefix. Retiring that prefix keeps the
+/// block's identity and its original branch-argument policy.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(super) enum ParameterState {
+    Manual,
+    Arguments,
+    Typed(u8),
+    RetiredTyped { seeds_arguments: bool },
+}
+
+impl ParameterState {
+    pub(super) fn for_erased_count(count: usize) -> Self {
+        if count == 0 {
+            Self::Manual
+        } else {
+            Self::Arguments
+        }
+    }
+
+    fn seeds_arguments(self) -> bool {
+        match self {
+            Self::Manual => false,
+            Self::Arguments => true,
+            Self::Typed(arity) => arity != 0,
+            Self::RetiredTyped { seeds_arguments } => seeds_arguments,
+        }
+    }
+}
+
 /// Lifetime-free payload stored under
 /// [`ValueKindData::BasicBlock`](crate::value::ValueKindData::BasicBlock).
 #[derive(Debug)]
@@ -79,22 +109,7 @@ pub(super) struct BasicBlockData {
     /// upstream's `InstList` is an intrusive list: inserting next to an
     /// instruction and erasing one are constant time.
     pub(super) instructions: crate::publication_cell::PublicationStorage<KeyedList<ValueSlot>>,
-    /// How many **block parameters** this block was created with, in the
-    /// Swift-SIL / MLIR sense: the count declared by
-    /// [`IrBuilder::append_block_with_params`](crate::IrBuilder::append_block_with_params),
-    /// its naming twin, or the typed
-    /// [`append_block_typed`](crate::IrBuilder::append_block_typed). Zero for
-    /// every other block — a plain `append_basic_block`, a parsed `.ll` block,
-    /// an auto-SSA block, a pass-created block — even when such a block
-    /// carries leading phis, because those phis are seeded through their own
-    /// checked paths rather than by branch arguments.
-    ///
-    /// This is *not* the parameter list; the parameters themselves are the
-    /// block's leading head-phis (see
-    /// [`block_parameter_phis`]). It is the one-`Cell` fact that lets
-    /// [`require_no_block_parameters`] leave the hot path — every branch to a
-    /// param-less block — without touching the instruction list.
-    pub(super) parameter_count: crate::publication_cell::PublicationCell<usize>,
+    parameters: crate::publication_cell::PublicationCell<ParameterState>,
 }
 
 impl BasicBlockData {
@@ -118,6 +133,37 @@ impl BasicBlockData {
         matches!(self.placement.get(), BlockPlacementState::Erased)
     }
 
+    #[inline]
+    pub(super) fn admit_parameters<Params: BlockParams>(&self) -> IrResult<()> {
+        // The sealed constructor issues only this block's original schema.
+        // Admission needs liveness of that interpretation, not a second
+        // comparison of the declared arity or LLVM types.
+        if crate::block_params::typed_arity::<Params>().is_some()
+            && !matches!(self.parameters.get(), ParameterState::Typed(_))
+        {
+            return Err(IrError::RetiredBlockParameters);
+        }
+        Ok(())
+    }
+
+    fn typed_parameter_count(&self) -> Option<usize> {
+        match self.parameters.get() {
+            ParameterState::Typed(count) => Some(usize::from(count)),
+            _ => None,
+        }
+    }
+
+    fn retire_parameters(&self, edit: &PendingSemanticEdit<'_>) {
+        if let ParameterState::Typed(arity) = self.parameters.get() {
+            self.parameters.set(
+                edit,
+                ParameterState::RetiredTyped {
+                    seeds_arguments: arity != 0,
+                },
+            );
+        }
+    }
+
     /// Construct an empty block, optionally already attached to a
     /// parent function.
     pub(super) fn new(parent: Option<ValueSlot>) -> Self {
@@ -127,7 +173,7 @@ impl BasicBlockData {
                 parent.map_or(BlockPlacementState::Orphan, BlockPlacementState::Attached),
             ),
             instructions: crate::publication_cell::PublicationStorage::new(KeyedList::new()),
-            parameter_count: crate::publication_cell::PublicationCell::new(0),
+            parameters: crate::publication_cell::PublicationCell::new(ParameterState::Manual),
         }
     }
 }
@@ -627,6 +673,9 @@ where
     /// lowering failure is deferred into the returned [`BlockCall`] and surfaces
     /// when the branch builder consumes it.
     ///
+    /// The prepared call rechecks the typed parameter interpretation when the
+    /// builder admits it, since the prefix can change after lowering.
+    ///
     /// The label must [`CanMutate`]: lowering admits the arguments into the
     /// label's module, which is authoring an edge, not reading one.
     #[inline]
@@ -694,8 +743,8 @@ impl<R: ReturnMarker, B: ModuleBrand, Params: BlockParams> BlockCall<R, B, Param
     /// any of them, even if the receiving module shares its brand. A saved
     /// edge may also outlive one of its arguments.
     pub(super) fn admit(self, module: ModuleRef<'_, B>) -> IrResult<AdmittedBlockCall<'_, R, B>> {
+        let target = self.target.resolve_checked(module)?.erase_params();
         let arguments = self.lowered?;
-        let target = self.target.erase_params().resolve_checked(module)?;
         let args = arguments
             .iter()
             .map(|&slot| {
@@ -1244,6 +1293,23 @@ impl<
         }
     }
 
+    /// Whether a list write changes the declared prefix. The block may
+    /// contain an ordinary instruction followed by a PHI during construction.
+    /// Search only the established typed prefix and its immediate boundary.
+    fn alters_parameter_prefix(
+        data: &BasicBlockData,
+        list: &KeyedList<ValueSlot>,
+        anchor: ValueSlot,
+        boundary_is_phi: impl FnOnce() -> bool,
+    ) -> bool {
+        let Some(count) = data.typed_parameter_count() else {
+            return false;
+        };
+        let mut members = list.iter();
+        members.by_ref().take(count).any(|member| member == anchor)
+            || (members.next() == Some(anchor) && boundary_is_phi())
+    }
+
     /// Append an instruction under the same guard as its use-list updates.
     pub(super) fn append_instruction(&self, edit: &PendingSemanticEdit<'_>, instr: ValueSlot)
     where
@@ -1253,6 +1319,9 @@ impl<
         let mut list = data.instructions.write(edit);
         if data.placement_observed.get() {
             self.invalidate_adjacent(list.last());
+        }
+        if data.typed_parameter_count() == Some(list.len()) && is_phi(edit, instr) {
+            data.retire_parameters(edit);
         }
         list.push_back(instr);
     }
@@ -1273,9 +1342,17 @@ impl<
     where
         C: CanMutate,
     {
-        let mut list = edit.block(self.id).instructions.write(edit);
+        let data = edit.block(self.id);
+        let mut list = data.instructions.write(edit);
+        let affects_parameters = Self::alters_parameter_prefix(data, &list, instr, || {
+            list.next(instr).is_some_and(|next| is_phi(edit, next))
+        });
         self.invalidate_neighbours(&list, instr);
-        list.remove(instr)
+        let removed = list.remove(instr);
+        if removed && affects_parameters {
+            data.retire_parameters(edit);
+        }
+        removed
     }
 
     /// Insert `instr` immediately before `before` in this block's
@@ -1294,8 +1371,14 @@ impl<
     where
         C: CanMutate,
     {
-        let mut list = edit.block(self.id).instructions.write(edit);
+        let data = edit.block(self.id);
+        let mut list = data.instructions.write(edit);
+        let affects_parameters =
+            Self::alters_parameter_prefix(data, &list, before, || is_phi(edit, instr));
         if list.insert_before(before, instr) {
+            if affects_parameters {
+                data.retire_parameters(edit);
+            }
             self.invalidate_neighbours(&list, instr);
             Ok(())
         } else {
@@ -1315,8 +1398,18 @@ impl<
     where
         C: CanMutate,
     {
-        let mut list = edit.block(self.id).instructions.write(edit);
+        let data = edit.block(self.id);
+        let mut list = data.instructions.write(edit);
+        let affects_parameters = data.typed_parameter_count().is_some_and(|count| {
+            list.iter()
+                .take(count)
+                .position(|slot| slot == after)
+                .is_some_and(|index| index + 1 < count || is_phi(edit, instr))
+        });
         if list.insert_after(after, instr) {
+            if affects_parameters {
+                data.retire_parameters(edit);
+            }
             self.invalidate_neighbours(&list, instr);
             Ok(())
         } else {
@@ -1338,7 +1431,9 @@ impl<
     ) where
         C: CanMutate,
     {
-        let mut list = edit.block(self.id).instructions.write(edit);
+        let data = edit.block(self.id);
+        data.retire_parameters(edit);
+        let mut list = data.instructions.write(edit);
         // The first instruction that is not a phi; the walk costs the
         // leading phis, as `getFirstNonPHI` does.
         let first_non_phi = list.iter().find(|iid| {
@@ -1362,7 +1457,9 @@ impl<
     where
         C: CanMutate,
     {
-        let mut instructions = edit.block(self.id).instructions.write(edit);
+        let data = edit.block(self.id);
+        data.retire_parameters(edit);
+        let mut instructions = data.instructions.write(edit);
         let first = instructions.iter().next();
         if let Some(first) = first {
             instructions.insert_before(first, id);
@@ -1372,23 +1469,20 @@ impl<
         }
     }
 
-    /// Record that this block was created with `count` **block parameters**.
-    /// Crate-internal: only the three block-parameter constructors
-    /// ([`IrBuilder::append_block_with_params`](crate::IrBuilder::append_block_with_params),
-    /// [`append_block_with_named_params`](crate::IrBuilder::append_block_with_named_params),
-    /// [`append_block_typed`](crate::IrBuilder::append_block_typed)) call it,
-    /// right after materialising that many head-phis.
-    ///
-    /// The count is what makes "is this a parameterised block?" a single
-    /// [`Cell`] read for [`require_no_block_parameters`], so an argument-less
-    /// branch to an ordinary block never walks an instruction list.
+    /// Record the declared branch-argument interpretation before completing
+    /// the same publication that linked the original head PHIs.
     #[inline]
-    pub(crate) fn set_parameter_count(&self, edit: &PendingSemanticEdit<'_>, count: usize)
+    pub(super) fn set_parameters(&self, edit: &PendingSemanticEdit<'_>, state: ParameterState)
     where
         C: CanMutate,
     {
-        edit.block(self.id).parameter_count.set(edit, count);
+        edit.block(self.id).parameters.set(edit, state);
     }
+}
+
+fn is_phi(edit: &PendingSemanticEdit<'_>, slot: ValueSlot) -> bool {
+    matches!(&edit.core().context().value_data(slot).kind,
+        ValueKindData::Instruction(inst) if matches!(inst.kind, InstructionKindData::Phi(_)))
 }
 
 impl PendingSemanticEdit<'_> {
@@ -1526,7 +1620,11 @@ pub(crate) fn require_no_block_parameters<'ctx, B: ModuleBrand>(
     module: ModuleRef<'ctx, B>,
     target: ValueSlot,
 ) -> IrResult<()> {
-    if block_data(module, target).parameter_count.get() == 0 {
+    if !block_data(module, target)
+        .parameters
+        .get()
+        .seeds_arguments()
+    {
         return Ok(());
     }
     // The parameters are the leading head-phis, not the recorded count: if a
@@ -1600,7 +1698,11 @@ impl<
         };
         let edit = key.publication_authority().begin_semantic_edit()?;
         let drained: Vec<ValueSlot> = {
-            let mut src = edit.block(self.id).instructions.write(&edit);
+            let data = edit.block(self.id);
+            if data.typed_parameter_count().is_some_and(|count| count != 0) {
+                data.retire_parameters(&edit);
+            }
+            let mut src = data.instructions.write(&edit);
             core::mem::take(&mut *src).to_vec()
         };
         if rehome_names && let Some(source_fn_id) = source_fn_id {
@@ -1610,7 +1712,13 @@ impl<
             }
         }
         {
-            let mut dst = edit.block(dest_id).instructions.write(&edit);
+            let data = edit.block(dest_id);
+            let mut dst = data.instructions.write(&edit);
+            if data.typed_parameter_count() == Some(dst.len())
+                && drained.first().is_some_and(|&first| is_phi(&edit, first))
+            {
+                data.retire_parameters(&edit);
+            }
             dest.invalidate_adjacent(dst.last());
             dst.extend(drained.iter().copied());
         }
@@ -1829,11 +1937,14 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
         let new_id = new_block.slot_trusting_same_module();
 
         // New->splice(New->end(), this, I, end());
-        let suffix: Vec<ValueSlot> = edit
-            .block(self.id)
-            .instructions
-            .write(&edit)
-            .split_off_from(split_point);
+        let suffix: Vec<ValueSlot> = {
+            let data = edit.block(self.id);
+            let mut source = data.instructions.write(&edit);
+            if Self::alters_parameter_prefix(data, &source, split_point, || false) {
+                data.retire_parameters(&edit);
+            }
+            source.split_off_from(split_point)
+        };
         edit.block(new_id)
             .instructions
             .write(&edit)
@@ -1957,6 +2068,13 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams, C: Capab
             .write(&edit)
             .take_before(split_point);
         if !prefix.is_empty() {
+            let data = edit.block(self.id);
+            if data
+                .typed_parameter_count()
+                .is_some_and(|arity| arity != 0 || split_point_is_phi)
+            {
+                data.retire_parameters(&edit);
+            }
             self.invalidate_adjacent(Some(split_point));
         }
         edit.block(new_id)

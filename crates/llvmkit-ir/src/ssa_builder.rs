@@ -1476,7 +1476,8 @@ where
     /// multiplicity").
     ///
     /// The shared width marker `W` catches static mismatches. Dynamic
-    /// width, owner and liveness checks apply to every lifted case.
+    /// width, owner and liveness checks apply to every lifted case. An
+    /// integer may name only one case, even if the destinations agree.
     pub fn switch<W, V, C, Cases>(
         &mut self,
         cond: V,
@@ -1492,18 +1493,24 @@ where
     {
         let default = self.admit_target(&default_dest)?;
         let cond = cond.into_int_value(self.module_ref())?;
-        let slot = cond.slot_in(self.cursor.module().id())?;
-        self.admit_definition(slot)?;
-        let mut payload = SwitchInstData::new(slot, default);
+        cond.as_erased()
+            .require_operand_owner(self.function.slot_trusting_same_module())?;
+        let cond_ty = cond.ty();
+        let mut payload = SwitchInstData::new(cond.slot_trusting_same_module(), default);
+        let mut seen = SlotSet::default();
         *payload.cases.get_mut() = cases
             .into_iter()
             .map(|(case_value, target)| {
                 let target = self.admit_target(&target)?;
-                let lifted = case_value.into_constant_int(cond.ty()).into_ir_result()?;
+                let lifted = case_value.into_constant_int(cond_ty).into_ir_result()?;
                 let value = lifted.slot_in(self.cursor.module().id())?;
-                cond.as_erased()
-                    .ty()
-                    .require_match(lifted.as_erased().ty())?;
+                if W::static_bits().is_none() {
+                    cond_ty.as_type().require_match(lifted.ty().as_type())?;
+                }
+                // Each live integer constant has one slot in its owner.
+                if !seen.insert(value) {
+                    return Err(IrError::DuplicateSwitchCase);
+                }
                 Ok((crate::publication_cell::PublicationCell::new(value), target))
             })
             .collect::<IrResult<Vec<_>>>()?;
@@ -2164,6 +2171,52 @@ mod tests {
             "expected a real phi, got:\n{text}"
         );
         Ok(())
+    }
+
+    /// llvmkit-specific checked publication around Verifier::visitSwitchInst,
+    /// llvm/lib/IR/Verifier.cpp. Duplicate constants cannot consume the
+    /// cursor or append predecessor records. Distinct cases can share targets.
+    #[test]
+    fn duplicate_switch_value_leaves_the_ssa_cursor_open() -> IrResult<()> {
+        let mut module = Module::dynamic("duplicate-case")?;
+        let mut layout = module.layout_token();
+        let ir = layout.module();
+        let id = layout
+            .globals()
+            .add_typed_function::<(), (), _>("f", Linkage::External)?
+            .as_function();
+        let function = ir.resolve(id)?;
+        let mut state = SsaState::for_function(ir, function)?;
+        let mut builder = SsaBuilder::for_function(&mut layout, function, &mut state)?;
+        let source = builder.create_block("entry")?;
+        let target = builder.create_block("join")?;
+        let source_slot = builder.admit_block(&source)?;
+        let target_slot = builder.admit_block(&target)?;
+        builder.switch_to_block(source)?;
+
+        let before = ir.to_string();
+        let revision = ir.as_view().analysis_revision();
+        assert!(matches!(
+            builder.switch(0_i32, target, [(1_i32, target), (1_i32, target)]),
+            Err(IrError::DuplicateSwitchCase)
+        ));
+        assert_eq!(builder.current_block()?.id(), source.id());
+        assert_eq!(ir.to_string(), before);
+        assert!(ir.as_view().matches_analysis_revision(revision));
+        assert_eq!(
+            builder.state.preds.get(&target_slot).map(Vec::as_slice),
+            Some([].as_slice())
+        );
+
+        builder.switch(0_i32, target, [(1_i32, target), (2_i32, target)])?;
+        assert_eq!(
+            builder.state.preds.get(&target_slot).map(Vec::as_slice),
+            Some([source_slot; 3].as_slice())
+        );
+        builder.switch_to_block(target)?;
+        builder.ret_void()?;
+        builder.finish()?;
+        module.verify().map(|_| ())
     }
 
     /// llvmkit-specific. IRBuilderBase::CreateCondBr can give one block

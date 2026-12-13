@@ -20,8 +20,8 @@
 //! that distinction.
 
 use llvmkit_ir::{
-    Dyn, IntPredicate, IntValue, IrBuilder, IrError, Linkage, PointerValue, SsaBuilder, SsaState,
-    module_new,
+    ConstantError, Dyn, IntPredicate, IntValue, IrBuilder, IrError, Linkage, PointerValue,
+    SsaBuilder, SsaState, VerifierRule, module_new,
 };
 
 // --------------------------------------------------------------------------
@@ -468,7 +468,7 @@ fn switch_with_args_authors_a_sil_style_loop() -> Result<(), IrError> {
                 m.resolve(next_acc)?.as_erased(),
             ][..],
         ),
-        [(10_i32, exit_label, &[loop_params[1]][..])],
+        [(i32_ty.const_int(10_i32), exit_label, &[loop_params[1]][..])],
         "",
     )?;
 
@@ -793,5 +793,106 @@ fn invoke_dyn_with_args_seeds_edges_and_checks_arity() -> Result<(), IrError> {
         text.contains("%np = phi i32 [ %0, %entry ]"),
         "the normal edge must seed its destination's parameter, got:\n{text}"
     );
+    Ok(())
+}
+
+/// Cases rejected by LLVM's `Verifier::visitSwitchInst` must be checked
+/// before the block-argument builder publishes any incoming PHI operand.
+#[test]
+fn invalid_closed_switch_does_not_seed_edges() -> Result<(), IrError> {
+    let mut module = module_new!("switch_preflight")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let i32_ty = m.i32_type();
+    let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
+    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let entry_id = entry.id();
+    let b = IrBuilder::new_for::<Dyn>(&mut key);
+    let (target, _) =
+        b.append_block_with_named_params(m.resolve(f)?, [(i32_ty.as_type(), "x")], "target")?;
+    let target_id = target.id();
+    let cond = m.resolve(f)?.param(0)?.as_erased();
+    let one = i32_ty.const_int(1_i32).as_erased();
+    let args = [one];
+    let before = format!("{m}");
+
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end_dyn(entry_id)?;
+    assert!(matches!(
+        b.switch_dyn_with_args(
+            cond,
+            (target_id, &args),
+            [(one, target_id, &args[..]), (one, target_id, &args[..])],
+            "",
+        ),
+        Err(IrError::DuplicateSwitchCase)
+    ));
+    assert_eq!(format!("{m}"), before);
+
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end_dyn(entry_id)?;
+    assert!(matches!(
+        b.switch_dyn_with_args(cond, (target_id, &args), [(cond, target_id, &args[..])], ""),
+        Err(IrError::Constant(ConstantError::NotAnIntegerConstant))
+    ));
+    assert_eq!(format!("{m}"), before);
+
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end_dyn(entry_id)?;
+    let non_integer = m.resolve(f)?.as_erased();
+    assert!(matches!(
+        b.switch_dyn_with_args(
+            non_integer,
+            (target_id, &args),
+            [(one, target_id, &args[..]); 0],
+            "",
+        ),
+        Err(IrError::TypeMismatch { .. })
+    ));
+    assert_eq!(format!("{m}"), before);
+    Ok(())
+}
+
+/// `Verifier::visitSwitchInst` requires actual `ConstantInt` cases and
+/// accepts each integer value only once. The open builder still permits
+/// incomplete construction, so this check belongs in verification too.
+#[test]
+fn verification_rejects_bad_open_switch_cases() -> Result<(), IrError> {
+    for duplicate in [false, true] {
+        let mut module = module_new!("switch_verification")?;
+        let mut key = module.layout_token();
+        let m = key.module();
+        let i32_ty = m.i32_type();
+        let fn_ty = m.function_type(i32_ty, [i32_ty.as_type()])?;
+        let f = key
+            .globals()
+            .add_function_dyn("f", fn_ty, Linkage::External)?;
+        let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
+        let exit = m.resolve(f)?.append_basic_block(&mut key, "exit")?;
+        let exit_id = exit.id();
+        let cond = m.resolve(f)?.param(0)?.as_erased();
+        let one = i32_ty.const_int(1_i32).as_erased();
+
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+        let (_, switch) = b.switch_dyn(cond, exit_id, "")?;
+        let switch = if duplicate {
+            switch.add_case(one, exit_id)?.add_case(one, exit_id)?
+        } else {
+            switch.add_case(cond, exit_id)?
+        };
+        let _ = switch.finish();
+
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(exit)?;
+        b.ret(i32_ty.const_zero())?;
+        let expected = if duplicate {
+            VerifierRule::DuplicateSwitchCase
+        } else {
+            VerifierRule::SwitchCaseNotIntegerConstant
+        };
+        assert!(
+            matches!(m.verify_borrowed(), Err(IrError::VerifierFailure { rule, .. }) if rule == expected),
+            "wrong verdict for invalid switch:\n{m}",
+        );
+    }
     Ok(())
 }

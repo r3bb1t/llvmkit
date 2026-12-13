@@ -397,13 +397,11 @@ impl<R: ReturnMarker, B: ModuleBrand, Params: BlockParams> BlockId<R, B, Params>
         slot_admitted_by(self.tag, self.slot, owner)
     }
 
-    /// Crate-internal: drop the typed parameter marker, yielding the
-    /// parameter-erased ([`BlockParamsDyn`]) id. The typed branch builders
-    /// lower a [`BlockCall`](crate::BlockCall) to this erased form before
-    /// reusing the erased phi-seeding path, mirroring
-    /// `BasicBlockLabel::erase_params`.
+    /// Drop the parameter interpretation, retaining the block's return
+    /// marker. Resolve this ID after an edit retires the typed parameter list
+    /// but leaves the block alive.
     #[inline]
-    pub(crate) fn erase_params(self) -> BlockId<R, B> {
+    pub fn erase_params(self) -> BlockId<R, B> {
         BlockId::from_raw(self.tag, self.slot)
     }
 }
@@ -978,9 +976,10 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams> ViewIn<'
     ) -> IrResult<Self::View<C>> {
         let slot = self.slot;
         let data = live_data(self.tag, slot, module)?;
-        if !matches!(data.kind, ValueKindData::BasicBlock(_)) {
+        let ValueKindData::BasicBlock(block) = &data.kind else {
             return Err(IrError::ValueIdKindMismatch);
-        }
+        };
+        block.admit_parameters::<Params>()?;
         debug_assert!(
             matches!(module.type_data(data.ty), TypeData::Label),
             "BlockId points at a non-label arena type at its slot",

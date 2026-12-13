@@ -34,6 +34,7 @@
 use core::fmt;
 
 use super::capability::Capability;
+use super::constant::Constant;
 use super::constants::ConstantIntValue;
 use super::module::{ModuleBrand, ModuleRef};
 use super::r#type::sealed;
@@ -185,14 +186,14 @@ fn u128_halves(bits: u128) -> (u64, u64) {
     (lo, hi)
 }
 
-/// Trait implemented by Rust scalar types that can be lifted to a
-/// width-`W` IR integer constant. The Rust input type drives the
+/// Lift a Rust scalar or admit an integer constant at width `W`.
+/// The Rust scalar type drives the
 /// extension scheme: `iN` impls sign-extend, `uN` impls zero-extend,
 /// `bool` becomes `i1` true/false.
 ///
 /// `Error = Infallible` for the lossless cases (so [`IntType::const_int`](
 /// crate::IntType::const_int) is infallible). `Error = IrError` for
-/// cases that require runtime fit checking (narrowing or [`IntDyn`]).
+/// cases that require runtime fit, owner, liveness or exact-width admission.
 pub trait IntoConstantInt<'ctx, W: IntWidth, B: ModuleBrand> {
     type Error;
     /// Mint the constant at `ty`'s capability: a constant read through a
@@ -201,6 +202,25 @@ pub trait IntoConstantInt<'ctx, W: IntWidth, B: ModuleBrand> {
         self,
         ty: IntType<'ctx, W, B, C>,
     ) -> Result<ConstantIntValue<'ctx, W, B, C>, Self::Error>;
+}
+
+impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, Source: Capability> IntoConstantInt<'ctx, W, B>
+    for ConstantIntValue<'ctx, W, B, Source>
+{
+    type Error = IrError;
+
+    fn into_constant_int<C: Capability>(
+        self,
+        ty: IntType<'ctx, W, B, C>,
+    ) -> IrResult<ConstantIntValue<'ctx, W, B, C>> {
+        let value = self.as_erased().admitted_at(ty.module)?;
+        if W::static_bits().is_none() {
+            ty.as_type().require_match(value.ty())?;
+        }
+        Ok(ConstantIntValue::from_parts_typed(Constant::from_parts(
+            value,
+        )))
+    }
 }
 
 // ---- Width-exact infallible cases (Error = Infallible) ----

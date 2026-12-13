@@ -97,6 +97,7 @@ use crate::module::{Invariant, ModuleBrand, ModuleCore, ModuleView};
 use crate::module_flags::{ModuleFlagBehavior, module_flag_tuple, resolve_metadata_ref};
 use crate::named_md_node::NamedMetadataName;
 use crate::phi_check::{PhiViolation, check_phi_incoming, valid_phi_result_type};
+use crate::slot_hash::SlotSet;
 use crate::value_id::BlockId;
 // `Type::getScalarType` and the three scalar-or-vector predicates are ported
 // once, at the slot layer, in `type.rs`; these four names are imports, not
@@ -5418,8 +5419,22 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                 "Referring to a basic block in another function! (switch default target)".into(),
             ));
         }
+        let mut seen = SlotSet::default();
         for (case_v, case_bb) in d.cases.borrow().iter() {
-            let v_ty = self.value_type(case_v.get());
+            let case_value = case_v.get();
+            let case_data = self.module.context().value_data(case_value);
+            if !matches!(
+                &case_data.kind,
+                ValueKindData::Constant(ConstantData::Int(_))
+            ) {
+                return Err(self.fail(
+                    f,
+                    bb,
+                    VerifierRule::SwitchCaseNotIntegerConstant,
+                    "Case value is not a constant integer.".into(),
+                ));
+            }
+            let v_ty = case_data.ty;
             if v_ty != cond_ty {
                 return Err(self.fail(
                     f,
@@ -5430,6 +5445,15 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                         self.type_label(v_ty),
                         self.type_label(cond_ty)
                     ),
+                ));
+            }
+            // In one owner each ConstantInt of this type is interned by bits.
+            if !seen.insert(case_value) {
+                return Err(self.fail(
+                    f,
+                    bb,
+                    VerifierRule::DuplicateSwitchCase,
+                    "Duplicate integer as switch case".into(),
                 ));
             }
             if !block_index.contains_key(case_bb) {
