@@ -41,14 +41,7 @@ impl FunctionPass<DynBrand> for SpillInvoke {
             .typed_alloca::<i32, _>("spill")?;
 
         // The invoke result becomes available on its normal edge.
-        let edge = editor.edit_invoke(self.call)?.split_normal("normal.edge")?;
-        let forwarding = function
-            .basic_blocks()?
-            .find(|block| block.id() == edge)
-            .expect("split created a forwarding block");
-        let anchor = forwarding
-            .first_insertion_anchor()?
-            .expect("forwarding branch");
+        let anchor = editor.edit_invoke(self.call)?.split_normal("normal.edge")?;
         let builder = editor.builder_before(anchor)?;
         builder.typed_store(value, slot)?;
         let reload = builder.typed_load(slot, "reload")?;
@@ -97,10 +90,11 @@ pub(super) fn run(output: Output) -> IrResult<Module<DynBrand, Verified>> {
     let main = layout
         .globals()
         .add_typed_function::<i32, (i32, Ptr), _>("main", Linkage::External)?;
-    let (argc, argv) = ir.resolve(main)?.params();
+    let main_function = ir.resolve(main)?;
+    let (argc, argv) = main_function.params();
     argc.set_name(&mut layout, "argc")?;
     argv.set_name(&mut layout, "argv")?;
-    let function = ir.resolve(main)?.as_function();
+    let function = main_function.as_function();
     layout
         .globals()
         .edit_function(function.id())?

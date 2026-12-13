@@ -972,6 +972,18 @@ The regressions exercise refusal without mutation, record order and
 reverse uses after retry, and a live detached instruction whose records
 remain at their original program position.
 
+The eight typed edge split methods now return the branch that the split
+just linked as a read-only `PlacedInstruction`. This preserves ownership,
+block identity and original placement. `builder_before` still admits the
+current placement after a separate edit. The spill example takes this
+anchor directly and resolves the declared caller once. The existing
+verified invoke regression compares the returned branch identity to the
+terminator after publication. The 884 focused tests and both checked
+transform output examples passed on tree
+`8a66a650b72784a7340b59a7ff006a7bf6296518`. Strict Clippy and the 62
+mutation and SSA tests passed after two test-only assertion changes on
+tree `60e2e471dfb9aed6f88cc529e1a0424834bbee2d`.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and

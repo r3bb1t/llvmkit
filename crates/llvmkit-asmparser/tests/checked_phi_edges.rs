@@ -519,7 +519,8 @@ exit:
             assert!(!editor.is_dirty());
             let forward = editor
                 .edit_switch(header.id())?
-                .split_case(case_constant, "forward")?;
+                .split_case(case_constant, "forward")?
+                .block();
             let builder = editor.builder_before(terminator.placed().unwrap())?;
             let matches_case =
                 builder.int_cmp(IntPredicate::Eq, condition, case, "matches.case")?;
@@ -600,7 +601,7 @@ unwind:
     let function = module.function_dyn("f").unwrap();
     let pass = iterative_function(|phases: &mut FunctionPhases<'_, '_, '_, DynBrand>| {
         phases.read(|_: Dominators<'_, DynBrand>| ())?;
-        let forward = phases.edit(|editor| {
+        let (forward, branch_id) = phases.edit(|editor| {
             let function = editor.function();
             let mut blocks = function.basic_blocks().expect("coherent function body");
             let entry = blocks.next().unwrap();
@@ -622,9 +623,12 @@ unwind:
                 ))
             ));
             assert!(!editor.is_dirty());
-            let forward = editor.edit_invoke(call.id())?.split_normal("normal.edge")?;
+            let anchor = editor.edit_invoke(call.id())?.split_normal("normal.edge")?;
+            let branch = anchor.instruction();
+            assert_eq!(branch.opcode(), Opcode::Br);
+            assert_eq!(branch.parent()?, Some(anchor.block()));
             assert_eq!(editor.pending_cfg_updates().len(), 3);
-            Ok(forward)
+            Ok((anchor.block(), branch.to_erased().id()))
         })?;
         phases.read(
             move |function: FunctionView<'_, DynBrand>, dominators: Dominators<'_, DynBrand>| {
@@ -634,6 +638,7 @@ unwind:
                 let forwarding_block = blocks.next().unwrap();
                 assert_eq!(forwarding_block.id(), forward);
                 let branch = forwarding_block.instructions()?.last().unwrap();
+                assert_eq!(branch.to_erased().id(), branch_id);
                 assert!(dominators.result().dominates_instruction(&invoke, &branch));
                 Ok(())
             },
@@ -741,7 +746,7 @@ other:
                 assert_eq!(value.num_uses()?, 2);
                 match operation {
                     Edit::SplitEdge => {
-                        let forward = editor.edit_cond_br(start)?.split_then("edge")?;
+                        let forward = editor.edit_cond_br(start)?.split_then("edge")?.block();
                         let mut changes = editor.pending_cfg_updates();
                         assert_eq!(changes.len(), 2);
                         assert!(changes.all(|update| update.is_insert()));

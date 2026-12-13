@@ -2139,7 +2139,10 @@ fn trivial_tail_phi_preserves_debug_records_until_its_successor_exists() -> Resu
     ));
     assert_eq!(format!("{ir}"), before);
     assert_eq!(param.as_erased().num_uses()?, 1);
-    assert_eq!(view.debug_records()?.collect::<Vec<_>>(), [record.clone()]);
+    assert_eq!(
+        view.debug_records()?.collect::<Vec<_>>().as_slice(),
+        core::slice::from_ref(&record)
+    );
 
     builder.switch_to_block(join)?;
     builder.ret(phi)?;

@@ -156,7 +156,9 @@ and moving that occurrence's PHI predecessor entries. Use
 `edit_br(block)?.split(name)` or `edit_cond_br(block)?.split_then(name)` and
 `split_else(name)` for a branch. For a switch, use
 `edit_switch(block)?.split_default(name)` or `split_case(constant, name)`
-with a `ConstantIntValue`.
+with a `ConstantIntValue`. Each split returns the placed forwarding branch.
+Pass that anchor to `builder_before` to insert on the new edge, or call
+`block()` for the forwarding block's persistent ID.
 `FnReshape::replace_with_branch` installs a direct or conditional branch
 with the same successor multiset as the existing branch or switch. Both
 work on parsed IR. The replacement accepts an `i1` condition and checks its
@@ -167,9 +169,10 @@ refuses other attachments that may depend on the opcode or edge order.
 Use `edit_invoke(block)?.split_normal(name)` to insert a forwarding block
 on the normal edge. The invoke result is available there. The edit retargets
 the normal destination's PHIs and keeps the unwind edge and its PHIs intact.
-To start building after a block's PHIs and EH pad, pass
-the anchor from `block.first_insertion_anchor()?` to `builder_before` when
-present. A block ending in `catchswitch` has no such anchor.
+Pass the returned anchor to `builder_before` to insert on the normal edge.
+For another block, `block.first_insertion_anchor()?` finds the insertion
+anchor after its PHIs and EH pad, when present. A block ending in
+`catchswitch` has no such anchor.
 The [invoke spill example](../crates/llvmkit-ir/examples/checked-transforms/src/spill_invoke.rs) uses
 these APIs to allocate a stack slot, spill and reload on the normal edge,
 and supply the reload to a successor PHI.

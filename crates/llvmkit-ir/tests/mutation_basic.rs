@@ -493,7 +493,10 @@ fn erasing_an_instruction_preserves_the_order_and_uses_of_its_debug_records() ->
     ));
     assert_eq!(format!("{m}"), before);
     assert_eq!(source_value.num_uses()?, 1);
-    assert_eq!(view.debug_records()?.collect::<Vec<_>>(), [first.clone()]);
+    assert_eq!(
+        view.debug_records()?.collect::<Vec<_>>().as_slice(),
+        core::slice::from_ref(&first)
+    );
 
     let (_, cursor) = BlockCursor::at_start(cursor.into_block())
         .step()
