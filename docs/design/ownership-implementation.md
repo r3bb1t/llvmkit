@@ -642,6 +642,64 @@ contained 13 and six integer comparisons. Release library archive
 sizes were 57,373,444 and 62,269,812 bytes. Repeat timing and compiler
 measurements on the final migration. Retain earlier regressions.
 
+### M5 layout loans in pass dispatch and SSA cursors
+
+Checkpoint `bde2177bcb27c62bd6541a83f3fbb50962f4472a` gives pass
+dispatch a short reborrow of the exclusive layout token. The live
+`SsaCursor` keeps that loan through repositioning. The builder checks
+publication after open conversions and after consuming caller-controlled
+iterators. Unit tests catch an unwind in those callbacks and then try
+to continue through the same writer.
+
+The all-targets command below on tree
+`b61388ffda0682612e641ea09edc93267aadc8dc` counted 3,711 passes,
+12 failures and one ignored using the `awk` aggregation below.
+The only new failure was the compiler-test group for outdated diagnostics.
+The updated downstream probes supply a layout loan at pass dispatch and
+still require the separate driver grant. The full compiler-test driver and
+the registry test passed on the checkpoint's tree
+`28417b52b7851e27859cadf1fa885da0fa09f5d5`. Strict Clippy passed
+on the production tree before the diagnostic edits. The checkpoint
+also passed binary checks, strict rustdoc and the 61 active doctests.
+The Record example compared byte for byte and passed LLVM assembly,
+verification and use-list checks. The upstream optimizer fixture driver
+matched the baseline logs, with 11 passes and 11 failures. LLVM passed 22.
+
+### M5 private publication and function-pass scope
+
+Checkpoint `90ddbd4790b0b97c8e6373c7df0e61666ededdc5` moves
+publication admission behind crate-private `PublicationAuthority`. A
+shared module read cannot issue the proof. A pending edit gates storage
+writes and records interruption independently of the layout loan's analysis
+accounting. `SignatureTypes<'loan, 'ctx, B>` carries the short loan in the
+registration object while its returned types carry the module lifetime.
+The actual owner is checked at the registration boundary. The SSA cursor
+test catches a panicking folder's destructor and checks the published
+terminator and PHI multiplicity before continuing.
+
+A function-pass builder can emit local instructions using registered
+types. A missing or opaque identified schema yields
+`IrError::SchemaDefinitionRequiresLayout`. A read-only layout walk detects
+the missing definition before a permanent name hold or type body write.
+The two focused schema tests cover matching, opaque and absent layouts,
+a nested name hold, and indirect-call signatures. The parser's PHI input
+helper requires a full repositionable builder. The downstream fixture
+uses arbitrary same-module IDs to exercise the scope boundary.
+
+The focused library and integration suite counted 1,189 passes on tree
+`6cf5539c065b0e041ff31d2ae00eaf9a0d03b476` before the function-pass
+restrictions, using the test-result aggregation below. The
+`builder_typed_memory` and `derived_struct_schema` targets then passed
+34 tests on `2a03ac7805fdec38de24c5201a7d16a733351b03`, which
+has the restrictions. The downstream PHI probe compiled on the
+unrestricted API and failed at the `Repositionable` bound with the
+restriction. On the checkpoint's tree
+`c34f2ce0c10271923a1f85247384d50885fe516d`, the four compiler-test
+groups passed without updating diagnostics and the registry target
+passed seven checks. Formatting and strict all-targets Clippy passed.
+The remaining lookup, folding and publication audits and the final
+matched gate still apply.
+
 ### What the current writer proves
 
 1. `ViewIn::resolve_checked` checks the owner before reading storage and
@@ -657,7 +715,7 @@ measurements on the final migration. Retain earlier regressions.
    and all function-local visits use the full slot and owner as a key.
    `cyclic_metadata_reaches_nested_constant` checks cycles on both sides
    of that boundary.
-2. `ModuleCore::begin_publication` checks coherence, reserves a cache
+2. `PublicationAuthority::begin_publication` checks coherence, reserves a cache
    revision when necessary, then arms interruption. A positioned writer
    or a checked patch can reuse only its own current, unobserved revision.
    Reading `analysis_revision` fences the next write. Publishing a different
