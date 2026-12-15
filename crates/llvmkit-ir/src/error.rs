@@ -3024,6 +3024,12 @@ impl From<FieldEmissionError> for IrError {
 /// text the condition was reported with, upstream's own where one exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum BuilderError {
+    /// A getelementptr base has an unrelated physical type.
+    #[error("base of getelementptr must be a pointer")]
+    GepNonPointerBase,
+    /// A getelementptr index has an unrelated physical type.
+    #[error("getelementptr index must be an integer")]
+    GepNonIntegerIndex,
     /// The stack type is or contains a target extension that cannot be local.
     #[error("Alloca has illegal target extension type")]
     AllocaIllegalTargetExtType,

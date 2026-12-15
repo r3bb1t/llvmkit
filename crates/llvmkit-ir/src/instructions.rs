@@ -76,14 +76,16 @@ use super::r#type::{ElementCount, Type, TypeData, TypeSlot, TypeSlotAccess};
 use super::value::IntoPointerValue;
 use super::value::{
     FloatValue, IntValue, IntoErasedValue, IsValue, PointerValue, Value, ValueKindData, ValueSlot,
-    ValueSlotAccess, ValueUse,
+    ValueSlotAccess, ValueUse, VectorValue,
 };
 use super::value_id::{
     AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FpPhiInstId, FreezeInstId,
-    OtherPhiInstId, PhiInstId, PointerPhiInstId, TypedCallInstId, VaArgInstId,
+    OtherPhiInstId, PhiInstId, PointerPhiInstId, PointerValueId, TypedCallInstId, VaArgInstId,
+    VectorValueId,
 };
 use crate::analysis::value_tracking::pointer_analysis::gep_has_all_zero_indices;
-use crate::integer_binary::SameOperands;
+use crate::integer_binary::{InstructionSeal, ProducesValue, SameOperands, ScalarOrVector};
+use crate::{BuilderError, LenDyn, PointerShape, SpaceDyn};
 
 pub use super::comparison::{Cmp, FcmpInst, IcmpInst};
 pub use crate::integer_binary::{AddInst, SubInst};
@@ -618,6 +620,70 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> StoreInst<'ctx, B, C> {
     }
 }
 
+/// A GEP's scalar pointer or vector of pointers, with exact runtime shape.
+pub type GepPointer<'ctx, B, C = Mutable> = ScalarOrVector<
+    PointerValue<'ctx, SpaceDyn, B, C>,
+    VectorValue<'ctx, PointerShape<SpaceDyn>, LenDyn, B, C>,
+>;
+
+/// Owned identity of a GEP's scalar pointer or vector of pointers.
+pub type GepPointerId<B> =
+    ScalarOrVector<PointerValueId<SpaceDyn, B>, VectorValueId<PointerShape<SpaceDyn>, LenDyn, B>>;
+
+impl<'ctx, B: ModuleBrand, C: Capability> TryFrom<Value<'ctx, B, C>> for GepPointer<'ctx, B, C> {
+    type Error = IrError;
+
+    fn try_from(value: Value<'ctx, B, C>) -> IrResult<Self> {
+        if !value.ty().is_ptr_or_ptr_vector() {
+            return Err(BuilderError::GepNonPointerBase.into());
+        }
+        Ok(Self::from_admitted_pointer(value))
+    }
+}
+
+impl<'ctx, B: ModuleBrand, C: Capability> GepPointer<'ctx, B, C> {
+    /// Keep the scalar or vector representation in an owned ID.
+    pub fn id(self) -> GepPointerId<B> {
+        match self {
+            Self::Scalar(value) => ScalarOrVector::Scalar(value.id()),
+            Self::Vector(value) => ScalarOrVector::Vector(value.id()),
+        }
+    }
+
+    pub(crate) fn from_admitted_pointer(value: Value<'ctx, B, C>) -> Self {
+        if value.ty().is_vector() {
+            Self::Vector(VectorValue::from_value_unchecked(value))
+        } else {
+            Self::Scalar(PointerValue::from_value_unchecked(value))
+        }
+    }
+}
+
+/// A GEP index with its exact scalar or vector integer shape.
+pub type GepIndex<'ctx, B, C = Mutable> =
+    ScalarOrVector<IntValue<'ctx, IntDyn, B, C>, VectorValue<'ctx, IntDyn, LenDyn, B, C>>;
+
+impl<'ctx, B: ModuleBrand, C: Capability> TryFrom<Value<'ctx, B, C>> for GepIndex<'ctx, B, C> {
+    type Error = IrError;
+
+    fn try_from(value: Value<'ctx, B, C>) -> IrResult<Self> {
+        if !value.ty().is_int_or_int_vector() {
+            return Err(BuilderError::GepNonIntegerIndex.into());
+        }
+        Ok(Self::from_admitted_index(value))
+    }
+}
+
+impl<'ctx, B: ModuleBrand, C: Capability> GepIndex<'ctx, B, C> {
+    fn from_admitted_index(value: Value<'ctx, B, C>) -> Self {
+        if value.ty().is_vector() {
+            Self::Vector(VectorValue::from_value_unchecked(value))
+        } else {
+            Self::Scalar(IntValue::from_value_unchecked(value))
+        }
+    }
+}
+
 /// `getelementptr` instruction. Mirrors `GetElementPtrInst`
 /// (`Instructions.h`).
 #[derive(Branded)]
@@ -644,29 +710,29 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GepInst<'ctx, B, C> {
     pub fn source_element_type(self) -> Type<'ctx, B, C> {
         Type::new(self.payload().source_ty, self.module)
     }
-    /// Pointer operand. Mirrors `GetElementPtrInst::getPointerOperand`, which
-    /// returns a bare `Value *`: a GEP base is a `ptr` **or** a `<N x ptr>`
-    /// (`getGEPReturnType`'s vector arm, [`crate::IrBuilder::gep_erased`]), so
-    /// this is erased. Narrowing it to [`PointerValue`] would forge a pointer
-    /// claim over a vector -- `PointerValue::from_value_unchecked` checks
-    /// nothing, and neither does the `PointerType` that handle's `ty()` hands
-    /// back, so the mislabelling stays silent until `PointerType::address_space`
-    /// panics on it.
-    pub fn pointer(self) -> Value<'ctx, B, C> {
+    /// The scalar pointer or pointer vector used as the base.
+    pub fn pointer(self) -> GepPointer<'ctx, B, C> {
         let id = self.payload().ptr.get();
         let module = self.module.module();
         let data = module.context().value_data(id);
-        Value::from_parts(id, self.module, data.ty)
+        GepPointer::from_admitted_pointer(Value::from_parts(id, self.module, data.ty))
     }
+
+    /// The pointer result with its address space and exact scalar or vector shape.
+    pub fn result(self) -> GepPointer<'ctx, B, C> {
+        GepPointer::from_admitted_pointer(self.to_erased())
+    }
+
+    /// The indexing path in operand order, preserving each index's shape.
     pub fn indices(
         self,
-    ) -> impl ExactSizeIterator<Item = Value<'ctx, B, C>> + DoubleEndedIterator + FusedIterator + 'ctx
+    ) -> impl ExactSizeIterator<Item = GepIndex<'ctx, B, C>> + DoubleEndedIterator + FusedIterator + 'ctx
     {
         let module = self.module.module();
         let ids: Vec<ValueSlot> = self.payload().indices.iter().map(|c| c.get()).collect();
         ids.into_iter().map(move |id| {
             let data = module.context().value_data(id);
-            Value::from_parts(id, self.module, data.ty)
+            GepIndex::from_admitted_index(Value::from_parts(id, self.module, data.ty))
         })
     }
     /// Whether each GEP index is a scalar integer constant equal to zero.
@@ -676,6 +742,16 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GepInst<'ctx, B, C> {
     }
     pub fn flags(self) -> GepNoWrapFlags {
         self.payload().flags
+    }
+}
+
+impl<B: ModuleBrand, C: Capability> InstructionSeal for GepInst<'_, B, C> {}
+
+impl<'ctx, B: ModuleBrand, C: Capability> ProducesValue for GepInst<'ctx, B, C> {
+    type ResultValue = GepPointer<'ctx, B, C>;
+
+    fn result(self) -> Self::ResultValue {
+        self.result()
     }
 }
 
@@ -5014,14 +5090,15 @@ pub fn is_eliminable_cast_pair<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 /// passes it. The first index steps the pointer and is never applied to
 /// `source_ty`, so an empty list arrives at `source_ty` itself — which is why
 /// upstream's null check doubles as "these indices are valid".
+/// Every index must be live and belong to the source type's module.
 pub fn indexed_gep_type<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     source_ty: Type<'ctx, B, C>,
     indices: &[Value<'ctx, B, impl Capability>],
 ) -> Option<Type<'ctx, B, C>> {
     let module = source_ty.module;
-    // boundary (F2): Task 27
-    // Each index's slot is read against `source_ty`'s arena; nothing proves
-    // the index belongs to that module.
+    for index in indices {
+        index.slot_in(module.id()).ok()?;
+    }
     let slots = indices
         .iter()
         .map(|index| index.slot_trusting_same_module());

@@ -44,7 +44,10 @@ pub mod no_folder;
 use crate::Branded;
 use crate::layout_token::ConstantPublication;
 use crate::slot_hash::SlotSet;
-use crate::{CrateOnly, Emission, IntoIrResult, StaticAccessValue, StoreOperand};
+use crate::{
+    CrateOnly, Emission, GepIndex, GepPointer, GepPointerId, IntoIrResult, StaticAccessValue,
+    StoreOperand,
+};
 use core::marker::PhantomData;
 use core::num::NonZeroU32;
 
@@ -7948,15 +7951,10 @@ where
     /// lends its element count to the scalar pointer type, otherwise the
     /// result is that scalar pointer type.
     ///
-    /// Validation is exactly `GetElementPtrInst`'s constructor and no more.
-    /// Upstream's constructor initialises
-    /// `ResultElementType(getIndexedType(PointeeType, IdxList))`, which may be
-    /// null; llvmkit has no null type to store, so a null walk is rejected
-    /// here as [`IrError::GepInvalidIndices`] -- the same substitution
-    /// [`Self::gep_with_flags`] already makes. The base-is-a-pointer,
-    /// index-is-an-integer and lane-agreement rules are *not* checked here,
-    /// because upstream does not check them here either: they belong to
-    /// `LLParser::parseGetElementPtr` and `Verifier::visitGetElementPtrInst`.
+    /// Admit the pointer and integer operand categories and the indexing
+    /// path. Successful construction establishes the operand categories
+    /// used by [`crate::GepInst`]. The full source-type and vector lane
+    /// rules still apply when verifying the instruction.
     ///
     /// Returns the erased [`ValueId`] rather than a [`crate::PointerValueId`]
     /// because the result may be a `<N x ptr>`, which is not a pointer type.
@@ -7975,27 +7973,63 @@ where
         I: IntoIterator<Item = V>,
         V: IntoErasedValue<'ctx, B>,
     {
-        // `SourceElementType(PointeeType)`.
-        // Boundary: the caller's source element type, at any capability.
         let source_ty = self.admit_type(source_ty)?;
-        let source_ty_id = source_ty.slot_trusting_same_module();
-        // `init(Ptr, IdxList, NameStr)`'s operand lifting.
         let ptr_value = ptr.into_erased_value(self.mutable_ref())?;
-        let mut index_ids = Vec::new();
-        let mut index_values = Vec::new();
-        for index in indices {
-            let index = index.into_erased_value(self.mutable_ref())?;
-            index_values.push(index);
-            index_ids.push(index.slot_trusting_same_module());
-        }
+        GepPointer::try_from(ptr_value)?;
+        let index_values = indices
+            .into_iter()
+            .map(|index| {
+                let value = index.into_erased_value(self.mutable_ref())?;
+                GepIndex::try_from(value)?;
+                Ok(value)
+            })
+            .collect::<IrResult<Vec<_>>>()?;
+        self.emit_admitted_gep(source_ty, ptr_value, &index_values, flags, name)
+            .map(Value::id)
+    }
+
+    /// Emit or fold a GEP whose operand categories are already established.
+    /// Admit the source and operands against this owner and walk the
+    /// indexing path. The result ID may name a vector of pointers.
+    pub fn gep_with_indices(
+        &self,
+        source_ty: impl IrType<'ctx, B>,
+        ptr: GepPointer<'ctx, B, impl Capability>,
+        indices: impl IntoIterator<Item = GepIndex<'ctx, B, impl Capability>>,
+        flags: GepNoWrapFlags,
+        name: impl AsRef<str>,
+    ) -> IrResult<GepPointerId<B>> {
+        let source_ty = self.admit_type(source_ty)?;
+        let owner = self.mutable_ref();
+        let ptr = ptr.as_erased().admitted_at(owner)?;
+        let indices = indices
+            .into_iter()
+            .map(|index| index.as_erased().admitted_at(owner))
+            .collect::<IrResult<Vec<_>>>()?;
+        let result = self.emit_admitted_gep(source_ty, ptr, &indices, flags, name)?;
+        Ok(GepPointer::from_admitted_pointer(result).id())
+    }
+
+    fn emit_admitted_gep(
+        &self,
+        source_ty: Type<'ctx, B>,
+        ptr_value: Value<'ctx, B>,
+        index_values: &[Value<'ctx, B>],
+        flags: GepNoWrapFlags,
+        name: impl AsRef<str>,
+    ) -> IrResult<Value<'ctx, B>> {
+        let source_ty_id = source_ty.slot_trusting_same_module();
+        let index_slots = || {
+            index_values
+                .iter()
+                .map(|value| value.slot_trusting_same_module())
+        };
         // `ResultElementType(getIndexedType(PointeeType, IdxList))`. Upstream
         // stores the null and lets `Verifier::visitGetElementPtrInst`'s
         // `Check(ElTy, "Invalid indices for GEP pointer type!")` report it;
         // llvmkit has no null type to store, so the null is spelled as a
         // rejection here -- the same substitution `Self::gep_inner` makes.
-        if crate::constants::gep_indexed_type(self.module, source_ty_id, index_ids.iter().copied())
-            .is_none()
-        {
+        if crate::constants::gep_indexed_type(self.module, source_ty_id, index_slots()).is_none() {
             return Err(IrError::GepInvalidIndices);
         }
         // `Instruction(getGEPReturnType(Ptr, IdxList), GetElementPtr, ...)`.
@@ -8007,18 +8041,16 @@ where
                 self.fold_writer(),
                 source_ty,
                 ptr_value,
-                &index_values,
+                index_values,
                 flags,
             )?
         {
-            return Ok(self
-                .checked_folded_value(folded, result_ty.slot_trusting_same_module())?
-                .id());
+            return self.checked_folded_value(folded, result_ty.slot_trusting_same_module());
         }
         let payload = GepInstData::new(
             source_ty_id,
             ptr_value.slot_trusting_same_module(),
-            index_ids.into_boxed_slice(),
+            index_slots(),
             flags,
         );
         let inst = self.publish_instruction(
@@ -8026,7 +8058,7 @@ where
             InstructionKindData::Gep(payload),
             name,
         )?;
-        Ok(inst.to_erased().id())
+        Ok(inst.to_erased())
     }
 
     fn gep_inner<T, P, I, V, N>(

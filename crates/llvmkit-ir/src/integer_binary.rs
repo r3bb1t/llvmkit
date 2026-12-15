@@ -216,11 +216,26 @@ pub trait IntegerBinary:
 {
 }
 
-/// The different shapes of a classified integer opcode discovered at runtime.
+/// The scalar or vector shape of an admitted operation or value.
 #[derive(Clone, Copy, Debug)]
 pub enum ScalarOrVector<Scalar, Vector> {
     Scalar(Scalar),
     Vector(Vector),
+}
+
+impl<Scalar, Vector> ScalarOrVector<Scalar, Vector> {
+    /// Erase the value's shape at the same observation capability.
+    #[inline]
+    pub fn as_erased<'ctx, B: ModuleBrand>(self) -> Value<'ctx, B, Scalar::Capability>
+    where
+        Scalar: IsValue<'ctx, B>,
+        Vector: IsValue<'ctx, B, Capability = Scalar::Capability>,
+    {
+        match self {
+            Self::Scalar(value) => value.as_erased(),
+            Self::Vector(value) => value.as_erased(),
+        }
+    }
 }
 
 /// Whether an operation published an instruction or used a folded result.

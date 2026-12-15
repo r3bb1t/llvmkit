@@ -71,8 +71,8 @@ use crate::global_ifunc::GlobalIfunc;
 use crate::global_variable::GlobalVariable;
 use crate::instruction::{InstructionKindData, NonTerminator};
 use crate::instructions::{
-    AtomicCmpXchgInst, AtomicRmwInst, CallInst, FpPhiInst, FreezeInst, OtherPhiInst, PhiInst,
-    PointerPhiInst, TypedCallInst, VaArgInst,
+    AtomicCmpXchgInst, AtomicRmwInst, CallInst, FpPhiInst, FreezeInst, GepPointer, GepPointerId,
+    OtherPhiInst, PhiInst, PointerPhiInst, TypedCallInst, VaArgInst,
 };
 use crate::int_width::{IntDyn, IntWidth, IntoIntValue, into_int_value_sealed};
 use crate::integer_binary::{AddInst, IntegerShape, IntegerShapeProjection, SubInst};
@@ -777,6 +777,32 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand> ViewIn<'ctx, B> for VectorValu
         Ok(VectorValue::from_value_unchecked(Value::from_parts(
             self.slot, module, ty,
         )))
+    }
+}
+
+impl<B: ModuleBrand> GepPointerId<B> {
+    /// Erase the pointer shape while keeping the same owner and identity.
+    pub fn as_value_id(self) -> ValueId<B> {
+        match self {
+            Self::Scalar(id) => id.erase_shape(),
+            Self::Vector(id) => ValueId::from_raw(id.tag, id.slot),
+        }
+    }
+}
+
+impl<B: ModuleBrand> sealed::Sealed<B> for GepPointerId<B> {}
+
+impl<'ctx, B: ModuleBrand> ViewIn<'ctx, B> for GepPointerId<B> {
+    type View<C: Capability> = GepPointer<'ctx, B, C>;
+
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
+        match self {
+            Self::Scalar(id) => id.resolve_checked(module).map(GepPointer::Scalar),
+            Self::Vector(id) => id.resolve_checked(module).map(GepPointer::Vector),
+        }
     }
 }
 

@@ -220,6 +220,7 @@ fn typestate_compile_fail() {
     // Slice 6: typed array ops make wrong-element inserts compile errors.
     t.compile_fail("tests/compile_fail/array_insert_wrong_element.rs");
     t.compile_fail("tests/compile_fail/typed_gep_bad_index.rs");
+    t.compile_fail("tests/compile_fail/gep_vector_result_is_not_address.rs");
     t.compile_fail("tests/compile_fail/field_selector_wrong_schema_or_index.rs");
     t.compile_fail("tests/compile_fail/access_schema_boundary.rs");
     t.compile_fail("tests/compile_fail/fp_ext_equal_width.rs");

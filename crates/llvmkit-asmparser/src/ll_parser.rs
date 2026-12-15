@@ -13977,16 +13977,18 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // `dyn_cast<PointerType>(BaseType->getScalarType())` — a *vector* of
         // pointers is a legal base, which is why upstream asks the scalar
         // type rather than the type itself.
-        if pointer_address_space_or_vector_element(ptr_v.ty()).is_none() {
-            return Err(self.message_at(base_loc, "base of getelementptr must be a pointer"));
-        }
-        let mut index_values: Vec<llvmkit_ir::Value<'ctx, B>> = Vec::new();
+        let pointer = llvmkit_ir::GepPointer::try_from(ptr_v)
+            .map_err(|_| self.message_at(base_loc, "base of getelementptr must be a pointer"))?;
+        let mut index_values = Vec::new();
         // `ElementCount GEPWidth = BaseType->isVectorTy()
         //      ? cast<VectorType>(BaseType)->getElementCount()
         //      : ElementCount::getFixed(0);` — `None` is the `getFixed(0)`
         // sentinel, which no real vector type can produce upstream either
         // (`VectorType::get` asserts a non-zero element count).
-        let mut gep_width = vector_shape_type(ptr_v.ty());
+        let mut gep_width = match pointer {
+            llvmkit_ir::GepPointer::Scalar(_) => None,
+            llvmkit_ir::GepPointer::Vector(value) => Some(value.ty().element_count()),
+        };
         while matches!(self.peek(), Token::Comma) {
             let saved_lex = self.lex.clone();
             let saved_current = self.current.clone();
@@ -14006,10 +14008,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
             let elt_loc = self.loc();
             let idx_ty = self.parse_type(false)?;
             let idx_v = self.parse_value(state, idx_ty)?;
-            if !idx_v.ty().is_int_or_int_vector() {
-                return Err(self.message_at(elt_loc, "getelementptr index must be an integer"));
-            }
-            if let Some(index_shape) = vector_shape_type(idx_v.ty()) {
+            let index = llvmkit_ir::GepIndex::try_from(idx_v)
+                .map_err(|_| self.message_at(elt_loc, "getelementptr index must be an integer"))?;
+            if let llvmkit_ir::GepIndex::Vector(value) = index {
+                let index_shape = value.ty().element_count();
                 if gep_width.is_some_and(|width| width != index_shape) {
                     return Err(self.message_at(
                         elt_loc,
@@ -14018,7 +14020,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 }
                 gep_width = Some(index_shape);
             }
-            index_values.push(idx_v);
+            index_values.push(index);
         }
 
         // `parseGetElementPtr`'s three tail checks. Note the scalable rule
@@ -14035,20 +14037,19 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 "getelementptr cannot target structure that contains scalable vector type",
             ));
         }
-        if llvmkit_ir::indexed_gep_type(source_ty, &index_values).is_none() {
-            return Err(self.message_at(base_loc, "invalid getelementptr indices"));
-        }
-
-        // `GetElementPtrInst *GEP = GetElementPtrInst::Create(Ty, Ptr, Indices);
-        //  Inst = GEP; GEP->setNoWrapFlags(NW);` — the erased entry point,
-        // because a `<N x ptr>` base and `<N x iM>` indices are both legal
-        // here and neither is a `PointerValue` / `IntValue`. Every one of
-        // upstream's rules has already answered above, in upstream's order.
+        // The builder consumes the admitted operand shapes and walks the
+        // index path once before publication.
         let name = result_name.as_str();
         let v = b
-            .gep_erased(source_ty, ptr_v, index_values, flags, name)
-            .map_err(|e| self.builder_err("getelementptr", e))?;
+            .gep_with_indices(source_ty, pointer, index_values, flags, name)
+            .map_err(|error| match error {
+                llvmkit_ir::IrError::GepInvalidIndices => {
+                    self.message_at(base_loc, "invalid getelementptr indices")
+                }
+                error => self.builder_err("getelementptr", error),
+            })?;
         b.resolve(v)
+            .map(llvmkit_ir::GepPointer::as_erased)
             .map_err(|error| self.builder_err("value identity", error))
     }
 

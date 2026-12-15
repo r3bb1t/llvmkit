@@ -819,7 +819,7 @@ fn a_new_constant_user_expires_preservation_once() -> IrResult<()> {
         let Some(InstructionKind::Gep(address)) = gep.kind() else {
             panic!("expected a GEP");
         };
-        let global = address.pointer();
+        let global = address.pointer().as_erased();
         assert_eq!(global.num_uses()?, prior);
         let layout = patch.module().data_layout();
         patch

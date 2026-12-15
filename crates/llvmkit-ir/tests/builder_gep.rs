@@ -7,7 +7,11 @@
 //! `unittests/IR/InstructionsTest.cpp` (`GEPIndices`, `ZeroIndexGEP`)
 //! or mirrors a `test/Assembler/getelementptr*.ll` fixture.
 
-use llvmkit_ir::{Dyn, GepNoWrapFlags, IrBuilder, IrError, Linkage, VectorType, lanes, module_new};
+use llvmkit_ir::{
+    BuilderError, Dyn, GepIndex, GepNoWrapFlags, GepPointer, InstructionKind, InstructionView,
+    IrBuilder, IrError, Linkage, Module, VectorType, address_space, indexed_gep_type, lanes,
+    module_new,
+};
 
 /// Port of `unittests/IR/InstructionsTest.cpp::TEST(InstructionsTest, GEPIndices)`
 /// for the array-offset GEP case. Textual form mirrors
@@ -201,6 +205,152 @@ fn gep_erased_ports_gep_return_type() -> Result<(), IrError> {
         "got:\n{text}"
     );
     Ok(())
+}
+
+/// llvmkit-specific projections of GetElementPtrInst's pointer and result
+/// shapes. The vector-index rule follows LLVM's getGEPReturnType.
+#[test]
+fn classified_gep_preserves_runtime_pointer_and_integer_shapes() -> Result<(), IrError> {
+    for scalable in [false, true] {
+        let mut module = module_new!("gep-shapes")?;
+        let mut key = module.layout_token();
+        let m = key.module();
+        let ptr = m.ptr_type_in::<5>();
+        let i37 = m.int_type_n::<37>();
+        let index_ty = if scalable {
+            VectorType::scalable_of(i37, lanes::<2>()).as_type()
+        } else {
+            VectorType::of(i37, lanes::<2>()).as_type()
+        };
+        let f = key.globals().add_function_dyn(
+            "f",
+            m.function_type(m.void_type(), [ptr.as_type(), index_ty])?,
+            Linkage::External,
+        )?;
+        let f = m.resolve(f)?;
+        let entry = f.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+        let p = GepPointer::try_from(f.param(0)?.as_erased())?;
+        let index = GepIndex::try_from(f.param(1)?.as_erased())?;
+        let result = b.gep_with_indices(i37, p, [index], GepNoWrapFlags::empty(), "g")?;
+        b.ret_void()?;
+        let module = module.verify()?;
+        let resolved = module.resolve(result)?;
+        let instruction = InstructionView::try_from(resolved.as_erased())?;
+        let Some(InstructionKind::Gep(gep)) = instruction.kind() else {
+            panic!("expected emitted GEP");
+        };
+        let GepPointer::Scalar(base) = gep.pointer() else {
+            panic!("expected a scalar base");
+        };
+        assert_eq!(base.ty().address_space(), address_space::<5>());
+        let Some(GepIndex::Vector(index)) = gep.indices().next() else {
+            panic!("expected a vector index");
+        };
+        assert_eq!(index.ty().integer_element().bit_width(), 37);
+        let GepPointer::Vector(result) = gep.result() else {
+            panic!("expected a vector result");
+        };
+        let GepPointer::Vector(resolved) = resolved else {
+            panic!("expected the ID to resolve to a vector");
+        };
+        assert_eq!(resolved.id(), result.id());
+        assert_eq!(
+            result.ty().pointer_element().address_space(),
+            address_space::<5>()
+        );
+        assert_eq!(result.ty().element_count(), index.ty().element_count());
+        assert_eq!(result.ty().is_scalable(), scalable);
+        assert_eq!(result.ty().min_len(), lanes::<2>());
+    }
+    Ok(())
+}
+
+/// llvmkit-specific. The default folder can return the base itself, keeping
+/// the same pointer ID and address space through the typed builder result.
+#[test]
+fn classified_gep_fold_keeps_the_base_identity() -> Result<(), IrError> {
+    let mut module = module_new!("gep-fold")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let i64_ty = m.i64_type();
+    let null = m.ptr_type_in::<5>().const_null().as_erased();
+    let zero = i64_ty.const_zero().as_erased();
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let f = m.resolve(f)?;
+    let entry = f.append_basic_block(&mut key, "entry")?;
+    let b = f.builder(&mut key).position_at_end(entry)?;
+    let result = b.gep_with_indices(
+        i64_ty,
+        GepPointer::try_from(null)?,
+        [GepIndex::try_from(zero)?],
+        GepNoWrapFlags::empty(),
+        "folded",
+    )?;
+    assert_eq!(result.as_value_id(), null.id());
+    b.ret_void()?;
+    let module = module.verify()?;
+    let GepPointer::Scalar(result) = module.resolve(result)? else {
+        panic!("expected a scalar pointer after folding");
+    };
+    assert_eq!(result.ty().address_space(), address_space::<5>());
+    assert!(!format!("{module}").contains("getelementptr"));
+    Ok(())
+}
+
+/// llvmkit-specific. Dynamic branding does not imply the type and the
+/// values used by the index walk have the same owner.
+#[test]
+fn indexed_gep_type_refuses_foreign_indices() -> Result<(), IrError> {
+    let first = Module::dynamic("gep-type")?;
+    let second = Module::dynamic("gep-indices")?;
+    let source = first.as_view().i32_type();
+    let foreign = second.as_view().i32_type().const_zero().as_erased();
+    assert!(indexed_gep_type(source.as_type(), &[foreign]).is_none());
+    Ok(())
+}
+
+/// llvmkit-specific admission of the pointer and integer categories used by
+/// the classified projections. Refusal precedes any use registration.
+#[test]
+fn erased_gep_refuses_unrelated_operand_categories_before_publication() -> Result<(), IrError> {
+    let mut module = module_new!("gep-operands")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let ptr = m.ptr_type_in::<0>().as_type();
+    let f32_ty = m.f32_type().as_type();
+    let f = key.globals().add_function_dyn(
+        "f",
+        m.function_type(m.void_type(), [ptr, f32_ty])?,
+        Linkage::External,
+    )?;
+    let f = m.resolve(f)?;
+    let entry = f.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let address = f.param(0)?.as_erased();
+    let floating = f.param(1)?.as_erased();
+    let zero = m.i32_type().const_zero();
+    assert!(matches!(
+        b.gep_erased(m.i32_type(), zero, [zero], GepNoWrapFlags::empty(), ""),
+        Err(IrError::Builder(BuilderError::GepNonPointerBase))
+    ));
+    assert!(matches!(
+        b.gep_erased(
+            m.i32_type(),
+            address,
+            [floating],
+            GepNoWrapFlags::empty(),
+            ""
+        ),
+        Err(IrError::Builder(BuilderError::GepNonIntegerIndex))
+    ));
+    assert_eq!(address.num_uses()?, 0);
+    assert_eq!(floating.num_uses()?, 0);
+    assert!(b.insert_block().is_empty()?);
+    b.ret_void()?;
+    module.verify_borrowed()
 }
 
 /// `GetElementPtrInst`'s constructor initialises

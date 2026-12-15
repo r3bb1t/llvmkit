@@ -1,5 +1,31 @@
 # M6 implementation checkpoints
 
+## Classified GEP operands and result identities
+
+`GepInst` exposes its base, indexing path and result as scalar or vector
+projections. Vector operands retain the exact lane count and scalability.
+The result retains the pointer address space and cannot be passed to an
+ordinary load as a scalar address. `gep_with_indices` accepts admitted
+operand categories and returns a `GepPointerId`. Resolving it retains the
+scalar or vector variant at the observer's capability. LLVM pointer shape
+does not identify a nominal access schema.
+
+The instruction parser keeps LLVM's diagnostic order and uses the
+builder's index-path walk. The public indexing query admits the owner and
+liveness of its supplied indices before reading their slots. The ordinary
+folder still reuses a zero-offset base with its original identity.
+
+The `crates` tree `af2f7e3cce0e2716410b13970da36a29643aafca` passed
+187 focused IR tests, 181 parser and downstream pass tests, and all four
+downstream compiler suites on Rust 1.96.0. LLVM 22.1.4 verified llvmkit's
+fixed and scalable vector GEPs and their use lists. The original
+`Assembler/getelementptr.ll` and `Assembler/opaque-ptr.ll` round-trip
+checks and use-list runs also passed. Workspace Clippy passed for all
+targets with `-D warnings`.
+
+Shared admission for constant-expression GEPs, schema propagation
+through vector GEPs and protected field emission remain in M6.
+
 ## Atomic address and verifier admission
 
 The raw cmpxchg and RMW builders take a scalar pointer or its typed ID.

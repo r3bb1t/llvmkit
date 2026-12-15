@@ -294,12 +294,12 @@ pub use instructions::{
     CatchReturnInst, CatchSwitchInst, CleanupPadInst, CleanupReturnInst, Cmp, DetachedCallSite,
     ExtractElementInst, ExtractValueInst, FaddInst, FcmpInst, FdivInst, FenceInst, FmulInst,
     FnegInst, FpExtInst, FpPhiInst, FpToSiInst, FpToUiInst, FpTruncInst, FreezeInst, FremInst,
-    FsubInst, GepInst, IcmpInst, IndirectBrInst, InsertElementInst, InsertValueInst, IntToPtrInst,
-    InvokeInst, LandingPadInst, LoadInst, LshrInst, MulInst, OrInst, OtherPhiInst, PhiInst,
-    PointerPhiInst, PtrToAddrInst, PtrToIntInst, ResumeInst, RetInst, SdivInst, SelectInst,
-    SextInst, ShlInst, ShuffleVectorInst, SiToFpInst, SremInst, StoreInst, SubInst, SwitchInst,
-    TruncInst, TypedCallInst, UdivInst, UiToFpInst, UnreachableInst, UremInst, VaArgInst, XorInst,
-    ZextInst,
+    FsubInst, GepIndex, GepInst, GepPointer, GepPointerId, IcmpInst, IndirectBrInst,
+    InsertElementInst, InsertValueInst, IntToPtrInst, InvokeInst, LandingPadInst, LoadInst,
+    LshrInst, MulInst, OrInst, OtherPhiInst, PhiInst, PointerPhiInst, PtrToAddrInst, PtrToIntInst,
+    ResumeInst, RetInst, SdivInst, SelectInst, SextInst, ShlInst, ShuffleVectorInst, SiToFpInst,
+    SremInst, StoreInst, SubInst, SwitchInst, TruncInst, TypedCallInst, UdivInst, UiToFpInst,
+    UnreachableInst, UremInst, VaArgInst, XorInst, ZextInst,
 };
 pub use instructions::{
     cast_is_valid, indexed_aggregate_type, indexed_gep_type, is_eliminable_cast_pair,

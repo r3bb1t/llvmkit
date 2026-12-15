@@ -1281,6 +1281,26 @@ impl<'ctx, E: VecElem, L: ArrayLen, B: ModuleBrand + 'ctx, C: Capability>
 // VectorType — element + length / scalability accessors
 // --------------------------------------------------------------------------
 
+impl<'ctx, A: AddrSpace, L: VecLen, B: ModuleBrand, C: Capability>
+    VectorType<'ctx, crate::PointerShape<A>, L, B, C>
+{
+    /// The scalar element type, with the vector's pointer address space.
+    #[inline]
+    pub fn pointer_element(self) -> PointerType<'ctx, A, B, C> {
+        PointerType::new(self.element().slot_trusting_same_module(), self.module)
+    }
+}
+
+impl<'ctx, W: IntWidth + VecElem, L: VecLen, B: ModuleBrand, C: Capability>
+    VectorType<'ctx, W, L, B, C>
+{
+    /// The scalar element's exact integer type, including a runtime width.
+    #[inline]
+    pub fn integer_element(self) -> IntType<'ctx, W, B, C> {
+        IntType::new(self.element().slot_trusting_same_module(), self.module)
+    }
+}
+
 impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, C: Capability>
     VectorType<'ctx, E, L, B, C>
 {
