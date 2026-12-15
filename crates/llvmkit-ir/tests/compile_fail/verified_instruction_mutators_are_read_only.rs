@@ -50,7 +50,7 @@ fn main() -> llvmkit_ir::IrResult<()> {
                         );
                     }
                     Some(InstructionKind::AtomicRmw(rmw)) => {
-                        rmw.set_value_operand(&mut other.layout_token(), rmw.value_operand())
+                        rmw.set_value_operand(&mut other.layout_token(), rmw.to_erased())
                             .expect("set");
                     }
                     Some(InstructionKind::Phi(PhiKind::Int(phi))) => {

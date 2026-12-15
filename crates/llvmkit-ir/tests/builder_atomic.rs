@@ -3,7 +3,7 @@
 //! Every test cites its upstream source per Doctrine D11.
 
 use llvmkit_ir::{
-    AtomicCmpXchgConfig, AtomicRmwBinOp, AtomicRmwConfig, AtomicRmwOrdering,
+    AtomicCmpXchgConfig, AtomicRmwBinOp, AtomicRmwConfig, AtomicRmwOrdering, AtomicRmwValues,
     CmpXchgFailureOrdering, CmpXchgSuccessOrdering, DataLayout, Dyn, FenceOrdering, IrBuilder,
     IrError, Linkage, PointerValue, SyncScope, VectorType, VerifierRule, lanes, module_new,
 };
@@ -466,6 +466,52 @@ fn verifier_enforces_atomicrmw_operand_families() -> Result<(), IrError> {
             }
         }
     }
+    Ok(())
+}
+
+/// The raw builder can represent an ineligible operation/type combination
+/// for verification. The value and result still have the same exact type.
+#[test]
+fn unverified_atomic_rmw_retains_the_ineligible_word_relationship() -> Result<(), IrError> {
+    let mut module = module_new!("unverified_rmw")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let float_vector = VectorType::scalable_of(m.f32_type(), lanes::<2>());
+    let signature = m.function_type(
+        m.void_type(),
+        [m.ptr_type_in::<0>().as_type(), float_vector.as_type()],
+    )?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", signature, Linkage::External)?;
+    let f = m.resolve(f)?;
+    let entry = f.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+    let address: PointerValue<'_, llvmkit_ir::Space<0>, _> = f.param(0)?.try_into()?;
+    let value = f.param(1)?.as_erased();
+    let id = b.atomicrmw(
+        AtomicRmwBinOp::Fadd,
+        address,
+        value,
+        AtomicRmwConfig::new(AtomicRmwOrdering::Monotonic, SyncScope::System),
+        "old",
+    )?;
+    let rmw = b.resolve(id)?;
+    let AtomicRmwValues::Ineligible(pair) = rmw.values() else {
+        panic!("scalable vectors are ineligible");
+    };
+    assert_eq!(pair.value_operand().id(), value.id());
+    assert_eq!(pair.result().id(), rmw.to_erased().id());
+    assert_eq!(pair.result().ty(), float_vector.as_type());
+    assert_eq!(pair.value_operand().ty(), pair.result().ty());
+    b.ret_void()?;
+    assert!(matches!(
+        module.verify_borrowed(),
+        Err(IrError::VerifierFailure {
+            rule: VerifierRule::AtomicRmwOperandTypeMismatch,
+            ..
+        })
+    ));
     Ok(())
 }
 

@@ -3206,6 +3206,74 @@ impl<'ctx, B: ModuleBrand, C: Capability> ProducesValue for AtomicCmpXchgInst<'c
     }
 }
 
+/// The value operand and old-value result of the same atomic update.
+/// Both have the same exact LLVM type, including under dynamic markers.
+///
+/// ```compile_fail,E0451
+/// use llvmkit_ir::{AtomicRmwValuePair, IntDyn, IntValue, ModuleBrand};
+/// fn forge<'ctx, B: ModuleBrand>(
+///     operand: IntValue<'ctx, IntDyn, B>,
+///     result: IntValue<'ctx, IntDyn, B>,
+/// ) -> AtomicRmwValuePair<IntValue<'ctx, IntDyn, B>> {
+///     AtomicRmwValuePair { operand, result }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct AtomicRmwValuePair<V: Copy> {
+    operand: V,
+    result: V,
+}
+
+impl<V: Copy> AtomicRmwValuePair<V> {
+    /// The value supplied to the selected operation.
+    #[inline]
+    pub fn value_operand(self) -> V {
+        self.operand
+    }
+
+    /// The value read from memory before applying the update.
+    #[inline]
+    pub fn result(self) -> V {
+        self.result
+    }
+
+    #[inline]
+    fn project<W: Copy>(self, project: impl Fn(V) -> W) -> AtomicRmwValuePair<W> {
+        AtomicRmwValuePair {
+            operand: project(self.operand),
+            result: project(self.result),
+        }
+    }
+}
+
+impl<B: ModuleBrand, C: Capability> AtomicRmwValuePair<VectorValue<'_, FloatDyn, LenDyn, B, C>> {
+    /// The exact count of the fixed-vector operand and result.
+    pub fn lane_count(self) -> core::num::NonZeroU32 {
+        self.result.ty().min_len()
+    }
+}
+
+/// The value operand and old-value result of a classified `atomicrmw`.
+///
+/// Each typed branch establishes the operation's permitted LLVM type
+/// category and preserves the exact operand/result relationship. Atomic
+/// access size and alignment have separate verification requirements.
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy)]
+pub enum AtomicRmwValues<'ctx, B: ModuleBrand, C: Capability = Mutable> {
+    /// A scalar integer operand and result, with the same exact width.
+    ScalarInteger(AtomicRmwValuePair<IntValue<'ctx, IntDyn, B, C>>),
+    /// A scalar pointer exchange, with one exact value address space.
+    ScalarPointer(AtomicRmwValuePair<PointerValue<'ctx, SpaceDyn, B, C>>),
+    /// A scalar floating-point operand and result, with the same format.
+    ScalarFloat(AtomicRmwValuePair<FloatValue<'ctx, FloatDyn, B, C>>),
+    /// A fixed FP vector, with the same element format and exact lane count.
+    FixedFloatVector(AtomicRmwValuePair<VectorValue<'ctx, FloatDyn, LenDyn, B, C>>),
+    /// The value category is incompatible with the selected operation in
+    /// unverified IR. The operand and result still have the same type.
+    Ineligible(AtomicRmwValuePair<Value<'ctx, B, C>>),
+}
+
 /// `atomicrmw` read-modify-write. Mirrors `AtomicRMWInst`
 /// (`Instructions.h`).
 #[derive(Branded)]
@@ -3239,12 +3307,41 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> AtomicRmwInst<'ctx, B, C> {
         let data = module.context().value_data(id);
         PointerValue::from_value_unchecked(Value::from_parts(id, self.module, data.ty))
     }
-    pub fn value_operand(self) -> Value<'ctx, B, C> {
-        let id = self.payload().value.get();
-        let module = self.module.module();
-        let data = module.context().value_data(id);
-        Value::from_parts(id, self.module, data.ty)
+    /// The exact type shared by the value operand and old-value result.
+    /// It is independent of the address pointer's type.
+    #[inline]
+    pub fn access_type(self) -> Type<'ctx, B, C> {
+        Type::new(self.ty, self.module)
     }
+
+    /// Project the operand and old-value result by the operation's word
+    /// category. Construction fixes their shared type, and checked
+    /// replacements preserve it.
+    pub fn values(self) -> AtomicRmwValues<'ctx, B, C> {
+        use crate::atomicrmw_binop::AtomicRmwValueKind;
+
+        let payload = self.payload();
+        let pair = AtomicRmwValuePair {
+            operand: Value::from_parts(payload.value.get(), self.module, self.ty),
+            result: self.to_erased(),
+        };
+        match payload.op.value_kind(self.access_type()) {
+            Some(AtomicRmwValueKind::ScalarInteger) => {
+                AtomicRmwValues::ScalarInteger(pair.project(IntValue::from_value_unchecked))
+            }
+            Some(AtomicRmwValueKind::ScalarPointer) => {
+                AtomicRmwValues::ScalarPointer(pair.project(PointerValue::from_value_unchecked))
+            }
+            Some(AtomicRmwValueKind::ScalarFloat) => {
+                AtomicRmwValues::ScalarFloat(pair.project(FloatValue::from_value_unchecked))
+            }
+            Some(AtomicRmwValueKind::FixedFloatVector) => {
+                AtomicRmwValues::FixedFloatVector(pair.project(VectorValue::from_value_unchecked))
+            }
+            None => AtomicRmwValues::Ineligible(pair),
+        }
+    }
+
     /// Replace the value and both use edges under exclusive layout authority.
     /// Owner, liveness and type checks precede publication. For an
     /// instruction in a function, local operands must belong to it.

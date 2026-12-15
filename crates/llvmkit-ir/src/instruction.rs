@@ -4015,7 +4015,11 @@ mod tests {
         exchange.set_value_operand(&mut key, replacement)?;
         assert_eq!(observed.strong_count(), 0);
         assert_eq!(exchange.pointer().as_erased().id(), original.id());
-        assert_eq!(exchange.value_operand().id(), replacement.id());
+        let crate::AtomicRmwValues::ScalarPointer(values) = exchange.values() else {
+            panic!("expected pointer exchange");
+        };
+        assert_eq!(values.value_operand().as_erased().id(), replacement.id());
+        assert_eq!(values.result().as_erased().id(), exchange.to_erased().id());
         assert_eq!(original.num_uses()?, 1);
         assert_eq!(replacement.num_uses()?, 1);
         module.verify().map(|_| ())

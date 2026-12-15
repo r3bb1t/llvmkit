@@ -2551,17 +2551,14 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         }
         let val_ty = self.value_type(d.value.get());
         let val_type = Type::<B, ReadOnly>::new(val_ty, self.module);
-        let invalid_type = match d.op {
-            crate::AtomicRmwBinOp::Xchg => {
-                (!(val_type.is_integer() || val_type.is_floating_point() || val_type.is_pointer()))
-                    .then_some("integer or floating point type!")
-            }
-            op if op.is_fp_operation() => (!val_type.is_float_or_float_vector()
-                || matches!(val_type.data(), TypeData::ScalableVector { .. }))
-            .then_some("floating-point or fixed vector of floating-point type!"),
-            _ => (!val_type.is_integer()).then_some("integer type!"),
-        };
-        if let Some(expected) = invalid_type {
+        if d.op.value_kind(val_type).is_none() {
+            let expected = match d.op {
+                crate::AtomicRmwBinOp::Xchg => "integer or floating point type!",
+                op if op.is_fp_operation() => {
+                    "floating-point or fixed vector of floating-point type!"
+                }
+                _ => "integer type!",
+            };
             return Err(self.fail(
                 f,
                 bb,

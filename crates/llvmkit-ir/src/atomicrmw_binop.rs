@@ -3,6 +3,18 @@
 
 use core::fmt;
 
+use crate::capability::Capability;
+use crate::module::ModuleBrand;
+use crate::r#type::{Type, TypeData, is_floating_point_data};
+
+/// The word types allowed by an operation, independent of their size.
+pub(crate) enum AtomicRmwValueKind {
+    ScalarInteger,
+    ScalarPointer,
+    ScalarFloat,
+    FixedFloatVector,
+}
+
 /// `atomicrmw` operation enum. Mirrors `AtomicRMWInst::BinOp` in
 /// `Instructions.h`. The keyword spellings come from
 /// `AtomicRMWInst::getOperationName` in `lib/IR/Instructions.cpp`.
@@ -78,6 +90,30 @@ impl AtomicRmwBinOp {
             Self::UdecWrap => "udec_wrap",
             Self::UsubCond => "usub_cond",
             Self::UsubSat => "usub_sat",
+        }
+    }
+
+    /// The operation's word category from Verifier::visitAtomicRMWInst.
+    /// Alignment and fixed, power-of-two access size are separate checks.
+    pub(crate) fn value_kind<B: ModuleBrand, C: Capability>(
+        self,
+        ty: Type<'_, B, C>,
+    ) -> Option<AtomicRmwValueKind> {
+        let fp = self.is_fp_operation();
+        match ty.data() {
+            TypeData::Integer { .. } if !fp => Some(AtomicRmwValueKind::ScalarInteger),
+            TypeData::Pointer { .. } if self == Self::Xchg => {
+                Some(AtomicRmwValueKind::ScalarPointer)
+            }
+            TypeData::FixedVector { elem, .. }
+                if fp && is_floating_point_data(ty.module.type_data(*elem)) =>
+            {
+                Some(AtomicRmwValueKind::FixedFloatVector)
+            }
+            data if (fp || self == Self::Xchg) && is_floating_point_data(data) => {
+                Some(AtomicRmwValueKind::ScalarFloat)
+            }
+            _ => None,
         }
     }
 

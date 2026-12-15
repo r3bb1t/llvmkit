@@ -1,5 +1,26 @@
 # M6 implementation checkpoints
 
+## Atomic RMW word and result projections
+
+`AtomicRmwInst::values` relates the supplied word to the old value returned
+by the same instruction. Its typed branches retain exact scalar integer,
+scalar pointer, scalar floating and fixed floating vector shapes at the
+classifying view's capability. The observer and verifier share the
+operation-dependent category rules. Unverified instructions can expose an
+ineligible pair at its shared exact type. Access size and alignment still
+have their own LLVM requirements. The memory analysis uses `access_type`
+directly. Typed RMW construction remains a separate admission path to finish.
+
+The `crates` tree `cd7bbe1f2af45a9a2c138528f84b0a984cf89c83` passed
+the Rust 1.96.0 `llvmkit-ir` unit tests, `builder_atomic`,
+`atomic_rmw_projections`, `instruction_memory`, `parser_remaining_opcodes`,
+`upstream_registry_drift`, the `AtomicRmwValuePair` compile-fail doctest and
+the `typestate_compile_fail` harness. LLVM 22.1.4 verified llvmkit's
+emitted RMW fixture and its use lists. Bitcode matched under `llvm-diff`.
+LLVM's `test/Assembler/invalid-atomicrmw-scalable.ll` kept its original
+FileCheck assertions for each split fixture.
+Workspace Clippy passed with all targets, all features and `-D warnings`.
+
 ## Verified memory extents and access addresses
 
 Verified memory queries preserve sizedness for load, store, compare-exchange

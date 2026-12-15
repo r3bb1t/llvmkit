@@ -437,7 +437,7 @@ impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
                 MemoryOperation::Atomic(sized_access(exchange.pointer(), exchange.access_type()))
             }
             Inst(AtomicRmw(rmw)) => {
-                MemoryOperation::Atomic(sized_access(rmw.pointer(), rmw.value_operand().ty()))
+                MemoryOperation::Atomic(sized_access(rmw.pointer(), rmw.access_type()))
             }
             Inst(VaArg(va_arg)) => MemoryOperation::VaArg(va_arg.pointer()),
             Inst(Call(_)) | Term(Invoke(_) | CallBr(_)) => MemoryOperation::Call,

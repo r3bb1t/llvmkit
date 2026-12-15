@@ -293,17 +293,17 @@ pub use instruction::{
 };
 pub use instructions::{
     AddInst, AddrSpaceCastInst, AllocaInst, AndInst, AshrInst, AtomicCmpXchgInst, AtomicRmwInst,
-    BinaryOp, BitCastInst, BranchInst, CallBase, CallBrInst, CallInst, Callee, CatchPadInst,
-    CatchReturnInst, CatchSwitchInst, CleanupPadInst, CleanupReturnInst, Cmp, CmpXchgOperandPair,
-    CmpXchgOperands, DetachedCallSite, ExtractElementInst, ExtractValueInst, FaddInst, FcmpInst,
-    FdivInst, FenceInst, FmulInst, FnegInst, FnegKind, FpExtInst, FpPhiInst, FpToSiInst,
-    FpToUiInst, FpTruncInst, FreezeInst, FremInst, FsubInst, GepIndex, GepInst, GepPointer,
-    GepPointerId, IcmpInst, IndirectBrInst, InsertElementInst, InsertValueInst, IntToPtrInst,
-    InvokeInst, LandingPadInst, LoadInst, LshrInst, MulInst, OrInst, OtherPhiInst, PhiInst,
-    PointerPhiInst, PtrToAddrInst, PtrToIntInst, ResumeInst, RetInst, SdivInst, SelectInst,
-    SextInst, ShlInst, ShuffleVectorInst, SiToFpInst, SremInst, StoreInst, SubInst, SwitchInst,
-    TruncInst, TypedCallInst, UdivInst, UiToFpInst, UnreachableInst, UremInst, VaArgInst, XorInst,
-    ZextInst,
+    AtomicRmwValuePair, AtomicRmwValues, BinaryOp, BitCastInst, BranchInst, CallBase, CallBrInst,
+    CallInst, Callee, CatchPadInst, CatchReturnInst, CatchSwitchInst, CleanupPadInst,
+    CleanupReturnInst, Cmp, CmpXchgOperandPair, CmpXchgOperands, DetachedCallSite,
+    ExtractElementInst, ExtractValueInst, FaddInst, FcmpInst, FdivInst, FenceInst, FmulInst,
+    FnegInst, FnegKind, FpExtInst, FpPhiInst, FpToSiInst, FpToUiInst, FpTruncInst, FreezeInst,
+    FremInst, FsubInst, GepIndex, GepInst, GepPointer, GepPointerId, IcmpInst, IndirectBrInst,
+    InsertElementInst, InsertValueInst, IntToPtrInst, InvokeInst, LandingPadInst, LoadInst,
+    LshrInst, MulInst, OrInst, OtherPhiInst, PhiInst, PointerPhiInst, PtrToAddrInst, PtrToIntInst,
+    ResumeInst, RetInst, SdivInst, SelectInst, SextInst, ShlInst, ShuffleVectorInst, SiToFpInst,
+    SremInst, StoreInst, SubInst, SwitchInst, TruncInst, TypedCallInst, UdivInst, UiToFpInst,
+    UnreachableInst, UremInst, VaArgInst, XorInst, ZextInst,
 };
 pub use instructions::{
     cast_is_valid, indexed_aggregate_type, indexed_gep_type, is_eliminable_cast_pair,
