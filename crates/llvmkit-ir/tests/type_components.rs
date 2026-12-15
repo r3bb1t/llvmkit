@@ -3,10 +3,10 @@
 
 use llvmkit_ir::{
     AddressSpace, ArrLenDyn, ArrayType, BitSize, CastOpcode, ConstantFolder, DataLayout, Dyn,
-    ElemDyn, IntrinsicId, IrBuilder, IrBuilderFolder, IrError, LenDyn, Linkage, MAX_INT_BITS,
-    Module, ShuffleMaskElem, SizedType, TargetExtParameterRule, TargetExtProperty, Type,
-    TypeKindLabel, TypePosition, TypedPointee, TypedPointerType, VectorType, address_space,
-    cast_is_valid, constant_fold_shuffle_vector_instruction, lanes,
+    IntDyn, IntrinsicId, IrBuilder, IrBuilderFolder, IrError, Len, LenDyn, Linkage, MAX_INT_BITS,
+    Module, ScalableLen, ShuffleMaskElem, SizedType, TargetExtParameterRule, TargetExtProperty,
+    Type, TypeKindLabel, TypePosition, TypedPointee, TypedPointerType, VecLen, VectorType, Width,
+    address_space, cast_is_valid, constant_fold_shuffle_vector_instruction, lanes,
 };
 
 /// Mirrors the `BitCast` arm of `CastInst::castIsValid`, which compares two
@@ -48,11 +48,20 @@ fn a_typed_vector_keeps_its_element_marker() {
     let v: VectorType<'_, i32, LenDyn, _, _> = VectorType::of(m.i32_type(), lanes::<4>());
     assert_eq!(v.to_string(), "<4 x i32>");
     assert_eq!(v.min_len().get(), 4);
+    assert_eq!(Len::<4>::static_count(), Some(v.element_count()));
     let s = VectorType::scalable_of(m.f64_type(), lanes::<2>());
     assert_eq!(s.to_string(), "<vscale x 2 x double>");
+    assert_eq!(s.element_count().known_min(), lanes::<2>());
+    assert_eq!(ScalableLen::<2>::static_count(), Some(s.element_count()));
+    assert_ne!(Len::<2>::static_count(), Some(s.element_count()));
+    assert_eq!(ScalableLen::<2>::static_len(), None);
+    assert_eq!(LenDyn::static_count(), None);
     let dyn_int = m.custom_width_int_type(7).expect("i7 is a legal width");
-    let d: VectorType<'_, ElemDyn, LenDyn, _, _> = VectorType::of(dyn_int, lanes::<3>());
+    let d: VectorType<'_, IntDyn, LenDyn, _, _> = VectorType::of(dyn_int, lanes::<3>());
     assert_eq!(d.to_string(), "<3 x i7>");
+    let wide: VectorType<'_, Width<37>, LenDyn, _, _> =
+        VectorType::of(m.int_type_n::<37>(), lanes::<4>());
+    assert_eq!(wide.to_string(), "<4 x i37>");
 }
 
 /// The erased vector constructors — on `Module` and on `ModuleView` — refuse
@@ -260,6 +269,11 @@ fn a_typed_array_takes_any_valid_element() {
     assert_eq!(nested.to_string(), "[2 x [3 x double]]");
     let of_vectors = ArrayType::of(VectorType::of(m.i8_type(), lanes::<4>()), 0);
     assert_eq!(of_vectors.to_string(), "[0 x <4 x i8>]");
+    let runtime_int = m.custom_width_int_type(7).expect("i7 is a legal width");
+    let dynamic: ArrayType<'_, IntDyn, ArrLenDyn, _, _> = ArrayType::of(runtime_int, 2);
+    assert_eq!(dynamic.to_string(), "[2 x i7]");
+    let wide: ArrayType<'_, Width<37>, ArrLenDyn, _, _> = ArrayType::of(m.int_type_n::<37>(), 2);
+    assert_eq!(wide.to_string(), "[2 x i37]");
 }
 
 /// The erased array constructor refuses what `ArrayType::isValidElementType`

@@ -919,7 +919,7 @@ fn read_only_predicates_take_each_operand_at_its_own_capability() -> Result<(), 
     b.ret(m.resolve(quotient)?)?;
     let m = module.verify()?;
 
-    let Some(InstructionKind::Add(add)) =
+    let Some(InstructionKind::Add(llvmkit_ir::ScalarOrVector::Scalar(add))) =
         InstructionView::try_from(m.resolve(sum)?.as_erased())?.kind()
     else {
         panic!("%sum is an add");

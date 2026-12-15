@@ -207,7 +207,9 @@ pub trait PossiblyExactOperator<'ctx> {
     fn is_exact(&self) -> bool;
 }
 
-impl<'ctx, B: ModuleBrand, C: Capability> OverflowingBinaryOperator<'ctx> for AddInst<'ctx, B, C> {
+impl<'ctx, S: crate::IntegerShape, B: ModuleBrand, C: Capability> OverflowingBinaryOperator<'ctx>
+    for AddInst<'ctx, S, B, C>
+{
     #[inline]
     fn has_no_unsigned_wrap(self) -> bool {
         AddInst::has_no_unsigned_wrap(self)
@@ -218,7 +220,9 @@ impl<'ctx, B: ModuleBrand, C: Capability> OverflowingBinaryOperator<'ctx> for Ad
     }
 }
 
-impl<'ctx, B: ModuleBrand, C: Capability> OverflowingBinaryOperator<'ctx> for SubInst<'ctx, B, C> {
+impl<'ctx, S: crate::IntegerShape, B: ModuleBrand, C: Capability> OverflowingBinaryOperator<'ctx>
+    for SubInst<'ctx, S, B, C>
+{
     #[inline]
     fn has_no_unsigned_wrap(self) -> bool {
         SubInst::has_no_unsigned_wrap(self)

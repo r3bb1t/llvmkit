@@ -1,5 +1,5 @@
-error[E0599]: no method named `as_instruction` found for struct `AddInst<'ctx, B, C>` in the current scope
+error[E0599]: no method named `as_instruction` found for struct `AddInst<'ctx, S, B, C>` in the current scope
   --> tests/compile_fail/per_opcode_handle_cannot_mint_instruction.rs:35:25
    |
 35 |         let _inst = add.as_instruction();
-   |                         ^^^^^^^^^^^^^^ method not found in `AddInst<'_, DynBrand>`
+   |                         ^^^^^^^^^^^^^^ method not found in `AddInst<'_, IntDyn, DynBrand>`

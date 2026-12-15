@@ -4,9 +4,9 @@ This is the approved design for M6 and M7. The API spellings in the examples
 are design targets. Use the [implementation checklist](ownership-implementation.md)
 for verification status and the [Revision 3.3 handoff](ownership-feasibility/handoff.md)
 for the M0–M4 contract. M5 supplies exclusive writes, live identity admission,
-function membership checks, and checked publication. M6 and M7 are paused
-pending authorization. Keep intrinsics and the arena backend experiment
-outside this migration.
+function membership checks, and checked publication. The [M6 checkpoints](m6-in-progress.md)
+record implementation progress. M7 requires explicit authorization. Keep
+intrinsics and the arena backend experiment outside this migration.
 
 Use [llvmkit at `fa413c65`](https://github.com/r3bb1t/llvmkit/tree/fa413c65000d61cd7a7601dcecb448fc6a7f94d2)
 for the reviewed M4 comparison, LLVM 22.1.4 for IR behavior, Rust 1.96.0 for

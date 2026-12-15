@@ -208,6 +208,11 @@ pub struct MemoryInstruction<'read, B: ModuleBrand> {
     inst: InstructionView<'read, B, ReadOnly>,
 }
 
+struct SingleAccess<'read, B: ModuleBrand> {
+    pointer: PointerValue<'read, SpaceDyn, B, ReadOnly>,
+    access_type: Option<Type<'read, B, ReadOnly>>,
+}
+
 /// A read-only view admitted by verification for the duration of a read.
 #[derive(Branded)]
 pub struct VerifiedRead<'read, B: ModuleBrand> {
@@ -319,24 +324,19 @@ impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
     /// type and the module's layout. A `va_arg` has an unknown forward extent.
     /// Returns `None` if this instruction has no single-access projection.
     pub fn single_access_size(&self) -> Option<LocationSize> {
-        let (_, access_type) = self.single_access_operands()?;
-        Some(self.access_size(access_type))
+        let access = self.single_access_operands()?;
+        Some(self.access_size(access.access_type))
     }
 
     /// Project an access for the five cases in LLVM's `MemoryLocation::getOrNone`.
     ///
     /// A missing location places no bound on the instruction's memory effects.
     pub fn single_access_location(&self) -> Option<MemoryLocation<'read, SpaceDyn, B>> {
-        let (pointer, access_type) = self.single_access_operands()?;
-        Some(self.location_for_access(pointer, access_type))
+        let access = self.single_access_operands()?;
+        Some(self.location_for_access(access.pointer, access.access_type))
     }
 
-    fn single_access_operands(
-        &self,
-    ) -> Option<(
-        PointerValue<'read, SpaceDyn, B, ReadOnly>,
-        Option<Type<'read, B, ReadOnly>>,
-    )> {
+    fn single_access_operands(&self) -> Option<SingleAccess<'read, B>> {
         let (pointer, access_type) = match self.inst.kind()? {
             InstructionKind::Load(load) => (load.pointer(), Some(load.loaded_ty())),
             InstructionKind::Store(store) => (store.pointer(), Some(store.value_operand().ty())),
@@ -347,7 +347,10 @@ impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
             InstructionKind::VaArg(va_arg) => (va_arg.pointer(), None),
             _ => return None,
         };
-        Some((pointer, access_type))
+        Some(SingleAccess {
+            pointer,
+            access_type,
+        })
     }
 
     fn access_size(&self, access_type: Option<Type<'read, B, ReadOnly>>) -> LocationSize {

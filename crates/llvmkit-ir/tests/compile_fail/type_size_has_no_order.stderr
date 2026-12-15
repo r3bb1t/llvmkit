@@ -1,13 +1,27 @@
-error[E0369]: binary operation `<` cannot be applied to type `TypeSize`
-  --> tests/compile_fail/type_size_has_no_order.rs:10:33
+error[E0369]: binary operation `<` cannot be applied to type `BitSize`
+ --> tests/compile_fail/type_size_has_no_order.rs:9:32
+  |
+9 |     let _ = BitSize::fixed(64) < BitSize::scalable(64);
+  |             ------------------ ^ --------------------- BitSize
+  |             |
+  |             BitSize
+  |
+note: `BitSize` does not implement `PartialOrd`
+ --> src/support/type_size.rs
+  |
+  | pub struct BitSize(Quantity);
+  | ^^^^^^^^^^^^^^^^^^ `BitSize` is defined in another crate
+
+error[E0369]: binary operation `<` cannot be applied to type `ByteSize`
+  --> tests/compile_fail/type_size_has_no_order.rs:10:32
    |
-10 |     let _ = TypeSize::fixed(64) < TypeSize::scalable(64);
-   |             ------------------- ^ ---------------------- TypeSize
+10 |     let _ = ByteSize::fixed(8) < ByteSize::scalable(8);
+   |             ------------------ ^ --------------------- ByteSize
    |             |
-   |             TypeSize
+   |             ByteSize
    |
-note: `TypeSize` does not implement `PartialOrd`
+note: `ByteSize` does not implement `PartialOrd`
   --> src/support/type_size.rs
    |
-   | pub struct TypeSize {
-   | ^^^^^^^^^^^^^^^^^^^ `TypeSize` is defined in another crate
+   | pub struct ByteSize(Quantity);
+   | ^^^^^^^^^^^^^^^^^^^ `ByteSize` is defined in another crate

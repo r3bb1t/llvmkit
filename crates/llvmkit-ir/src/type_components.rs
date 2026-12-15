@@ -27,7 +27,8 @@ use crate::r#type::{IrType, Type, TypeSlotAccess};
 use crate::vec_len::{LenDyn, VecLen};
 
 mod sealed {
-    pub trait Sealed {}
+    pub trait Vector<B: super::ModuleBrand> {}
+    pub trait Array<B: super::ModuleBrand> {}
 }
 
 /// The lane count `N` as a [`NonZeroU32`], checked at compile time.
@@ -67,7 +68,7 @@ pub const fn lanes<const N: u32>() -> NonZeroU32 {
     note = "a target type that declares `CanBeVectorElement`, or any runtime `Type`, goes \
             through `vector_type(ty, lanes)?`, which checks it (`VectorType::isValidElementType`)"
 )]
-pub trait VectorElement<'ctx, B: ModuleBrand + 'ctx>: IrType<'ctx, B> + sealed::Sealed {
+pub trait VectorElement<'ctx, B: ModuleBrand + 'ctx>: IrType<'ctx, B> + sealed::Vector<B> {
     /// The element marker the vector carries: the scalar marker when the
     /// handle has one (`i32`, `f64`, …), [`ElemDyn`] otherwise.
     type Elem: VecElem;
@@ -90,7 +91,7 @@ pub trait VectorElement<'ctx, B: ModuleBrand + 'ctx>: IrType<'ctx, B> + sealed::
     note = "a runtime `Type` goes through `array_type(ty, len)?`, which checks it \
             (`ArrayType::isValidElementType`)"
 )]
-pub trait ArrayElement<'ctx, B: ModuleBrand + 'ctx>: IrType<'ctx, B> + sealed::Sealed {
+pub trait ArrayElement<'ctx, B: ModuleBrand + 'ctx>: IrType<'ctx, B> + sealed::Array<B> {
     /// The element marker the array carries: the scalar marker when the handle
     /// has one, [`ElemDyn`] otherwise.
     type Elem: VecElem;
@@ -101,7 +102,8 @@ pub trait ArrayElement<'ctx, B: ModuleBrand + 'ctx>: IrType<'ctx, B> + sealed::S
 // `ArrayType::isValidElementType`.
 macro_rules! scalar_elements {
     ($handle:ident: $($marker:ty => $elem:ty),+ $(,)?) => {$(
-        impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> sealed::Sealed for $handle<'ctx, $marker, B, C> {}
+        impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> sealed::Vector<B> for $handle<'ctx, $marker, B, C> {}
+        impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> sealed::Array<B> for $handle<'ctx, $marker, B, C> {}
         impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> VectorElement<'ctx, B>
             for $handle<'ctx, $marker, B, C>
         {
@@ -115,26 +117,34 @@ macro_rules! scalar_elements {
     )+};
 }
 
-scalar_elements!(IntType: bool => bool, i8 => i8, i16 => i16, i32 => i32, i64 => i64, i128 => i128, IntDyn => ElemDyn);
+scalar_elements!(IntType: bool => bool, i8 => i8, i16 => i16, i32 => i32, i64 => i64, i128 => i128, IntDyn => IntDyn);
 scalar_elements!(FloatType: f32 => f32, f64 => f64, Half => Half, Bfloat => Bfloat, Fp128 => Fp128, X86Fp80 => X86Fp80, PpcFp128 => PpcFp128, FloatDyn => ElemDyn);
 
-impl<'ctx, const N: u32, B: ModuleBrand + 'ctx, C: Capability> sealed::Sealed
+impl<'ctx, const N: u32, B: ModuleBrand + 'ctx, C: Capability> sealed::Vector<B>
+    for IntType<'ctx, Width<N>, B, C>
+{
+}
+impl<'ctx, const N: u32, B: ModuleBrand + 'ctx, C: Capability> sealed::Array<B>
     for IntType<'ctx, Width<N>, B, C>
 {
 }
 impl<'ctx, const N: u32, B: ModuleBrand + 'ctx, C: Capability> VectorElement<'ctx, B>
     for IntType<'ctx, Width<N>, B, C>
 {
-    type Elem = ElemDyn;
+    type Elem = Width<N>;
 }
 impl<'ctx, const N: u32, B: ModuleBrand + 'ctx, C: Capability> ArrayElement<'ctx, B>
     for IntType<'ctx, Width<N>, B, C>
 {
-    type Elem = ElemDyn;
+    type Elem = Width<N>;
 }
 
 // A pointer in any address space is a vector and an array element.
-impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> sealed::Sealed
+impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> sealed::Vector<B>
+    for PointerType<'ctx, A, B, C>
+{
+}
+impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> sealed::Array<B>
     for PointerType<'ctx, A, B, C>
 {
 }
@@ -153,7 +163,7 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> ArrayElement<'ctx
 // above: arrays, structs of any body state (an opaque struct included),
 // vectors of any length and scalability, and every target type, whatever
 // properties it declares.
-impl<'ctx, E: VecElem, L: ArrayLen, B: ModuleBrand + 'ctx, C: Capability> sealed::Sealed
+impl<'ctx, E: VecElem, L: ArrayLen, B: ModuleBrand + 'ctx, C: Capability> sealed::Array<B>
     for ArrayType<'ctx, E, L, B, C>
 {
 }
@@ -163,7 +173,7 @@ impl<'ctx, E: VecElem, L: ArrayLen, B: ModuleBrand + 'ctx, C: Capability> ArrayE
     type Elem = ElemDyn;
 }
 
-impl<'ctx, Body: StructBodyState, B: ModuleBrand + 'ctx, C: Capability> sealed::Sealed
+impl<'ctx, Body: StructBodyState, B: ModuleBrand + 'ctx, C: Capability> sealed::Array<B>
     for StructType<'ctx, Body, B, C>
 {
 }
@@ -173,7 +183,7 @@ impl<'ctx, Body: StructBodyState, B: ModuleBrand + 'ctx, C: Capability> ArrayEle
     type Elem = ElemDyn;
 }
 
-impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, C: Capability> sealed::Sealed
+impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, C: Capability> sealed::Array<B>
     for VectorType<'ctx, E, L, B, C>
 {
 }
@@ -183,7 +193,7 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, C: Capability> ArrayEle
     type Elem = ElemDyn;
 }
 
-impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> sealed::Sealed for TargetExtType<'ctx, B, C> {}
+impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> sealed::Array<B> for TargetExtType<'ctx, B, C> {}
 impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> ArrayElement<'ctx, B>
     for TargetExtType<'ctx, B, C>
 {

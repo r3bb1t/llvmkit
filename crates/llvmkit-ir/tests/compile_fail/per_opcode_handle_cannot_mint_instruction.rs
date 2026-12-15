@@ -31,7 +31,7 @@ fn main() {
     let view =
         InstructionView::try_from(b.resolve(add_value).expect("live ID").as_erased()).unwrap();
 
-    if let Some(InstructionKind::Add(add)) = view.kind() {
+    if let Some(InstructionKind::Add(llvmkit_ir::ScalarOrVector::Scalar(add))) = view.kind() {
         let _inst = add.as_instruction();
     }
 }

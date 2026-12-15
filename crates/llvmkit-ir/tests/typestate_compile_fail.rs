@@ -124,6 +124,8 @@ fn typestate_compile_fail() {
         "tests/compile_fail/finished_landingpad_cannot_reopen_through_instruction_kind.rs",
     );
     t.compile_fail("tests/compile_fail/per_opcode_handle_cannot_mint_instruction.rs");
+    t.compile_fail("tests/compile_fail/classified_integer_instruction_contract.rs");
+    t.compile_fail("tests/compile_fail/dynamic_vector_element_cannot_forge_static_layout.rs");
     t.compile_fail("tests/compile_fail/value_cannot_mint_instruction_lifecycle.rs");
     t.compile_fail("tests/compile_fail/block_terminator_view_cannot_erase.rs");
     t.compile_fail("tests/compile_fail/reshape_stale_cfg_analysis_across_edit.rs");
@@ -157,6 +159,7 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/build_with_dyn_pointer.rs");
     t.compile_fail("tests/compile_fail/try_build_with_dyn_pointer.rs");
     t.compile_fail("tests/compile_fail/type_size_has_no_order.rs");
+    t.compile_fail("tests/compile_fail/bit_size_is_not_a_byte_extent.rs");
     t.compile_fail("tests/compile_fail/data_layout_takes_an_address_space.rs");
     t.compile_fail("tests/compile_fail/build_with_id.rs");
     t.compile_fail("tests/compile_fail/typed_pointer_is_not_an_ir_type.rs");

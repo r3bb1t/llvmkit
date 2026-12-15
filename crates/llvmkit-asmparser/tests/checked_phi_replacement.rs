@@ -232,11 +232,12 @@ exit:
             let Some(InstructionKind::Phi(phi)) = join.next().unwrap().kind() else {
                 panic!("expected phi");
             };
-            let Some(InstructionKind::Add(add)) = sum.kind() else {
+            let Some(InstructionKind::Add(llvmkit_ir::ScalarOrVector::Scalar(add))) = sum.kind()
+            else {
                 panic!("expected add")
             };
-            let a = add.lhs().id();
-            let b = add.rhs().id();
+            let a = add.lhs().as_erased().id();
+            let b = add.rhs().as_erased().id();
             let incoming = phi.incoming_target(left, a)?;
             let operand = join
                 .next()

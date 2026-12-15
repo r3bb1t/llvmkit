@@ -91,6 +91,7 @@ pub mod instr_types;
 pub mod instruction;
 pub mod instructions;
 pub mod int_width;
+mod integer_binary;
 pub mod intrinsic_inst;
 pub mod intrinsics;
 pub mod ir_builder;
@@ -297,6 +298,10 @@ pub use instructions::{
 pub use instructions::{
     cast_is_valid, indexed_aggregate_type, indexed_gep_type, is_eliminable_cast_pair,
 };
+pub use integer_binary::{
+    AddKind, BinaryOperands, Emission, IntegerBinary, IntegerShape, IntegerShapeAt, IntegerValue,
+    ProducesValue, SameOperands, ScalarOrVector, SubKind, VectorShape,
+};
 pub use intrinsic_inst::{IntrinsicInst, LifetimeIntrinsic, MemIntrinsic};
 pub use intrinsics::{
     BinaryIntrinsic, IntrinsicDescriptor, IntrinsicId, IntrinsicNameResolution,
@@ -425,15 +430,15 @@ pub use struct_schema::{
     IrField, LayoutValue, LoweredField, SchemaValue, StructFieldAt, StructFields, StructOf,
     StructSchema, StructSchemaValue,
 };
-pub use support::type_size::TypeSize;
+pub use support::type_size::{BitSize, ByteSize};
 pub use sync_scope::SyncScope;
 pub use transforms::utils::instruction_worklist::Worklist;
-pub use r#type::{IrType, MAX_INT_BITS, MIN_INT_BITS, Type, TypeKind};
+pub use r#type::{ElementCount, IrType, MAX_INT_BITS, MIN_INT_BITS, Type, TypeKind};
 pub use type_components::{ArrayElement, VectorElement, lanes};
 pub use typed_pointer_type::{TypedPointee, TypedPointerElement, TypedPointerType};
 pub use typed_pointer_value::TypedPointerValue;
 pub use unnamed_addr::UnnamedAddr;
-pub use r#use::Use;
+pub use r#use::{OperandRole, Use};
 pub use user::User;
 pub use value::{
     ArrayValue, FloatValue, FunctionTypedValue, HasDebugLoc, HasName, IntValue, IntoErasedValue,
@@ -441,10 +446,11 @@ pub use value::{
     UseListOrderError, Value, ValueCategory, VectorValue,
 };
 pub use value_id::{
-    AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FloatValueId, FpPhiInstId,
+    AddId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FloatValueId, FpPhiInstId,
     FreezeInstId, FunctionId, GlobalAliasId, GlobalId, GlobalIfuncId, IntValueId, IntrinsicInstId,
-    OtherPhiInstId, PhiInstId, PhiValueId, PointerPhiInstId, PointerValueId, TypedCallInstId,
-    TypedFunctionId, TypedVarArgsFunctionId, VaArgInstId, ValueId, ViewIn,
+    OtherPhiInstId, PhiInstId, PhiValueId, PointerPhiInstId, PointerValueId, SubId,
+    TypedCallInstId, TypedFunctionId, TypedVarArgsFunctionId, VaArgInstId, ValueId, VectorValueId,
+    ViewIn,
 };
 
 pub use analysis::alias_analysis::{AAConfiguration, AAManager, AAResults, AliasResult};
@@ -538,7 +544,7 @@ pub use element::{ElemDyn, StaticVecElem, VecElem, WrapWitness};
 pub use int_width::{
     IntDyn, IntWidth, IntoConstantInt, IntoIntValue, StaticIntWidth, WiderThan, Width,
 };
-pub use vec_len::{Len, LenDyn, StaticVecLen, VecLen};
+pub use vec_len::{Len, LenDyn, ScalableLen, StaticVecLen, VecLen};
 // `bool`/`i8`/`i16`/`i32`/`i64`/`i128` are std types — no re-export.
 
 #[cfg(feature = "macros")]

@@ -44,7 +44,7 @@ pub mod no_folder;
 use crate::Branded;
 use crate::layout_token::ConstantPublication;
 use crate::slot_hash::SlotSet;
-use crate::{CrateOnly, IntoIrResult};
+use crate::{CrateOnly, Emission, IntoIrResult};
 use core::marker::PhantomData;
 use core::num::NonZeroU32;
 
@@ -137,14 +137,25 @@ use super::value::{
     StructValue, Value, ValueKindData, ValueSlot, ValueSlotAccess, ValueUse, VectorValue,
 };
 use super::value_id::{
-    AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FloatValueId, FpPhiInstId,
+    AddId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FloatValueId, FpPhiInstId,
     FreezeInstId, IntValueId, IntrinsicInstId, OtherPhiInstId, PhiInstId, PointerPhiInstId,
-    PointerValueId, TypedCallInstId, VaArgInstId, ValueId, ViewIn,
+    PointerValueId, SubId, TypedCallInstId, VaArgInstId, ValueId, ViewIn,
 };
 use super::value_symbol_table::PreparedLocalName;
 use super::vec_len::{LenDyn, StaticVecLen, VecLen};
 use crate::support::alignment::{Align, MaybeAlign};
 use crate::support::atomic_ordering::AtomicOrdering;
+
+type IntegerEmission<'ctx, W, B> = Emission<IntValue<'ctx, W, B>, IntValue<'ctx, W, B>>;
+
+#[inline]
+fn integer_emission_value<W: IntWidth, B: ModuleBrand>(
+    emission: IntegerEmission<'_, W, B>,
+) -> IntValue<'_, W, B> {
+    match emission {
+        Emission::Inserted(value) | Emission::Reused(value) => value,
+    }
+}
 
 /// A known insertion converts its name before planning the source schema.
 /// A potential fold defers the caller's conversion until actual insertion.
@@ -2262,6 +2273,64 @@ where
         .map(|v| v.id())
     }
 
+    /// Add with normal folding, retaining a typed ID if an instruction is
+    /// published. A folded value keeps its ordinary integer value ID.
+    pub fn int_add_outcome<W, Lhs, Rhs>(
+        &self,
+        lhs: Lhs,
+        rhs: Rhs,
+    ) -> IrResult<Emission<AddId<W, B>, IntValueId<W, B>>>
+    where
+        W: IntWidth,
+        Lhs: IntoIntValue<'ctx, W, B>,
+        Rhs: IntoIntValue<'ctx, W, B>,
+    {
+        let outcome = self.int_binop_flagged_outcome(
+            BinaryOpcode::Add,
+            lhs,
+            rhs,
+            "",
+            AddFlags::new(),
+            InstructionKindData::Add,
+        )?;
+        Ok(match outcome {
+            Emission::Inserted(value) => Emission::Inserted(AddId::from_raw(
+                self.module.id(),
+                value.slot_trusting_same_module(),
+            )),
+            Emission::Reused(value) => Emission::Reused(value.id()),
+        })
+    }
+
+    /// Subtract with normal folding, retaining a typed ID if an instruction
+    /// is published. A folded value keeps its ordinary integer value ID.
+    pub fn int_sub_outcome<W, Lhs, Rhs>(
+        &self,
+        lhs: Lhs,
+        rhs: Rhs,
+    ) -> IrResult<Emission<SubId<W, B>, IntValueId<W, B>>>
+    where
+        W: IntWidth,
+        Lhs: IntoIntValue<'ctx, W, B>,
+        Rhs: IntoIntValue<'ctx, W, B>,
+    {
+        let outcome = self.int_binop_flagged_outcome(
+            BinaryOpcode::Sub,
+            lhs,
+            rhs,
+            "",
+            SubFlags::new(),
+            InstructionKindData::Sub,
+        )?;
+        Ok(match outcome {
+            Emission::Inserted(value) => Emission::Inserted(SubId::from_raw(
+                self.module.id(),
+                value.slot_trusting_same_module(),
+            )),
+            Emission::Reused(value) => Emission::Reused(value.id()),
+        })
+    }
+
     /// Produce `mul lhs, rhs`. Mirrors `IRBuilder::CreateMul`.
     pub fn int_mul<W, Lhs, Rhs, Name>(
         &self,
@@ -2812,10 +2881,31 @@ where
         Kind: FnOnce(BinaryOpData) -> InstructionKindData,
         N: AsRef<str>,
     {
+        self.int_binop_flagged_outcome(opcode, lhs, rhs, name, flags, kind_ctor)
+            .map(integer_emission_value)
+    }
+
+    fn int_binop_flagged_outcome<W, Lhs, Rhs, Flags, Kind, N>(
+        &self,
+        opcode: BinaryOpcode,
+        lhs: Lhs,
+        rhs: Rhs,
+        name: N,
+        flags: Flags,
+        kind_ctor: Kind,
+    ) -> IrResult<IntegerEmission<'ctx, W, B>>
+    where
+        W: IntWidth,
+        Lhs: IntoIntValue<'ctx, W, B>,
+        Rhs: IntoIntValue<'ctx, W, B>,
+        Flags: WriteBinopFlags,
+        Kind: FnOnce(BinaryOpData) -> InstructionKindData,
+        N: AsRef<str>,
+    {
         self.module.require_coherent()?;
         let lhs = lhs.into_int_value(self.mutable_ref())?;
         let rhs = rhs.into_int_value(self.mutable_ref())?;
-        self.int_binop_values(opcode, lhs, rhs, name, flags, kind_ctor)
+        self.int_binop_outcome(opcode, lhs, rhs, name, flags, kind_ctor)
     }
 }
 
@@ -2852,6 +2942,25 @@ where
         flags: Flags,
         kind_ctor: Kind,
     ) -> IrResult<IntValue<'ctx, W, B>>
+    where
+        W: IntWidth,
+        Flags: WriteBinopFlags,
+        Kind: FnOnce(BinaryOpData) -> InstructionKindData,
+        Name: AsRef<str>,
+    {
+        self.int_binop_outcome(opcode, lhs, rhs, name, flags, kind_ctor)
+            .map(integer_emission_value)
+    }
+
+    fn int_binop_outcome<W, Flags, Kind, Name>(
+        &self,
+        opcode: BinaryOpcode,
+        lhs: IntValue<'ctx, W, B>,
+        rhs: IntValue<'ctx, W, B>,
+        name: Name,
+        flags: Flags,
+        kind_ctor: Kind,
+    ) -> IrResult<IntegerEmission<'ctx, W, B>>
     where
         W: IntWidth,
         Flags: WriteBinopFlags,
@@ -2899,9 +3008,10 @@ where
         };
         if let Some(folded) = folded {
             let folded = self.accept_folded_int(folded, lhs)?;
-            return Ok(folded);
+            return Ok(Emission::Reused(folded));
         }
         self.append_checked_integer(lhs.ty(), kind_ctor(payload), name.as_ref())
+            .map(Emission::Inserted)
     }
 }
 
@@ -2943,9 +3053,9 @@ where
     // already accepts (`is_int_or_int_vector`), but there was no builder
     // path to emit it. These `_dyn` wrappers take erased [`Value`] operands
     // and skip the scalar-only `IntoIntValue` conversion, mirroring the
-    // untyped cast builder [`bitcast_dyn`]. The result type is the
-    // LHS operand's type; the caller is responsible for operand-type
-    // agreement (the LLVM verifier rejects ill-formed binops).
+    // untyped cast builder [`bitcast_dyn`]. Admission checks that both
+    // operands have the same exact integer or integer-vector type. The
+    // result has that type.
     //
     // Because the result may be a *vector*, these return the erased
     // `ValueId<B>` rather than the typed `IntValueId<W, B>` the scalar family
@@ -3004,6 +3114,24 @@ where
             }
             .into());
         }
+        self.int_binop_same_type(opcode, lhs, rhs, flags, name, kind_ctor)
+    }
+
+    // Both operands have been admitted in this owner and their integer
+    // shapes and exact type are established by the caller.
+    fn int_binop_same_type<Kind, Name>(
+        &self,
+        opcode: BinaryOpcode,
+        lhs: Value<'ctx, B>,
+        rhs: Value<'ctx, B>,
+        flags: IntBinOpFlags,
+        name: Name,
+        kind_ctor: Kind,
+    ) -> IrResult<Value<'ctx, B>>
+    where
+        Kind: FnOnce(BinaryOpData) -> InstructionKindData,
+        Name: AsRef<str>,
+    {
         // Same opcode-keyed hook choice the typed `int_binop_flagged` path
         // makes, and for the same upstream reason: `IRBuilder::CreateAdd` and
         // friends pick `FoldNoWrapBinOp` / `FoldExactBinOp` / `FoldBinOp` by
@@ -5132,23 +5260,14 @@ where
 
     // ---- Typed vector ops: element/length-checked siblings ----
     //
-    // Additive, distinctly-named siblings of the erased vector builders
-    // above (`extract_element` / `insert_element` /
-    // `vector_splat_dyn`) and the erased integer-vector binop family
-    // (`int_add_dyn` & friends). The erased forms take `Value` operands (and
-    // a run-time lane count) and rely on the verifier for shape agreement;
-    // these carry the
-    // element marker `E` and the lane-count marker `L` in the type system,
-    // so an element-width mismatch (`<4 x i32>` vs `<4 x i64>`) or a
-    // lane-count mismatch (`Len<4>` vs `Len<2>`) is a compile error at the
-    // call site — for free, since both operands name the SAME `E, L`. They
-    // lower into the erased builders unchanged; the verifier stays as
-    // defense-in-depth.
+    // Both operands have the same exact type when `E` and `L` are static.
+    // Dynamic binops check the domain and exact type at admission. Both
+    // paths share folding and publication after admitting their operands.
 
     /// Crate-internal: shared body for the nine typed integer-vector binops.
     /// Both operands share the SAME `E` (integer element width) and `L`
     /// (static lane count), so element- and length-mismatches are compile
-    /// errors. Lowers into the erased [`Self::int_binop_dyn`].
+    /// errors. Admit both handles before folding against the shared type.
     fn vector_int_binop<E, L, Name, F2>(
         &self,
         opcode: BinaryOpcode,
@@ -5163,8 +5282,11 @@ where
         Name: AsRef<str>,
         F2: FnOnce(BinaryOpData) -> InstructionKindData,
     {
-        let r = self.int_binop_dyn(opcode, lhs.as_erased(), rhs.as_erased(), name, kind_ctor)?;
-        Ok(VectorValue::from_value_unchecked(r))
+        let lhs = lhs.into_erased_value(self.mutable_ref())?;
+        let rhs = rhs.into_erased_value(self.mutable_ref())?;
+        let result =
+            self.int_binop_same_type(opcode, lhs, rhs, IntBinOpFlags::new(), name, kind_ctor)?;
+        Ok(VectorValue::from_value_unchecked(result))
     }
 
     /// Typed element-wise `add` on two identically-typed integer vectors.

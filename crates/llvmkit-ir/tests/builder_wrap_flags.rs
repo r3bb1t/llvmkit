@@ -35,7 +35,7 @@ fn add_nuw_nsw_flags_round_trip() -> Result<(), IrError> {
     let r = b.int_add_with_flags(lhs, rhs, AddFlags::new().nuw().nsw(), "r")?;
     let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
     let add = match inst.kind() {
-        Some(InstructionKind::Add(a)) => a,
+        Some(InstructionKind::Add(llvmkit_ir::ScalarOrVector::Scalar(a))) => a,
         _ => panic!("expected Add"),
     };
     assert!(add.has_no_unsigned_wrap());
@@ -67,7 +67,7 @@ fn sub_mul_shl_flags_round_trip() -> Result<(), IrError> {
     let rhs: IntValue<'_, i32, _> = m.resolve(sub_fn)?.param(1)?.try_into()?;
     let r = b.int_sub_with_flags(lhs, rhs, SubFlags::new().nuw(), "r")?;
     let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
-    if let Some(InstructionKind::Sub(s)) = inst.kind() {
+    if let Some(InstructionKind::Sub(llvmkit_ir::ScalarOrVector::Scalar(s))) = inst.kind() {
         assert!(s.has_no_unsigned_wrap());
     } else {
         panic!("expected Sub");

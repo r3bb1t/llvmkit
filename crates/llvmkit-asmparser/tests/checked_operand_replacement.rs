@@ -1,7 +1,7 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
-    Analyses, DynBrand, FunctionPhases, IrError, IrResult, OperandEditError, PatchBody, User,
-    iterative_patch, run_function_pass,
+    Analyses, DynBrand, FunctionPhases, IrError, IrResult, OperandEditError, OperandRole,
+    PatchBody, User, iterative_patch, run_function_pass,
 };
 
 /// No upstream counterpart for a checked observed use. Uses `Use::set`
@@ -40,6 +40,11 @@ entry:
                 let mut instructions = entry.instructions()?;
                 let sum = instructions.next().unwrap();
                 let late = instructions.next().unwrap().to_erased();
+                let left = sum.operand_use(0).unwrap();
+                let right = sum.operand_use(1).unwrap();
+                assert_eq!(left.role(), OperandRole::Left);
+                assert_eq!(right.role(), OperandRole::Right);
+                assert_eq!(left.operand().id(), right.operand().id());
                 let observed = sum.as_non_terminator().unwrap().operand_target(1)?;
                 let old = sum.operand(1).unwrap();
                 let new = editor

@@ -9,17 +9,8 @@
 //! lifecycle mutation requires a builder-produced instruction or
 //! [`BlockCursor`](crate::iter::BlockCursor).
 //!
-//! ## Why arithmetic/memory handles carry no type parameters
-//!
-//! `CallInst<R>` / `PhiInst<W, P>` carry markers because the builder
-//! returns them typed and the marker gates real accessors. `AddInst`,
-//! `LoadInst`, and the other per-opcode handles do not: the typed
-//! information already lives on the value handles the builder returns
-//! (D4 — `int_add::<W>` returns `IntValue<W>`), and the handles'
-//! reachable constructors are rediscovery paths (`BlockCursor`,
-//! `InstructionView`, `TryFrom`) which are inherently dyn-shaped — a
-//! marker there would instantiate as `AddInst<IntDyn>` everywhere and
-//! gate nothing.
+//! Markers on an admitted instruction carry the shape its operand and
+//! result accessors project, including when a typed ID is resolved.
 
 use crate::Branded;
 use core::fmt;
@@ -94,6 +85,8 @@ use super::value_id::{
     OtherPhiInstId, PhiInstId, PointerPhiInstId, TypedCallInstId, VaArgInstId,
 };
 use crate::analysis::value_tracking::pointer_analysis::gep_has_all_zero_indices;
+
+pub use crate::integer_binary::{AddInst, SubInst};
 
 macro_rules! decl_binop_handle {
     (
@@ -181,14 +174,6 @@ macro_rules! decl_binop_handle {
     };
 }
 
-decl_binop_handle!(
-    /// `add` binary operator.
-    AddInst, Add
-);
-decl_binop_handle!(
-    /// `sub` binary operator.
-    SubInst, Sub
-);
 decl_binop_handle!(
     /// `mul` binary operator.
     MulInst, Mul

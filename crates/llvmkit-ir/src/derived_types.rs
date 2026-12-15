@@ -37,7 +37,7 @@ use super::intrinsics::{
     trunc_argument_type, vector_of_bitcasts_to_int,
 };
 use super::module::{ModuleBrand, ModuleRef};
-use super::r#type::{Type, TypeData, TypeKind, TypeSlot, TypeSlotAccess};
+use super::r#type::{ElementCount, Type, TypeData, TypeKind, TypeSlot, TypeSlotAccess};
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 
@@ -1293,33 +1293,30 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, C: Capability>
             .expect("VectorType invariant: wraps a Vector");
         Type::new(elem, self.module)
     }
+    /// Full lane count, including whether it scales with `vscale`.
+    #[inline]
+    pub fn element_count(self) -> ElementCount {
+        match self.module.type_data(self.id).element_count() {
+            Some(count) => count,
+            None => unreachable!("VectorType always holds a vector type"),
+        }
+    }
+
     /// Length: for fixed vectors, the exact lane count. For scalable
     /// vectors, the *minimum* lane count (the runtime value is a positive
     /// multiple of this). Never zero — a vector has at least one lane
     /// (`FixedVectorType::get` and `ScalableVectorType::get` assert it).
     #[inline]
     pub fn min_len(self) -> NonZeroU32 {
-        let (_, n, _) = self
-            .module
-            .type_data(self.id)
-            .as_vector()
-            .expect("VectorType invariant: wraps a Vector");
-        n
+        self.element_count().known_min()
     }
     #[inline]
     pub fn is_scalable(self) -> bool {
-        let (_, _, scalable) = self
-            .module
-            .type_data(self.id)
-            .as_vector()
-            .expect("VectorType invariant: wraps a Vector");
-        scalable
+        self.element_count().is_scalable()
     }
-    /// Statically known lane count, if the length marker `L` pins one.
-    /// `Some(N)` for `L = Len<N>`, `None` for the erased [`LenDyn`]. This is
-    /// the type-level view; [`min_len`](Self::min_len) reads the runtime
-    /// lane count from the arena regardless of `L`. Never zero, like
-    /// [`min_len`](Self::min_len).
+    /// Exact fixed lane count, if the length marker `L` supplies one.
+    /// [`VecLen::static_count`] also reports a known scalable minimum.
+    /// [`Self::element_count`] reads the complete runtime count.
     #[inline]
     pub fn static_len(self) -> Option<NonZeroU32> {
         L::static_len()
@@ -1336,10 +1333,11 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, C: Capability>
     where
         T: IrType<'ctx, B>,
     {
-        if self.is_scalable() {
-            self.module.scalable_vector_type(element, self.min_len())
+        let count = self.element_count();
+        if count.is_scalable() {
+            self.module.scalable_vector_type(element, count.known_min())
         } else {
-            self.module.vector_type(element, self.min_len())
+            self.module.vector_type(element, count.known_min())
         }
     }
     /// The vector of integers with this vector's element count and element

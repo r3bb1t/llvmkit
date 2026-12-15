@@ -292,18 +292,30 @@ impl TypeData {
 /// `VectorType::getElementCount` returns it: equality compares both the count
 /// and the scalability, as upstream's `getElementCount() == …` comparisons do.
 ///
-/// Upstream's `ElementCount` can be zero (`ElementCount::getFixed(0)` stands
-/// for "not a vector" in `CastInst::castIsValid`); this one cannot, because no
-/// vector has zero lanes — "not a vector" is `None` from
-/// [`TypeData::element_count`].
+/// A vector always has at least one lane. The absence of a vector count is
+/// represented separately, by `None`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ElementCount {
+pub struct ElementCount {
     /// The lane count: exact for a fixed vector, the known minimum for a
     /// scalable one (`ElementCount::getKnownMinValue`).
     pub(crate) min: NonZeroU32,
     /// Whether the count is a multiple of `vscale`
     /// (`ElementCount::isScalable`).
     pub(crate) scalable: bool,
+}
+
+impl ElementCount {
+    /// The count for a fixed vector or the known minimum for a scalable one.
+    #[inline]
+    pub const fn known_min(self) -> NonZeroU32 {
+        self.min
+    }
+
+    /// Whether the lane count scales with `vscale`.
+    #[inline]
+    pub const fn is_scalable(self) -> bool {
+        self.scalable
+    }
 }
 
 /// Payload for any struct type — literal or identified.

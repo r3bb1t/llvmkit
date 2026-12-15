@@ -3,7 +3,7 @@
 use llvmkit_ir::{
     AssumptionCache, AttrIndex, AttrKind, Attribute, BasicBlockEdge, BlockId, DomConditionCache,
     DominatorTree, Dyn, DynBrand, FunctionCfg, FunctionValue, InstructionView, IntPredicate,
-    IntValue, IntrinsicId, IrBuilder, IrResult, LayoutToken, Module, User, Value,
+    IntValue, IntrinsicId, IrBuilder, IrResult, LayoutToken, Module, OperandRole, User, Value,
     is_valid_assume_for_context, will_not_free_between,
 };
 
@@ -300,6 +300,13 @@ fn a_new_phi_use_does_not_fall_back_to_the_recorded_parent() -> IrResult<()> {
     IrBuilder::at_end(&mut layout, join)?.ret(params[0])?;
     let phi = InstructionView::try_from(params[0])?;
     let incoming = phi.operand_use(0).unwrap();
+    assert_eq!(
+        incoming.role(),
+        OperandRole::PhiIncoming {
+            predecessor: entry_id,
+            index: 0,
+        }
+    );
     let after = DominatorTree::new(function)?;
     let updated = FunctionCfg::new(function)?;
     let edge = updated.edges().next().unwrap();

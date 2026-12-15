@@ -1,0 +1,373 @@
+//! Semantic integer binary instruction views and their operand projections.
+
+use core::marker::PhantomData;
+
+use crate::Branded;
+use crate::capability::{Capability, CapabilityOf, Mutable};
+use crate::element::VecElem;
+use crate::instr_types::{AddFlags, BinaryOpData, SubFlags};
+use crate::instruction::{InstructionKindData, InstructionView};
+use crate::int_width::{IntDyn, IntWidth};
+use crate::module::{ModuleBrand, ModuleRef};
+use crate::r#type::{Type, TypeData, TypeSlot};
+use crate::value::{IntValue, IsValue, Value, ValueData, ValueKindData, ValueSlot, VectorValue};
+use crate::value_id::{AddId, IntValueId, SubId, VectorValueId, ViewIn};
+use crate::vec_len::{LenDyn, VecLen};
+
+/// The element and count markers of a vector instruction's operands and result.
+#[derive(Clone, Copy, Debug)]
+pub struct VectorShape<E: VecElem, L: VecLen>(PhantomData<(E, L)>);
+
+/// A scalar or vector integer shape. Its ID provides the authoritative view
+/// projection, including the observation capability.
+pub trait IntegerShape: Copy + sealed::Shape {
+    type Id<B: ModuleBrand>: for<'ctx> ViewIn<'ctx, B>;
+}
+
+/// An integer shape projected in one observation context.
+pub trait IntegerShapeAt<'ctx, B: ModuleBrand, C: Capability>:
+    IntegerShape<Id<B>: ViewIn<'ctx, B, View<C> = Self::Value>>
+{
+    type Value: IntegerValue<'ctx, B, Shape = Self, Id = Self::Id<B>, Capability = C>;
+}
+
+type ShapeValue<'ctx, S, B, C> = <<S as IntegerShape>::Id<B> as ViewIn<'ctx, B>>::View<C>;
+
+impl<'ctx, B: ModuleBrand, C: Capability, S: IntegerShape> IntegerShapeAt<'ctx, B, C> for S
+where
+    ShapeValue<'ctx, S, B, C>: IntegerValue<'ctx, B, Shape = S, Id = S::Id<B>, Capability = C>,
+{
+    type Value = ShapeValue<'ctx, S, B, C>;
+}
+
+/// A value with integer shape and a capability-preserving persistent ID.
+pub trait IntegerValue<'ctx, B: ModuleBrand>: IsValue<'ctx, B> + sealed::IntegerValue {
+    type Shape: IntegerShape<Id<B> = Self::Id>;
+    type Id: ViewIn<'ctx, B, View<Self::Capability> = Self>;
+    fn id(self) -> Self::Id;
+}
+
+mod sealed {
+    use super::*;
+
+    pub trait Shape: Sized {
+        fn matches<B: ModuleBrand, C: Capability>(ty: Type<'_, B, C>) -> bool;
+
+        fn project<'ctx, B: ModuleBrand, C: Capability>(
+            value: Value<'ctx, B, C>,
+            evidence: crate::CrateOnly,
+        ) -> ShapeValue<'ctx, Self, B, C>
+        where
+            Self: IntegerShape;
+    }
+
+    pub trait IntegerValue {}
+    pub trait Instruction {}
+    pub trait IntegerBinary {}
+}
+
+impl<W: IntWidth> IntegerShape for W {
+    type Id<B: ModuleBrand> = IntValueId<W, B>;
+}
+
+impl<W: IntWidth> sealed::Shape for W {
+    #[inline]
+    fn matches<B: ModuleBrand, C: Capability>(ty: Type<'_, B, C>) -> bool {
+        matches!(ty.data(), TypeData::Integer { bits } if W::static_bits().is_none_or(|width| width == *bits))
+    }
+
+    #[inline]
+    fn project<'ctx, B: ModuleBrand, C: Capability>(
+        value: Value<'ctx, B, C>,
+        _: crate::CrateOnly,
+    ) -> ShapeValue<'ctx, Self, B, C> {
+        IntValue::from_value_unchecked(value)
+    }
+}
+
+impl<W: IntWidth, B: ModuleBrand, C: Capability> sealed::IntegerValue for IntValue<'_, W, B, C> {}
+impl<'ctx, W: IntWidth, B: ModuleBrand, C: Capability> IntegerValue<'ctx, B>
+    for IntValue<'ctx, W, B, C>
+{
+    type Shape = W;
+    type Id = IntValueId<W, B>;
+
+    #[inline]
+    fn id(self) -> Self::Id {
+        self.id()
+    }
+}
+
+impl<E: VecElem + IntWidth, L: VecLen> IntegerShape for VectorShape<E, L> {
+    type Id<B: ModuleBrand> = VectorValueId<E, L, B>;
+}
+
+impl<E: VecElem + IntWidth, L: VecLen> sealed::Shape for VectorShape<E, L> {
+    fn matches<B: ModuleBrand, C: Capability>(ty: Type<'_, B, C>) -> bool {
+        let Some((element, minimum, scalable)) = ty.data().as_vector() else {
+            return false;
+        };
+        L::static_count()
+            .is_none_or(|count| count.known_min() == minimum && count.is_scalable() == scalable)
+            && E::matches(Type::new(element, ty.module))
+    }
+
+    #[inline]
+    fn project<'ctx, B: ModuleBrand, C: Capability>(
+        value: Value<'ctx, B, C>,
+        _: crate::CrateOnly,
+    ) -> ShapeValue<'ctx, Self, B, C> {
+        VectorValue::from_value_unchecked(value)
+    }
+}
+
+impl<E: VecElem + IntWidth, L: VecLen, B: ModuleBrand, C: Capability> sealed::IntegerValue
+    for VectorValue<'_, E, L, B, C>
+{
+}
+impl<'ctx, E: VecElem + IntWidth, L: VecLen, B: ModuleBrand, C: Capability> IntegerValue<'ctx, B>
+    for VectorValue<'ctx, E, L, B, C>
+{
+    type Shape = VectorShape<E, L>;
+    type Id = VectorValueId<E, L, B>;
+
+    #[inline]
+    fn id(self) -> Self::Id {
+        self.id()
+    }
+}
+
+/// The operands of a locally admitted same-type binary instruction.
+///
+/// Both values have the same exact LLVM type, including with dynamic markers.
+/// This does not grant insertion-point availability.
+#[derive(Clone, Copy, Debug)]
+pub struct SameOperands<V: Copy> {
+    left: V,
+    right: V,
+}
+
+impl<V: Copy> SameOperands<V> {
+    #[inline]
+    pub fn lhs(self) -> V {
+        self.left
+    }
+
+    #[inline]
+    pub fn rhs(self) -> V {
+        self.right
+    }
+
+    /// Reverse this pair without changing its type relationship.
+    #[inline]
+    pub fn swapped(self) -> Self {
+        Self {
+            left: self.right,
+            right: self.left,
+        }
+    }
+}
+
+/// A classified instruction with two operands of one exact type.
+pub trait BinaryOperands: Copy + sealed::Instruction {
+    type Operand: Copy;
+    fn operands(self) -> SameOperands<Self::Operand>;
+}
+
+/// A classified instruction with an SSA result.
+pub trait ProducesValue: Copy + sealed::Instruction {
+    type ResultValue: Copy;
+    fn result(self) -> Self::ResultValue;
+}
+
+/// A classified binary integer instruction whose result has its operands' type.
+pub trait IntegerBinary:
+    BinaryOperands + ProducesValue<ResultValue = Self::Operand> + sealed::IntegerBinary
+{
+}
+
+/// The different shapes of a classified integer opcode discovered at runtime.
+#[derive(Clone, Copy, Debug)]
+pub enum ScalarOrVector<Scalar, Vector> {
+    Scalar(Scalar),
+    Vector(Vector),
+}
+
+/// Whether an operation published an instruction or used a folded result.
+#[derive(Clone, Copy, Debug)]
+pub enum Emission<Instruction, Value> {
+    Inserted(Instruction),
+    Reused(Value),
+}
+
+/// A classified add with either scalar or vector integer shape.
+pub type AddKind<'ctx, B, C = Mutable> =
+    ScalarOrVector<AddInst<'ctx, IntDyn, B, C>, AddInst<'ctx, VectorShape<IntDyn, LenDyn>, B, C>>;
+
+/// A classified subtraction with either scalar or vector integer shape.
+pub type SubKind<'ctx, B, C = Mutable> =
+    ScalarOrVector<SubInst<'ctx, IntDyn, B, C>, SubInst<'ctx, VectorShape<IntDyn, LenDyn>, B, C>>;
+
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy)]
+struct BinaryView<'ctx, B: ModuleBrand, C: Capability> {
+    id: ValueSlot,
+    module: ModuleRef<'ctx, B, C>,
+    ty: TypeSlot,
+    operands: &'ctx BinaryOpData,
+}
+
+impl<'ctx, B: ModuleBrand, C: Capability> BinaryView<'ctx, B, C> {
+    #[inline]
+    fn value(self, id: ValueSlot) -> Value<'ctx, B, C> {
+        Value::from_parts(id, self.module, self.ty)
+    }
+
+    // Typed IDs already carry the opcode and shape. This only projects the
+    // common payload from the live arena entry; it does not refine the opcode.
+    #[inline]
+    fn from_live_integer(
+        id: ValueSlot,
+        module: ModuleRef<'ctx, B, C>,
+        data: &'ctx ValueData,
+    ) -> Self {
+        if let ValueKindData::Instruction(instruction) = &data.kind
+            && let InstructionKindData::Add(operands) | InstructionKindData::Sub(operands) =
+                &instruction.kind
+        {
+            return Self {
+                id,
+                module,
+                ty: data.ty,
+                operands,
+            };
+        }
+        unreachable!("an admitted live add or sub ID retains its binary payload")
+    }
+}
+
+macro_rules! integer_binary_handle {
+    ($(#[$docs:meta])* $name:ident, $kind:ident, $id:ident, $flags:ident) => {
+        $(#[$docs])*
+        #[derive(Branded)]
+        #[branded(Debug, Clone, Copy)]
+        pub struct $name<'ctx, S: IntegerShape, B: ModuleBrand, C: Capability = Mutable> {
+            view: BinaryView<'ctx, B, C>,
+            shape: PhantomData<S>,
+        }
+
+        impl<S: IntegerShape, B: ModuleBrand, C: Capability> CapabilityOf for $name<'_, S, B, C> {
+            type Capability = C;
+        }
+
+        impl<'ctx, S: IntegerShape, B: ModuleBrand, C: Capability> $name<'ctx, S, B, C> {
+            #[inline]
+            pub(super) fn from_live_id(id: ValueSlot, module: ModuleRef<'ctx, B, C>, data: &'ctx ValueData) -> Self {
+                Self { view: BinaryView::from_live_integer(id, module, data), shape: PhantomData }
+            }
+
+            #[inline]
+            pub fn as_view(self) -> InstructionView<'ctx, B, C> {
+                InstructionView::from_parts(self.view.id, self.view.module)
+            }
+
+            #[inline]
+            pub fn id(self) -> $id<S, B> {
+                $id::from_raw(self.view.module.id(), self.view.id)
+            }
+
+            /// Refine the exact runtime shape. Operands and result share it,
+            /// so the comparison uses just the result type.
+            #[inline]
+            pub fn try_shape<T: IntegerShape>(self) -> Option<$name<'ctx, T, B, C>> {
+                let ty = Type::new(self.view.ty, self.view.module);
+                T::matches(ty).then_some($name { view: self.view, shape: PhantomData })
+            }
+
+            /// The no-wrap flags carried by this instruction.
+            #[inline]
+            pub fn flags(self) -> $flags {
+                $flags { nuw: self.has_no_unsigned_wrap(), nsw: self.has_no_signed_wrap() }
+            }
+
+            #[inline]
+            pub fn has_no_unsigned_wrap(self) -> bool {
+                self.view.operands.no_unsigned_wrap
+            }
+
+            #[inline]
+            pub fn has_no_signed_wrap(self) -> bool {
+                self.view.operands.no_signed_wrap
+            }
+        }
+
+        impl<'ctx, S: IntegerShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> $name<'ctx, S, B, C> {
+            #[inline]
+            pub fn lhs(self) -> S::Value {
+                S::project(self.view.value(self.view.operands.lhs.get()), crate::CrateOnly(()))
+            }
+
+            #[inline]
+            pub fn rhs(self) -> S::Value {
+                S::project(self.view.value(self.view.operands.rhs.get()), crate::CrateOnly(()))
+            }
+
+            #[inline]
+            pub fn operands(self) -> SameOperands<S::Value> {
+                SameOperands { left: self.lhs(), right: self.rhs() }
+            }
+
+            #[inline]
+            pub fn result(self) -> S::Value {
+                S::project(self.view.value(self.view.id), crate::CrateOnly(()))
+            }
+        }
+
+        impl<S: IntegerShape, B: ModuleBrand, C: Capability> sealed::Instruction for $name<'_, S, B, C> {}
+        impl<S: IntegerShape, B: ModuleBrand, C: Capability> sealed::IntegerBinary for $name<'_, S, B, C> {}
+        impl<'ctx, S: IntegerShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> BinaryOperands for $name<'ctx, S, B, C> {
+            type Operand = S::Value;
+            #[inline]
+            fn operands(self) -> SameOperands<Self::Operand> { self.operands() }
+        }
+        impl<'ctx, S: IntegerShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> ProducesValue for $name<'ctx, S, B, C> {
+            type ResultValue = S::Value;
+            #[inline]
+            fn result(self) -> Self::ResultValue { self.result() }
+        }
+        impl<'ctx, S: IntegerShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> IntegerBinary for $name<'ctx, S, B, C> {}
+
+        impl<'ctx, B: ModuleBrand, C: Capability> $kind<'ctx, B, C> {
+            // Integer add/sub publication gives both inputs the result's exact
+            // type. Type-preserving edits retain it, including parser fixups.
+            #[inline]
+            pub(super) fn classify(id: ValueSlot, module: ModuleRef<'ctx, B, C>, ty: TypeSlot, operands: &'ctx BinaryOpData) -> Self {
+                let view = BinaryView { id, module, ty, operands };
+                match module.type_data(ty) {
+                    TypeData::Integer { .. } => Self::Scalar($name { view, shape: PhantomData }),
+                    TypeData::FixedVector { .. } | TypeData::ScalableVector { .. } => {
+                        Self::Vector($name { view, shape: PhantomData })
+                    }
+                    _ => unreachable!("published integer arithmetic has a scalar or vector integer type"),
+                }
+            }
+
+            pub(super) fn erased_result(self) -> Value<'ctx, B, C> {
+                let view = match self {
+                    Self::Scalar(instruction) => instruction.view,
+                    Self::Vector(instruction) => instruction.view,
+                };
+                view.value(view.id)
+            }
+        }
+    };
+}
+
+integer_binary_handle!(
+    /// A classified integer `add` with an admitted operand and result shape.
+    AddInst, AddKind, AddId, AddFlags
+);
+integer_binary_handle!(
+    /// A classified integer `sub` with an admitted operand and result shape.
+    SubInst, SubKind, SubId, SubFlags
+);

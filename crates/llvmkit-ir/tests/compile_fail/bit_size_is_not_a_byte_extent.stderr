@@ -1,0 +1,27 @@
+error[E0308]: mismatched types
+ --> tests/compile_fail/bit_size_is_not_a_byte_extent.rs:8:35
+  |
+8 |     let _ = LocationSize::precise(bits);
+  |             --------------------- ^^^^ expected `ByteSize`, found `BitSize`
+  |             |
+  |             arguments to this function are incorrect
+  |
+note: associated function defined here
+ --> src/analysis/memory_location.rs
+  |
+  |     pub const fn precise(bytes: ByteSize) -> Self {
+  |                  ^^^^^^^
+
+error[E0308]: mismatched types
+ --> tests/compile_fail/bit_size_is_not_a_byte_extent.rs:9:31
+  |
+9 |     LocationSize::upper_bound(bits)
+  |     ------------------------- ^^^^ expected `ByteSize`, found `BitSize`
+  |     |
+  |     arguments to this function are incorrect
+  |
+note: associated function defined here
+ --> src/analysis/memory_location.rs
+  |
+  |     pub const fn upper_bound(bytes: ByteSize) -> Self {
+  |                  ^^^^^^^^^^^

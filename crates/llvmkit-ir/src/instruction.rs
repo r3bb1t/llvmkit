@@ -40,19 +40,20 @@ use super::instr_types::{
 };
 use super::instr_types::{
     BinaryOpData, BinaryOpcode, BranchInstData, BranchKind, CallBaseParts, CastOpData, CastOpcode,
-    CmpInstData, FcmpInstData, Opcode, PhiData, ReturnOpData, UnreachableInstData,
+    CmpInstData, FcmpInstData, Opcode, OperandBundleData, PhiData, ReturnOpData,
+    UnreachableInstData,
 };
 use super::instructions::{
-    AddInst, AddrSpaceCastInst, AllocaInst, AndInst, AshrInst, AtomicCmpXchgInst, AtomicRmwInst,
-    BinaryOp, BitCastInst, BranchInst, CallBrInst, CallInst, CatchPadInst, CatchReturnInst,
-    CatchSwitchInst, CleanupPadInst, CleanupReturnInst, Cmp, ExtractElementInst, ExtractValueInst,
-    FaddInst, FcmpInst, FdivInst, FenceInst, FmulInst, FnegInst, FpExtInst, FpPhiInst, FpToSiInst,
+    AddrSpaceCastInst, AllocaInst, AndInst, AshrInst, AtomicCmpXchgInst, AtomicRmwInst, BinaryOp,
+    BitCastInst, BranchInst, CallBrInst, CallInst, CatchPadInst, CatchReturnInst, CatchSwitchInst,
+    CleanupPadInst, CleanupReturnInst, Cmp, ExtractElementInst, ExtractValueInst, FaddInst,
+    FcmpInst, FdivInst, FenceInst, FmulInst, FnegInst, FpExtInst, FpPhiInst, FpToSiInst,
     FpToUiInst, FpTruncInst, FreezeInst, FremInst, FsubInst, GepInst, IcmpInst, IndirectBrInst,
     InsertElementInst, InsertValueInst, IntToPtrInst, InvokeInst, LandingPadInst, LoadInst,
     LshrInst, MulInst, OrInst, OtherPhiInst, PhiInst, PointerPhiInst, PtrToAddrInst, PtrToIntInst,
     ResumeInst, RetInst, SdivInst, SelectInst, SextInst, ShlInst, ShuffleVectorInst, SiToFpInst,
-    SremInst, StoreInst, SubInst, SwitchInst, TruncInst, UdivInst, UiToFpInst, UnreachableInst,
-    UremInst, VaArgInst, XorInst, ZextInst,
+    SremInst, StoreInst, SwitchInst, TruncInst, UdivInst, UiToFpInst, UnreachableInst, UremInst,
+    VaArgInst, XorInst, ZextInst,
 };
 use super::int_width::IntDyn;
 use super::intrinsics::IntrinsicId;
@@ -69,7 +70,7 @@ use super::pass_context::ModuleEditor;
 use super::publication_cell::{PublicationCell, PublicationStorage};
 use super::term_open_state::Closed as TermClosed;
 use super::r#type::{TypeSlot, TypeSlotAccess};
-use super::r#use::Use;
+use super::r#use::{OperandRole, Use};
 use super::user::User;
 use super::value::{
     HasDebugLoc, HasName, IsValue, SetName, Typed, UseListStorage, Value, ValueData, ValueKindData,
@@ -78,6 +79,7 @@ use super::value::{
 use super::value_id::{BlockId, ValueId, ViewIn};
 use super::value_symbol_table::PreparedLocalName;
 use super::{DebugLoc, IrError, IrResult, MemoryEffects, ModRefInfo, Type, TypeKind, VerifiedRead};
+use crate::integer_binary::{AddKind, SubKind};
 
 // --------------------------------------------------------------------------
 // Storage payload
@@ -450,55 +452,60 @@ impl InstructionKindData {
     /// Value slots in registration order. Successor labels have their own
     /// traversal. PHI predecessor labels describe edges without using them.
     pub(super) fn operand_ids(&self) -> Vec<ValueSlot> {
-        self.project_operands(
-            |slot, _| slot,
-            |_| (),
-            <[ValueSlot]>::to_vec,
-            core::convert::identity,
-        )
+        let mut slots = Vec::new();
+        self.visit_operand_cells(|_| (), |cell, _| slots.push(cell.slot()));
+        slots
     }
 
-    fn editable_operand<P: Copy>(
+    fn editable_operand<P>(
         &self,
         index: u32,
         predecessor: impl FnMut(ValueSlot) -> P,
     ) -> IrResult<(ValueSlot, OperandRole<P>)> {
         let opcode = self.opcode();
         if !opcode.is_binary_op()
-            && !matches!(opcode, Opcode::Fneg | Opcode::Fcmp | Opcode::Load | Opcode::Store)
+            && !matches!(
+                opcode,
+                Opcode::Fneg | Opcode::Fcmp | Opcode::Load | Opcode::Store
+            )
         {
             return Err(OperandEditError::UnsupportedOpcode { opcode }.into());
         }
-        self.project_operands(
-            |slot, role| (slot, role),
-            predecessor,
-            |slots| {
-                usize::try_from(index)
-                    .ok()
-                    .and_then(|i| slots.get(i))
-                    .copied()
-                    .ok_or(IrError::OperandEdit(OperandEditError::OutOfRange {
-                        index,
-                        count: slots.len(),
-                    }))
-            },
-            |_| Err(OperandEditError::UnsupportedOpcode { opcode }.into()),
-        )
+        let (operand, count) = self.operand_at(index, predecessor);
+        operand.ok_or(IrError::OperandEdit(OperandEditError::OutOfRange {
+            index,
+            count,
+        }))
     }
 
-    // Both registration order and occurrence roles come from this walk.
-    // Fixed-role projections use stack slices. Variable lists can be captured
-    // without holding an interior borrow across a consumer's code.
-    fn project_operands<T, O, P>(
+    fn operand_at<P>(
         &self,
-        mut project: impl FnMut(ValueSlot, OperandRole<P>) -> O,
+        index: u32,
+        predecessor: impl FnMut(ValueSlot) -> P,
+    ) -> (Option<(ValueSlot, OperandRole<P>)>, usize) {
+        let index = usize::try_from(index).ok();
+        let mut count = 0;
+        let mut operand = None;
+        self.visit_operand_cells(predecessor, |cell, role| {
+            if index == Some(count) {
+                operand = Some((cell.slot(), role));
+            }
+            count += 1;
+        });
+        (operand, count)
+    }
+
+    // Registration, lookup and replacement share this order. A visitor runs
+    // inside the optional list borrow, so it must stay local to the crate.
+    fn visit_operand_cells<P>(
+        &self,
         mut predecessor: impl FnMut(ValueSlot) -> P,
-        fixed: impl FnOnce(&[O]) -> T,
-        other: impl FnOnce(Vec<O>) -> T,
-    ) -> T {
+        mut visit: impl FnMut(OperandCell<'_>, OperandRole<P>),
+    ) {
+        use OperandCell::Required;
         use OperandRole::*;
 
-        let slots = match self {
+        match self {
             Self::Add(b)
             | Self::Sub(b)
             | Self::Mul(b)
@@ -516,83 +523,112 @@ impl InstructionKindData {
             | Self::Fsub(b)
             | Self::Fmul(b)
             | Self::Fdiv(b)
-            | Self::Frem(b) => return fixed(&[project(b.lhs.get(), Left), project(b.rhs.get(), Right)]),
-            Self::Cast(c) => return fixed(&[project(c.src.get(), Source)]),
-            Self::Alloca(a) => return match a.num_elements.get() {
-                Some(count) => fixed(&[project(count, AllocationCount)]),
-                None => fixed(&[]),
-            },
-            Self::Load(l) => return fixed(&[project(l.ptr.get(), Address)]),
-            Self::Store(s) => return fixed(&[project(s.value.get(), StoredValue), project(s.ptr.get(), Address)]),
+            | Self::Frem(b) => {
+                visit(Required(&b.lhs), Left);
+                visit(Required(&b.rhs), Right);
+            }
+            Self::Cast(c) => visit(Required(&c.src), Source),
+            Self::Alloca(a) => visit_optional_operand(&a.num_elements, AllocationCount, &mut visit),
+            Self::Load(l) => visit(Required(&l.ptr), Address),
+            Self::Store(s) => {
+                visit(Required(&s.value), StoredValue);
+                visit(Required(&s.ptr), Address);
+            }
             Self::Gep(g) => {
-                let mut operands = vec![project(g.ptr.get(), Address)];
-                operands.extend(g.indices.iter().enumerate().map(|(index, value)| {
-                    project(value.get(), GepIndex(index))
-                }));
-                operands
+                visit(Required(&g.ptr), Address);
+                for (index, cell) in g.indices.iter().enumerate() {
+                    visit(Required(cell), GepIndex(index));
+                }
             }
-            Self::Call(c) => project_call_operands(c.callee.get(), &c.args, &c.operand_bundles, project),
-            Self::Select(s) => return fixed(&[
-                project(s.cond.get(), Condition),
-                project(s.true_val.get(), TrueValue),
-                project(s.false_val.get(), FalseValue),
-            ]),
-            Self::Icmp(c) => return fixed(&[project(c.lhs.get(), Left), project(c.rhs.get(), Right)]),
-            Self::Fcmp(c) => return fixed(&[project(c.lhs.get(), Left), project(c.rhs.get(), Right)]),
-            Self::Phi(p) => p.incoming.borrow().iter().enumerate().map(|(index, (value, block))| {
-                project(value.get(), PhiIncoming { predecessor: predecessor(*block), index })
-            }).collect(),
-            Self::Ret(r) => return match r.value.get() {
-                Some(value) => fixed(&[project(value, ReturnValue)]),
-                None => fixed(&[]),
-            },
-            Self::Br(b) => return match &*b.kind.borrow() {
-                BranchKind::Unconditional(_) => fixed(&[]),
-                BranchKind::Conditional { cond, .. } => fixed(&[project(cond.get(), Condition)]),
-            },
-            Self::Fneg(u) => return fixed(&[project(u.src.get(), Source)]),
-            Self::Freeze(u) => return fixed(&[project(u.src.get(), Source)]),
-            Self::VaArg(u) => return fixed(&[project(u.src.get(), Address)]),
-            Self::ExtractValue(e) => return fixed(&[project(e.aggregate.get(), Aggregate)]),
-            Self::InsertValue(i) => return fixed(&[project(i.aggregate.get(), Aggregate), project(i.value.get(), Element)]),
-            Self::ExtractElement(e) => return fixed(&[project(e.vector.get(), Vector), project(e.index.get(), ElementIndex)]),
-            Self::InsertElement(i) => return fixed(&[
-                project(i.vector.get(), Vector),
-                project(i.value.get(), Element),
-                project(i.index.get(), ElementIndex),
-            ]),
-            Self::ShuffleVector(s) => return fixed(&[project(s.lhs.get(), Left), project(s.rhs.get(), Right)]),
-            Self::Fence(_) | Self::Unreachable(_) => return fixed(&[]),
-            Self::AtomicCmpXchg(c) => return fixed(&[
-                project(c.ptr.get(), Address),
-                project(c.cmp.get(), CompareValue),
-                project(c.new_val.get(), ReplacementValue),
-            ]),
-            Self::AtomicRmw(r) => return fixed(&[project(r.ptr.get(), Address), project(r.value.get(), StoredValue)]),
+            Self::Call(c) => {
+                visit_call_operand_cells(&c.callee, &c.args, &c.operand_bundles, &mut visit)
+            }
+            Self::Select(s) => {
+                visit(Required(&s.cond), Condition);
+                visit(Required(&s.true_val), TrueValue);
+                visit(Required(&s.false_val), FalseValue);
+            }
+            Self::Icmp(c) => {
+                visit(Required(&c.lhs), Left);
+                visit(Required(&c.rhs), Right);
+            }
+            Self::Fcmp(c) => {
+                visit(Required(&c.lhs), Left);
+                visit(Required(&c.rhs), Right);
+            }
+            Self::Phi(p) => {
+                for (index, (cell, block)) in p.incoming.borrow().iter().enumerate() {
+                    visit(
+                        Required(cell),
+                        PhiIncoming {
+                            predecessor: predecessor(*block),
+                            index,
+                        },
+                    );
+                }
+            }
+            Self::Ret(r) => visit_optional_operand(&r.value, ReturnValue, &mut visit),
+            Self::Br(b) => {
+                if let BranchKind::Conditional { cond, .. } = &*b.kind.borrow() {
+                    visit(Required(cond), Condition);
+                }
+            }
+            Self::Fneg(u) => visit(Required(&u.src), Source),
+            Self::Freeze(u) => visit(Required(&u.src), Source),
+            Self::VaArg(u) => visit(Required(&u.src), Address),
+            Self::ExtractValue(e) => visit(Required(&e.aggregate), Aggregate),
+            Self::InsertValue(i) => {
+                visit(Required(&i.aggregate), Aggregate);
+                visit(Required(&i.value), Element);
+            }
+            Self::ExtractElement(e) => {
+                visit(Required(&e.vector), Vector);
+                visit(Required(&e.index), ElementIndex);
+            }
+            Self::InsertElement(i) => {
+                visit(Required(&i.vector), Vector);
+                visit(Required(&i.value), Element);
+                visit(Required(&i.index), ElementIndex);
+            }
+            Self::ShuffleVector(s) => {
+                visit(Required(&s.lhs), Left);
+                visit(Required(&s.rhs), Right);
+            }
+            Self::Fence(_) | Self::Unreachable(_) => {}
+            Self::AtomicCmpXchg(c) => {
+                visit(Required(&c.ptr), Address);
+                visit(Required(&c.cmp), CompareValue);
+                visit(Required(&c.new_val), ReplacementValue);
+            }
+            Self::AtomicRmw(r) => {
+                visit(Required(&r.ptr), Address);
+                visit(Required(&r.value), StoredValue);
+            }
             Self::Switch(s) => {
-                let mut operands = vec![project(s.cond.get(), Condition)];
-                operands.extend(s.cases.borrow().iter().enumerate().map(|(index, (value, _))| {
-                    project(value.get(), SwitchCase(index))
-                }));
-                operands
+                visit(Required(&s.cond), Condition);
+                for (index, (cell, _)) in s.cases.borrow().iter().enumerate() {
+                    visit(Required(cell), SwitchCase(index));
+                }
             }
-            Self::IndirectBr(i) => return fixed(&[project(i.addr.get(), Address)]),
-            Self::Invoke(c) => project_call_operands(c.callee.get(), &c.args, &c.operand_bundles, project),
-            Self::CallBr(c) => project_call_operands(c.callee.get(), &c.args, &c.operand_bundles, project),
-            Self::LandingPad(l) => l.clauses.borrow().iter().enumerate().map(|(index, (_, value))| {
-                project(value.get(), LandingPadClause(index))
-            }).collect(),
-            Self::Resume(r) => return fixed(&[project(r.value.get(), Source)]),
-            Self::CleanupPad(p) => project_pad_operands(p.parent_pad.get(), &p.args, project),
-            Self::CatchPad(p) => project_pad_operands(p.parent_pad.get(), &p.args, project),
-            Self::CatchReturn(r) => return fixed(&[project(r.catch_pad.get(), ParentPad)]),
-            Self::CleanupReturn(r) => return fixed(&[project(r.cleanup_pad.get(), ParentPad)]),
-            Self::CatchSwitch(s) => return match s.parent_pad.get() {
-                Some(pad) => fixed(&[project(pad, ParentPad)]),
-                None => fixed(&[]),
-            },
-        };
-        other(slots)
+            Self::IndirectBr(i) => visit(Required(&i.addr), Address),
+            Self::Invoke(c) => {
+                visit_call_operand_cells(&c.callee, &c.args, &c.operand_bundles, &mut visit)
+            }
+            Self::CallBr(c) => {
+                visit_call_operand_cells(&c.callee, &c.args, &c.operand_bundles, &mut visit)
+            }
+            Self::LandingPad(l) => {
+                for (index, (_, cell)) in l.clauses.borrow().iter().enumerate() {
+                    visit(Required(cell), LandingPadClause(index));
+                }
+            }
+            Self::Resume(r) => visit(Required(&r.value), Source),
+            Self::CleanupPad(p) => visit_pad_operand_cells(&p.parent_pad, &p.args, &mut visit),
+            Self::CatchPad(p) => visit_pad_operand_cells(&p.parent_pad, &p.args, &mut visit),
+            Self::CatchReturn(r) => visit(Required(&r.catch_pad), ParentPad),
+            Self::CleanupReturn(r) => visit(Required(&r.cleanup_pad), ParentPad),
+            Self::CatchSwitch(s) => visit_optional_operand(&s.parent_pad, ParentPad, &mut visit),
+        }
     }
 
     /// The **basic-block** operands this instruction holds, in upstream's
@@ -939,7 +975,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> NonTerminator<'ctx, B, C> {
     pub fn operand_target(&self, index: u32) -> IrResult<OperandTarget<B>> {
         let user = self.view;
         user.module.require_live(user.id)?;
-        let slot = user.data().kind.editable_operand(index)?;
+        let (slot, _) = user.data().kind.editable_operand(index, |_| ())?;
         let expected = ValueId::from_raw(user.module.id(), slot);
         Ok(OperandTarget {
             observed: ObservedOperand::capture(user, expected)?,
@@ -976,12 +1012,16 @@ impl<B: ModuleBrand> OperandTarget<B> {
     ) -> IrResult<CurrentOperand<'ctx, B, C>> {
         let user = self.observed.admit(module, OperandEditError::StaleUse)?;
         let old = self.observed.expected.resolve_checked(module)?;
-        if user.data().kind.editable_operand(self.index)? != old.slot_trusting_same_module() {
+        let (slot, role) = user
+            .data()
+            .kind
+            .editable_operand(self.index, |block| BlockId::from_raw(module.id(), block))?;
+        if slot != old.slot_trusting_same_module() {
             return Err(OperandEditError::StaleUse.into());
         }
         Ok(CurrentOperand {
             user,
-            edge: Use::new(user.to_erased(), old, self.index),
+            edge: Use::new(user, old, role, self.index),
         })
     }
 }
@@ -1822,12 +1862,12 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
         let id = self.id;
         let ty = self.ty;
         match &self.data().kind {
-            InstructionKindData::Add(_) => {
-                Some(InstructionKind::Add(AddInst::from_raw(id, module, ty)))
-            }
-            InstructionKindData::Sub(_) => {
-                Some(InstructionKind::Sub(SubInst::from_raw(id, module, ty)))
-            }
+            InstructionKindData::Add(operands) => Some(InstructionKind::Add(AddKind::classify(
+                id, module, ty, operands,
+            ))),
+            InstructionKindData::Sub(operands) => Some(InstructionKind::Sub(SubKind::classify(
+                id, module, ty, operands,
+            ))),
             InstructionKindData::Mul(_) => {
                 Some(InstructionKind::Mul(MulInst::from_raw(id, module, ty)))
             }
@@ -2672,179 +2712,90 @@ pub(super) fn rewrite_matching_operand_cells(
     to: ValueSlot,
     selection: OperandSelection,
 ) {
-    use super::instr_types::BranchKind;
     instruction.invalidate_match();
-    let kind = &instruction.kind;
-    let position = core::cell::Cell::new(0);
-    let selected = || match selection {
-        OperandSelection::All => true,
-        OperandSelection::One(wanted) => {
-            let current = position.get();
-            position.set(current + 1);
-            current == wanted
-        }
-    };
-    let swap = |c: &PublicationCell<ValueSlot>| {
-        if selected() && c.get() == from {
-            c.set(edit, to);
-        }
-    };
-    let swap_opt = |c: &PublicationCell<Option<ValueSlot>>| {
-        if c.get().is_some() && selected() && c.get() == Some(from) {
-            c.set(edit, Some(to));
-        }
-    };
-    match kind {
-        InstructionKindData::Add(b)
-        | InstructionKindData::Sub(b)
-        | InstructionKindData::Mul(b)
-        | InstructionKindData::Udiv(b)
-        | InstructionKindData::Sdiv(b)
-        | InstructionKindData::Urem(b)
-        | InstructionKindData::Srem(b)
-        | InstructionKindData::Shl(b)
-        | InstructionKindData::Lshr(b)
-        | InstructionKindData::Ashr(b)
-        | InstructionKindData::And(b)
-        | InstructionKindData::Or(b)
-        | InstructionKindData::Xor(b)
-        | InstructionKindData::Fadd(b)
-        | InstructionKindData::Fsub(b)
-        | InstructionKindData::Fmul(b)
-        | InstructionKindData::Fdiv(b)
-        | InstructionKindData::Frem(b) => {
-            swap(&b.lhs);
-            swap(&b.rhs);
-        }
-        InstructionKindData::Cast(c) => swap(&c.src),
-        InstructionKindData::Alloca(a) => swap_opt(&a.num_elements),
-        InstructionKindData::Load(l) => swap(&l.ptr),
-        InstructionKindData::Store(s) => {
-            swap(&s.value);
-            swap(&s.ptr);
-        }
-        InstructionKindData::Gep(g) => {
-            swap(&g.ptr);
-            for idx in g.indices.iter() {
-                swap(idx);
-            }
-        }
-        InstructionKindData::Call(c) => {
-            swap(&c.callee);
-            for arg in c.args.iter() {
-                swap(arg);
-            }
-            for bundle in c.operand_bundles.iter() {
-                for input in bundle.input_cells() {
-                    swap(input);
+    let mut position = 0;
+    instruction.kind.visit_operand_cells(
+        |_| (),
+        |cell, _| {
+            let selected = match selection {
+                OperandSelection::All => true,
+                OperandSelection::One(wanted) => {
+                    let current = position;
+                    position += 1;
+                    current == wanted
                 }
+            };
+            if selected && cell.slot() == from {
+                cell.set(edit, to);
             }
-        }
-        InstructionKindData::Select(s) => {
-            swap(&s.cond);
-            swap(&s.true_val);
-            swap(&s.false_val);
-        }
-        InstructionKindData::Icmp(c) => {
-            swap(&c.lhs);
-            swap(&c.rhs);
-        }
-        InstructionKindData::Fcmp(c) => {
-            swap(&c.lhs);
-            swap(&c.rhs);
-        }
-        InstructionKindData::Phi(p) => {
-            for entry in p.incoming.borrow().iter() {
-                swap(&entry.0);
-            }
-        }
-        InstructionKindData::Ret(r) => swap_opt(&r.value),
-        InstructionKindData::Br(b) => match &*b.kind.borrow() {
-            BranchKind::Unconditional(_) => {}
-            BranchKind::Conditional { cond, .. } => swap(cond),
         },
-        InstructionKindData::Fneg(u) => swap(&u.src),
-        InstructionKindData::Freeze(u) => swap(&u.src),
-        InstructionKindData::VaArg(u) => swap(&u.src),
-        InstructionKindData::ExtractValue(e) => swap(&e.aggregate),
-        InstructionKindData::InsertValue(i) => {
-            swap(&i.aggregate);
-            swap(&i.value);
+    );
+}
+
+/// The optional case carries the present slot from the walk. It contributes
+/// one occurrence only while its field holds a value.
+enum OperandCell<'a> {
+    Required(&'a PublicationCell<ValueSlot>),
+    Optional(&'a PublicationCell<Option<ValueSlot>>, ValueSlot),
+}
+
+impl OperandCell<'_> {
+    fn slot(&self) -> ValueSlot {
+        match self {
+            Self::Required(cell) => cell.get(),
+            Self::Optional(_, slot) => *slot,
         }
-        InstructionKindData::ExtractElement(e) => {
-            swap(&e.vector);
-            swap(&e.index);
+    }
+
+    fn set(self, edit: &PendingSemanticEdit<'_>, slot: ValueSlot) {
+        match self {
+            Self::Required(cell) => cell.set(edit, slot),
+            Self::Optional(cell, _) => cell.set(edit, Some(slot)),
         }
-        InstructionKindData::InsertElement(i) => {
-            swap(&i.vector);
-            swap(&i.value);
-            swap(&i.index);
+    }
+}
+
+fn visit_optional_operand<P>(
+    cell: &PublicationCell<Option<ValueSlot>>,
+    role: OperandRole<P>,
+    visit: &mut impl FnMut(OperandCell<'_>, OperandRole<P>),
+) {
+    if let Some(slot) = cell.get() {
+        visit(OperandCell::Optional(cell, slot), role);
+    }
+}
+
+fn visit_call_operand_cells<P>(
+    callee: &PublicationCell<ValueSlot>,
+    arguments: &[PublicationCell<ValueSlot>],
+    bundles: &[OperandBundleData],
+    visit: &mut impl FnMut(OperandCell<'_>, OperandRole<P>),
+) {
+    visit(OperandCell::Required(callee), OperandRole::Callee);
+    for (index, cell) in arguments.iter().enumerate() {
+        visit(
+            OperandCell::Required(cell),
+            OperandRole::CallArgument(index),
+        );
+    }
+    for (bundle, data) in bundles.iter().enumerate() {
+        for (input, cell) in data.input_cells().iter().enumerate() {
+            visit(
+                OperandCell::Required(cell),
+                OperandRole::BundleInput { bundle, input },
+            );
         }
-        InstructionKindData::ShuffleVector(s) => {
-            swap(&s.lhs);
-            swap(&s.rhs);
-        }
-        InstructionKindData::Fence(_) => {}
-        InstructionKindData::AtomicCmpXchg(c) => {
-            swap(&c.ptr);
-            swap(&c.cmp);
-            swap(&c.new_val);
-        }
-        InstructionKindData::AtomicRmw(r) => {
-            swap(&r.ptr);
-            swap(&r.value);
-        }
-        InstructionKindData::Switch(s) => {
-            swap(&s.cond);
-            for (c, _) in s.cases.borrow().iter() {
-                swap(c);
-            }
-        }
-        InstructionKindData::IndirectBr(i) => swap(&i.addr),
-        InstructionKindData::Invoke(c) => {
-            swap(&c.callee);
-            for arg in c.args.iter() {
-                swap(arg);
-            }
-            for bundle in c.operand_bundles.iter() {
-                for input in bundle.input_cells() {
-                    swap(input);
-                }
-            }
-        }
-        InstructionKindData::CallBr(c) => {
-            swap(&c.callee);
-            for arg in c.args.iter() {
-                swap(arg);
-            }
-            for bundle in c.operand_bundles.iter() {
-                for input in bundle.input_cells() {
-                    swap(input);
-                }
-            }
-        }
-        InstructionKindData::LandingPad(l) => {
-            for (_, c) in l.clauses.borrow().iter() {
-                swap(c);
-            }
-        }
-        InstructionKindData::Resume(r) => swap(&r.value),
-        InstructionKindData::CleanupPad(p) => {
-            swap_opt(&p.parent_pad);
-            for arg in p.args.iter() {
-                swap(arg);
-            }
-        }
-        InstructionKindData::CatchPad(p) => {
-            swap_opt(&p.parent_pad);
-            for arg in p.args.iter() {
-                swap(arg);
-            }
-        }
-        InstructionKindData::CatchReturn(r) => swap(&r.catch_pad),
-        InstructionKindData::CleanupReturn(r) => swap(&r.cleanup_pad),
-        InstructionKindData::CatchSwitch(s) => swap_opt(&s.parent_pad),
-        InstructionKindData::Unreachable(_) => {}
+    }
+}
+
+fn visit_pad_operand_cells<P>(
+    parent: &PublicationCell<Option<ValueSlot>>,
+    arguments: &[PublicationCell<ValueSlot>],
+    visit: &mut impl FnMut(OperandCell<'_>, OperandRole<P>),
+) {
+    visit_optional_operand(parent, OperandRole::ParentPad, visit);
+    for (index, cell) in arguments.iter().enumerate() {
+        visit(OperandCell::Required(cell), OperandRole::PadArgument(index));
     }
 }
 
@@ -3128,23 +3079,32 @@ impl<B: ModuleBrand, C: Capability> HasDebugLoc for InstructionView<'_, B, C> {
 
 impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> User<'ctx, B> for InstructionView<'ctx, B, C> {
     fn operand_count(self) -> u32 {
-        let count = InstructionView::operand_ids(&self).len();
+        let mut count = 0usize;
+        self.data()
+            .kind
+            .visit_operand_cells(|_| (), |_, _| count += 1);
         u32::try_from(count)
             .unwrap_or_else(|_| unreachable!("instruction has more than u32::MAX operands"))
     }
 
     fn operand(self, index: u32) -> Option<Value<'ctx, B, C>> {
-        let slot = usize::try_from(index).unwrap_or_else(|_| unreachable!("u32 fits in usize"));
-        let id = *InstructionView::operand_ids(&self).get(slot)?;
-        let module = self.module.module();
-        let data = module.context().value_data(id);
-        Some(Value::from_parts(id, self.module, data.ty))
+        let (operand, _) = self.data().kind.operand_at(index, |_| ());
+        let (slot, _) = operand?;
+        Some(Value::from_parts(
+            slot,
+            self.module,
+            self.module.value_data(slot).ty,
+        ))
     }
 
     fn operand_use(self, index: u32) -> Option<Use<'ctx, B, C>> {
-        let user = InstructionView::to_erased(self);
-        let v = self.operand(index)?;
-        Some(Use::new(user, v, index))
+        let (operand, _) = self
+            .data()
+            .kind
+            .operand_at(index, |block| BlockId::from_raw(self.module.id(), block));
+        let (slot, role) = operand?;
+        let value = Value::from_parts(slot, self.module, self.module.value_data(slot).ty);
+        Some(Use::new(self, value, role, index))
     }
 }
 
@@ -3475,8 +3435,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> PhiKind<'ctx, B, C> {
 #[derive(Branded)]
 #[branded(Debug)]
 pub enum InstructionKind<'ctx, B: ModuleBrand, C: Capability = Mutable> {
-    Add(AddInst<'ctx, B, C>),
-    Sub(SubInst<'ctx, B, C>),
+    Add(AddKind<'ctx, B, C>),
+    Sub(SubKind<'ctx, B, C>),
     Mul(MulInst<'ctx, B, C>),
     Udiv(UdivInst<'ctx, B, C>),
     Sdiv(SdivInst<'ctx, B, C>),
@@ -3530,8 +3490,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionKind<'ctx, B, C> {
     /// `dyn_cast<BinaryOperator>`.
     pub fn as_binary_op(&self) -> Option<BinaryOp<'ctx, B, C>> {
         let (value, opcode) = match self {
-            Self::Add(h) => (h.to_erased(), BinaryOpcode::Add),
-            Self::Sub(h) => (h.to_erased(), BinaryOpcode::Sub),
+            Self::Add(h) => (h.erased_result(), BinaryOpcode::Add),
+            Self::Sub(h) => (h.erased_result(), BinaryOpcode::Sub),
             Self::Mul(h) => (h.to_erased(), BinaryOpcode::Mul),
             Self::Udiv(h) => (h.to_erased(), BinaryOpcode::Udiv),
             Self::Sdiv(h) => (h.to_erased(), BinaryOpcode::Sdiv),
@@ -3727,11 +3687,13 @@ pub(super) fn register_instruction_uses(
     if matches!(kind, InstructionKindData::Phi(_)) {
         edit.index_phi_placement(id);
     }
-    for operand in kind
-        .operand_ids()
-        .into_iter()
-        .chain(kind.block_operand_ids())
-    {
+    kind.visit_operand_cells(
+        |_| (),
+        |cell, _| {
+            edit.add_use(cell.slot(), ValueUse::Instruction(id));
+        },
+    );
+    for operand in kind.block_operand_ids() {
         edit.add_use(operand, ValueUse::Instruction(id));
     }
 }

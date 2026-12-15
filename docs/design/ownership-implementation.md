@@ -5,9 +5,9 @@ LLVM 22.1.4. This continues the [Revision 3.3 handoff](ownership-feasibility/han
 M4's approval, known failures and comparison methodology remain unchanged.
 A checked box records demonstrated behavior. Later milestones depend on closing
 every preceding gate. See the [approved semantic instruction design](semantic-instructions.md)
-and the [post-M5 handoff](ownership-implementation/handoff.md). M6 and M7
-are paused until explicitly authorized. Keep the arena experiment
-independent and intrinsics out of this work.
+and the [post-M5 handoff](ownership-implementation/handoff.md). M6 is
+underway on its separate branch. M7 requires explicit authorization. Keep the
+arena experiment independent and intrinsics out of this work.
 
 ## M5 — Exclusive mutation and checked publication
 
@@ -1286,8 +1286,9 @@ compiler cost open.
 
 ## M6 — Semantic API and analysis guarantees
 
-**Paused.** Start from the baseline repair revision in the handoff. The
-checks below describe required behavior for future implementation.
+**In progress.** The [first checkpoint](m6-in-progress.md) covers typed
+integer add and sub, and the dimensional quantity projections. The checks
+below describe the full milestone.
 
 - [ ] Require classification in the existing exhaustive hierarchy. Remove
   public User and unclassified operand routes. Provide named roles and sealed

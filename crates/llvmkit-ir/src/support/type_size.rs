@@ -213,8 +213,9 @@ mod tests {
         ));
     }
 
-    /// Mirrors the typed units of `DataLayout::getTypeStoreSize` and
+    /// llvmkit-specific unit checks for `DataLayout::getTypeStoreSize` and
     /// `DataLayout::getTypeAllocSizeInBits` in `llvm/include/llvm/IR/DataLayout.h`.
+    /// The overflow case pins D42's saturation.
     #[test]
     fn conversion_preserves_the_runtime_scale() {
         assert_eq!(BitSize::fixed(36).exact_bytes(), None);

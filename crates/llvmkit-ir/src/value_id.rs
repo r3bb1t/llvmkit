@@ -58,6 +58,7 @@ use crate::addr_space::{AddrSpace, SpaceDyn};
 use crate::basic_block::BasicBlockLabel;
 use crate::block_params::{BlockParams, BlockParamsDyn};
 use crate::capability::Capability;
+use crate::element::VecElem;
 use crate::error::{IrError, IrResult};
 use crate::float_kind::{FloatDyn, FloatKind, IntoFloatValue, into_float_value_sealed};
 use crate::function::{FunctionValue, signature_matches_marker};
@@ -73,6 +74,7 @@ use crate::instructions::{
     PointerPhiInst, TypedCallInst, VaArgInst,
 };
 use crate::int_width::{IntDyn, IntWidth, IntoIntValue, into_int_value_sealed};
+use crate::integer_binary::{AddInst, IntegerShape, SubInst};
 use crate::intrinsic_inst::IntrinsicInst;
 use crate::marker::{Dyn, ReturnMarker};
 use crate::metadata::StoredBrand;
@@ -80,9 +82,10 @@ use crate::module::{Invariant, ModuleBrand, ModuleId, ModuleRef};
 use crate::r#type::{TypeData, TypeSlot};
 use crate::value::{
     FloatValue, IntValue, IntoErasedValue, IntoPointerValue, IsValue, PointerValue,
-    SealedValueSlot, Value, ValueKindData, ValueSlot, into_erased_value_sealed,
+    SealedValueSlot, Value, ValueKindData, ValueSlot, VectorValue, into_erased_value_sealed,
     into_pointer_value_sealed,
 };
+use crate::vec_len::VecLen;
 
 // --------------------------------------------------------------------------
 // The id family
@@ -469,6 +472,21 @@ decl_value_id! {
 }
 
 decl_value_id! {
+    /// Persistent identity of a shape-admitted `add` instruction.
+    AddId [S: IntegerShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `sub` instruction.
+    SubId [S: IntegerShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent vector value identity retaining its element and count markers.
+    VectorValueId [E: VecElem => _element, L: VecLen => _lanes]
+}
+
+decl_value_id! {
     /// Storable, module-tagged id for a `va_arg` instruction, resolved into a
     /// [`VaArgInst`].
     VaArgInstId
@@ -608,7 +626,8 @@ impl<R: ReturnMarker, B: ModuleBrand, Params: BlockParams> BlockId<R, B, Params>
 // --------------------------------------------------------------------------
 
 mod sealed {
-    pub trait Sealed {}
+    pub trait Sealed<B: super::ModuleBrand> {}
+    pub trait PhiValue<B: super::ModuleBrand> {}
 }
 
 /// Resolve a value id back into its borrowing handle within a module.
@@ -625,7 +644,7 @@ mod sealed {
 /// itself stays lifetime-free, and [`View`](ViewIn::View) is generic over the
 /// handle's [`Capability`]: the id does not decide whether its handle may
 /// mutate, the module it resolves against does (D8).
-pub trait ViewIn<'ctx, B: ModuleBrand>: Copy + sealed::Sealed {
+pub trait ViewIn<'ctx, B: ModuleBrand>: Copy + sealed::Sealed<B> {
     /// The borrowing handle this id resolves into, at capability `C`.
     type View<C: Capability>;
 
@@ -669,13 +688,18 @@ pub trait ViewIn<'ctx, B: ModuleBrand>: Copy + sealed::Sealed {
 /// meet this bound. A pointer-typed global can contribute its pointer value
 /// through a [`PointerValueId`], or through an erased [`ValueId`].
 pub trait PhiValueId<'ctx, B: ModuleBrand>:
-    ViewIn<
+    sealed::PhiValue<B>
+    + ViewIn<
         'ctx,
         B,
         View<crate::Mutable>: IsValue<'ctx, B, Capability = crate::Mutable> + crate::Typed<'ctx, B>,
     >
 {
 }
+
+impl<W: IntWidth, B: ModuleBrand> sealed::PhiValue<B> for IntValueId<W, B> {}
+impl<K: FloatKind, B: ModuleBrand> sealed::PhiValue<B> for FloatValueId<K, B> {}
+impl<A: AddrSpace, B: ModuleBrand> sealed::PhiValue<B> for PointerValueId<A, B> {}
 
 impl<'ctx, W: IntWidth, B: ModuleBrand> PhiValueId<'ctx, B> for IntValueId<W, B> {}
 impl<'ctx, K: FloatKind, B: ModuleBrand> PhiValueId<'ctx, B> for FloatValueId<K, B> {}
@@ -691,7 +715,7 @@ fn live_data<B: ModuleBrand, C: Capability>(
     module.live_value_data(slot)
 }
 
-impl<B: ModuleBrand> sealed::Sealed for ValueId<B> {}
+impl<B: ModuleBrand> sealed::Sealed<B> for ValueId<B> {}
 impl<'ctx, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for ValueId<B> {
     type View<C: Capability> = Value<'ctx, B, C>;
 
@@ -711,7 +735,63 @@ impl<'ctx, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for ValueId<B> {
     }
 }
 
-impl<W: IntWidth, B: ModuleBrand> sealed::Sealed for IntValueId<W, B> {}
+impl<E: VecElem, L: VecLen, B: ModuleBrand> sealed::Sealed<B> for VectorValueId<E, L, B> {}
+impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand> ViewIn<'ctx, B> for VectorValueId<E, L, B> {
+    type View<C: Capability> = VectorValue<'ctx, E, L, B, C>;
+
+    #[inline]
+    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
+        Self::from_raw(tag, slot.0)
+    }
+
+    #[inline]
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
+        let ty = live_data(self.tag, self.slot, module)?.ty;
+        Ok(VectorValue::from_value_unchecked(Value::from_parts(
+            self.slot, module, ty,
+        )))
+    }
+}
+
+macro_rules! shaped_binary_id {
+    ($id:ident, $view:ident) => {
+        impl<S: IntegerShape, B: ModuleBrand> sealed::Sealed<B> for $id<S, B> {}
+
+        impl<S: IntegerShape, B: ModuleBrand> $id<S, B> {
+            /// Preserve the operand/result shape when viewing the SSA result.
+            #[inline]
+            pub fn result_id(self) -> S::Id<B> {
+                <S::Id<B> as ViewIn<'static, B>>::id_from_raw(self.tag, SealedValueSlot(self.slot))
+            }
+        }
+
+        impl<'ctx, S: IntegerShape, B: ModuleBrand> ViewIn<'ctx, B> for $id<S, B> {
+            type View<C: Capability> = $view<'ctx, S, B, C>;
+
+            #[inline]
+            fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
+                Self::from_raw(tag, slot.0)
+            }
+
+            #[inline]
+            fn resolve_checked<C: Capability>(
+                self,
+                module: ModuleRef<'ctx, B, C>,
+            ) -> IrResult<Self::View<C>> {
+                let data = live_data(self.tag, self.slot, module)?;
+                Ok($view::from_live_id(self.slot, module, data))
+            }
+        }
+    };
+}
+
+shaped_binary_id!(AddId, AddInst);
+shaped_binary_id!(SubId, SubInst);
+
+impl<W: IntWidth, B: ModuleBrand> sealed::Sealed<B> for IntValueId<W, B> {}
 impl<W: IntWidth, B: ModuleBrand> IntValueId<W, B> {
     pub(crate) fn resolve_available<'context, 'point, F, S, R>(
         proof: crate::Available<'point, Self>,
@@ -757,7 +837,7 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for IntValueId<W,
     }
 }
 
-impl<K: FloatKind, B: ModuleBrand> sealed::Sealed for FloatValueId<K, B> {}
+impl<K: FloatKind, B: ModuleBrand> sealed::Sealed<B> for FloatValueId<K, B> {}
 impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FloatValueId<K, B> {
     type View<C: Capability> = FloatValue<'ctx, K, B, C>;
 
@@ -792,7 +872,7 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FloatValueId
     }
 }
 
-impl<A: AddrSpace, B: ModuleBrand> sealed::Sealed for PointerValueId<A, B> {}
+impl<A: AddrSpace, B: ModuleBrand> sealed::Sealed<B> for PointerValueId<A, B> {}
 impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PointerValueId<A, B> {
     type View<C: Capability> = PointerValue<'ctx, A, B, C>;
 
@@ -825,7 +905,7 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PointerValue
     }
 }
 
-impl<R: ReturnMarker, B: ModuleBrand> sealed::Sealed for FunctionId<R, B> {}
+impl<R: ReturnMarker, B: ModuleBrand> sealed::Sealed<B> for FunctionId<R, B> {}
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FunctionId<R, B> {
     type View<C: Capability> = FunctionValue<'ctx, R, B, C>;
 
@@ -866,7 +946,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FunctionI
 /// be skipped.
 macro_rules! impl_view_in_for_typed_function_id {
     ($( $name:ident => $facade:ident ),+ $(,)?) => { $(
-        impl<Ret: FunctionReturn, Params: FunctionParamList, B: ModuleBrand> sealed::Sealed
+        impl<Ret: FunctionReturn, Params: FunctionParamList, B: ModuleBrand> sealed::Sealed<B>
             for $name<Ret, Params, B>
         {
         }
@@ -924,7 +1004,7 @@ impl_view_in_for_typed_function_id!(
 /// repurposed slot from reaching the handle's `unreachable!` payload accessor.
 macro_rules! impl_view_in_for_global_id {
     ($( $name:ident => $handle:ident [$kind:ident] ),+ $(,)?) => { $(
-        impl<B: ModuleBrand> sealed::Sealed for $name<B> {}
+        impl<B: ModuleBrand> sealed::Sealed<B> for $name<B> {}
         impl<'ctx, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for $name<B> {
             type View<C: Capability> = $handle<'ctx, B, C>;
 
@@ -955,7 +1035,7 @@ impl_view_in_for_global_id!(
     GlobalIfuncId => GlobalIfunc [GlobalIfunc],
 );
 
-impl<R: ReturnMarker, B: ModuleBrand, Params: BlockParams> sealed::Sealed
+impl<R: ReturnMarker, B: ModuleBrand, Params: BlockParams> sealed::Sealed<B>
     for BlockId<R, B, Params>
 {
 }
@@ -1007,7 +1087,7 @@ fn call_result_type_in<B: ModuleBrand, C: Capability>(
     Ok(data.ty)
 }
 
-impl<R: ReturnMarker, B: ModuleBrand> sealed::Sealed for CallInstId<R, B> {}
+impl<R: ReturnMarker, B: ModuleBrand> sealed::Sealed<B> for CallInstId<R, B> {}
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for CallInstId<R, B> {
     type View<C: Capability> = CallInst<'ctx, R, B, C>;
 
@@ -1030,7 +1110,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for CallInstI
     }
 }
 
-impl<Ret: FunctionReturn, B: ModuleBrand> sealed::Sealed for TypedCallInstId<Ret, B> {}
+impl<Ret: FunctionReturn, B: ModuleBrand> sealed::Sealed<B> for TypedCallInstId<Ret, B> {}
 impl<'ctx, Ret: FunctionReturn, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for TypedCallInstId<Ret, B> {
     type View<C: Capability> = TypedCallInst<'ctx, Ret, B, C>;
 
@@ -1055,7 +1135,7 @@ impl<'ctx, Ret: FunctionReturn, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for Typed
     }
 }
 
-impl<R: ReturnMarker, B: ModuleBrand> sealed::Sealed for IntrinsicInstId<R, B> {}
+impl<R: ReturnMarker, B: ModuleBrand> sealed::Sealed<B> for IntrinsicInstId<R, B> {}
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for IntrinsicInstId<R, B> {
     type View<C: Capability> = IntrinsicInst<'ctx, R, B, C>;
 
@@ -1085,7 +1165,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for Intrinsic
 /// constructor with the result type recovered from the arena.
 macro_rules! impl_view_in_for_instruction_id {
     ($( $name:ident => $handle:ident [$kind:ident] ),+ $(,)?) => { $(
-        impl<B: ModuleBrand> sealed::Sealed for $name<B> {}
+        impl<B: ModuleBrand> sealed::Sealed<B> for $name<B> {}
         impl<'ctx, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for $name<B> {
             type View<C: Capability> = $handle<'ctx, B, C>;
 
@@ -1141,7 +1221,7 @@ fn phi_result_type_in<B: ModuleBrand, C: Capability>(
     Ok(data.ty)
 }
 
-impl<W: IntWidth, B: ModuleBrand> sealed::Sealed for PhiInstId<W, B> {}
+impl<W: IntWidth, B: ModuleBrand> sealed::Sealed<B> for PhiInstId<W, B> {}
 impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PhiInstId<W, B> {
     type View<C: Capability> = PhiInst<'ctx, W, B, C>;
 
@@ -1167,7 +1247,7 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PhiInstId<W, 
     }
 }
 
-impl<K: FloatKind, B: ModuleBrand> sealed::Sealed for FpPhiInstId<K, B> {}
+impl<K: FloatKind, B: ModuleBrand> sealed::Sealed<B> for FpPhiInstId<K, B> {}
 impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FpPhiInstId<K, B> {
     type View<C: Capability> = FpPhiInst<'ctx, K, B, C>;
 
@@ -1199,7 +1279,7 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FpPhiInstId<
     }
 }
 
-impl<A: AddrSpace, B: ModuleBrand> sealed::Sealed for PointerPhiInstId<A, B> {}
+impl<A: AddrSpace, B: ModuleBrand> sealed::Sealed<B> for PointerPhiInstId<A, B> {}
 impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PointerPhiInstId<A, B> {
     type View<C: Capability> = PointerPhiInst<'ctx, A, B, C>;
 

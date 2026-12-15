@@ -11,13 +11,10 @@
 //! A typed vector reads `VectorValue<i64, Len<4>>` and a typed array
 //! `ArrayValue<f64, ArrLen<8>>` — the element type is spelled by the same
 //! scalar marker the scalar handles use (`IntValue<i64>`,
-//! `FloatValue<f64>`). The marker set is therefore exactly the int-width
-//! scalar markers (`bool`, `i8`, `i16`, `i32`, `i64`, `i128`) plus the
-//! float-kind markers (`f32`, `f64`, [`Half`],
-//! [`Bfloat`], [`Fp128`],
-//! [`X86Fp80`], [`PpcFp128`]). Only
-//! [`ElemDyn`] needs a dedicated struct, since "element unknown at compile
-//! time" has no Rust counterpart.
+//! `FloatValue<f64>`). Integer markers include arbitrary static [`Width<N>`]
+//! and [`IntDyn`] for integer elements with a runtime width. Float markers
+//! include `f32`, `f64`, [`Half`], [`Bfloat`], [`Fp128`], [`X86Fp80`], and
+//! [`PpcFp128`]. [`ElemDyn`] leaves the element category open.
 //!
 //! This slice ships leaf scalar elements only; nested aggregates (arrays of
 //! arrays, vectors of pointers) are future work and deliberately absent
@@ -36,7 +33,7 @@
 
 use crate::capability::Capability;
 use crate::float_kind::{Bfloat, Fp128, Half, PpcFp128, StaticFloatKind, X86Fp80};
-use crate::int_width::StaticIntWidth;
+use crate::int_width::{IntDyn, StaticIntWidth, Width};
 use crate::module::{ModuleBrand, ModuleRef};
 use crate::r#type::Type;
 use crate::value::{FloatValue, IntValue, IntoErasedValue, IsValue, Value};
@@ -88,7 +85,7 @@ impl WrapWitness {
 /// Parameterised over `'ctx, B` so the associated value type can name them.
 /// Not implemented for [`ElemDyn`] — there is no single static element type
 /// for an erased handle.
-pub trait StaticVecElem<'ctx, B: ModuleBrand>: VecElem {
+pub trait StaticVecElem<'ctx, B: ModuleBrand>: VecElem + sealed::Static {
     /// The scalar value handle for this element: what `extractelement`
     /// returns and what `insertelement` / `splat` accept. `IntValue` for the
     /// int markers, `FloatValue` for the float markers.
@@ -116,6 +113,7 @@ pub trait StaticVecElem<'ctx, B: ModuleBrand>: VecElem {
 macro_rules! impl_vec_elem_int {
     ($($ty:ty),+ $(,)?) => { $(
         impl sealed::Sealed for $ty {}
+        impl sealed::Static for $ty {}
         impl VecElem for $ty {}
         impl<'ctx, B: ModuleBrand + 'ctx> StaticVecElem<'ctx, B> for $ty {
             type Value = IntValue<'ctx, $ty, B>;
@@ -132,10 +130,31 @@ macro_rules! impl_vec_elem_int {
 }
 impl_vec_elem_int!(bool, i8, i16, i32, i64, i128);
 
+impl sealed::Sealed for IntDyn {}
+impl VecElem for IntDyn {}
+
+impl<const N: u32> sealed::Sealed for Width<N> {}
+impl<const N: u32> sealed::Static for Width<N> {}
+impl<const N: u32> VecElem for Width<N> {}
+impl<'ctx, const N: u32, B: ModuleBrand> StaticVecElem<'ctx, B> for Width<N> {
+    type Value = IntValue<'ctx, Self, B>;
+
+    #[inline]
+    fn element_ir_type<C: Capability>(module: ModuleRef<'ctx, B, C>) -> Type<'ctx, B, C> {
+        Self::ir_type(module).as_type()
+    }
+
+    #[inline]
+    fn wrap_value(value: Value<'ctx, B>, _witness: WrapWitness) -> Self::Value {
+        IntValue::from_value_unchecked(value)
+    }
+}
+
 // Float markers. Concrete per-marker impls for the same coherence reason.
 macro_rules! impl_vec_elem_float {
     ($($ty:ty),+ $(,)?) => { $(
         impl sealed::Sealed for $ty {}
+        impl sealed::Static for $ty {}
         impl VecElem for $ty {}
         impl<'ctx, B: ModuleBrand + 'ctx> StaticVecElem<'ctx, B> for $ty {
             type Value = FloatValue<'ctx, $ty, B>;
@@ -154,6 +173,7 @@ impl_vec_elem_float!(f32, f64, Half, Bfloat, Fp128, X86Fp80, PpcFp128);
 
 mod sealed {
     pub trait Sealed {}
+    pub trait Static {}
 }
 
 #[cfg(test)]

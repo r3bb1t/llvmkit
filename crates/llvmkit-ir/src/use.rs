@@ -9,8 +9,8 @@
 //! analysis. The shape requires hung-off operands and a small graveyard
 //! of pointer-tagging tricks (see `User.h` and `Use.cpp`).
 //!
-//! An operand occurrence captures its role and endpoints from a
-//! classified instruction. An owned edit target also captures the user's
+//! An operand occurrence captures its role and endpoints from an
+//! instruction. An owned edit target also captures the user's
 //! revision, which an earlier observation cannot reconstruct.
 
 use super::instruction::InstructionView;
@@ -21,10 +21,10 @@ use super::value_id::BlockId;
 use crate::Branded;
 use crate::capability::{Capability, CapabilityOf, Mutable};
 
-/// A data operand's role in a classified instruction. Ordinals describe
+/// A data operand's role in an instruction. Ordinals describe
 /// occurrences within their own list, including repeated uses of one value.
 /// A PHI's role identifies the incoming CFG edge separately from its value.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum OperandRole<Predecessor> {
     Left,
     Right,
@@ -44,8 +44,14 @@ pub enum OperandRole<Predecessor> {
     GepIndex(usize),
     Callee,
     CallArgument(usize),
-    BundleInput { bundle: usize, input: usize },
-    PhiIncoming { predecessor: Predecessor, index: usize },
+    BundleInput {
+        bundle: usize,
+        input: usize,
+    },
+    PhiIncoming {
+        predecessor: Predecessor,
+        index: usize,
+    },
     SwitchCase(usize),
     LandingPadClause(usize),
     ParentPad,
@@ -55,14 +61,14 @@ pub enum OperandRole<Predecessor> {
 
 /// A historical observation of a data operand and its semantic role.
 ///
-/// Both endpoints retain the classified instruction's capability. Capture
+/// Both endpoints retain the instruction's capability. Capture
 /// an owned edit target from the current instruction when planning a change.
 #[derive(Branded)]
 pub struct Use<'ctx, B: ModuleBrand, C: Capability = Mutable> {
     user: InstructionView<'ctx, B, C>,
     operand: Value<'ctx, B, C>,
     role: OperandRole<BlockId<Dyn, B>>,
-    index: usize,
+    index: u32,
 }
 
 impl<B: ModuleBrand, C: Capability> CapabilityOf for Use<'_, B, C> {
@@ -76,7 +82,7 @@ impl<'ctx, B: ModuleBrand, C: Capability> Use<'ctx, B, C> {
         user: InstructionView<'ctx, B, C>,
         operand: Value<'ctx, B, C>,
         role: OperandRole<BlockId<Dyn, B>>,
-        index: usize,
+        index: u32,
     ) -> Self {
         Self {
             user,
@@ -88,13 +94,13 @@ impl<'ctx, B: ModuleBrand, C: Capability> Use<'ctx, B, C> {
 
     /// The using-side of the edge.
     #[inline]
-    pub fn user(self) -> InstructionView<'ctx, B, C> {
-        self.user
+    pub fn user(self) -> Value<'ctx, B, C> {
+        self.user.to_erased()
     }
 
-    /// Project the operand as an erased value for a generic graph algorithm.
+    /// The operand value.
     #[inline]
-    pub fn erased_operand(self) -> Value<'ctx, B, C> {
+    pub fn operand(self) -> Value<'ctx, B, C> {
         self.operand
     }
 
@@ -104,10 +110,9 @@ impl<'ctx, B: ModuleBrand, C: Capability> Use<'ctx, B, C> {
         self.role
     }
 
-    /// Structural position for implementation paths that also use LLVM's
-    /// operand order, including verification and use-list rewrites.
+    /// Structural position in the legacy [`User`](crate::User) interface.
     #[inline]
-    pub(super) fn index(self) -> usize {
+    pub fn index(self) -> u32 {
         self.index
     }
 }

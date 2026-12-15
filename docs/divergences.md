@@ -1291,7 +1291,7 @@ modulo 2^64. A type of 2^61 bytes or more has no bit size in a `u64`, so from th
 sizes saturate while its byte sizes stay exact until they too pass 2^64.
 **Where:** `crates/llvmkit-ir/src/data_layout.rs` — `align_to`, `align_to_power_of_two`,
 `type_store_size_inner` (which reads an aggregate's store size in bytes), and the size walks'
-`TypeSize::saturating_scaled` / `TypeSize::saturating_add`
+`saturating_scaled` / `saturating_add` on `BitSize` and `ByteSize`
 (`crates/llvmkit-ir/src/support/type_size.rs`).
 
 **LLVM:** `TypeSize`'s `operator*` and `operator+`, `StructLayout::StructLayout`'s
@@ -1310,7 +1310,7 @@ panicked in a debug build once a struct holding one struct type twice became siz
 taken for a cycle until `struct_is_sized` ported `SCDB_IsSized`), and now saturates too.
 
 **Why:** Doctrine D10 (no undefined behaviour, no silent wrong answer), and no panic on a legal
-query. A fallible size query (`Option<TypeSize>`) was weighed and not taken: every size query
+query. A fallible size query was weighed and not taken: every size query
 upstream is infallible, every caller would grow an arm for a case no real type reaches, and the
 saturated value already cannot be mistaken for a real size.
 
@@ -1355,7 +1355,7 @@ the struct-layout map keeps it beside the layouts, so a refused struct is measur
 the incompatible sum, and a field that is unsized without reaching an opaque struct or has no
 alloc size (`LayoutRefusal::Permanent`). The same `getTypeAllocSize` is public as
 `DataLayout::try_type_alloc_size`, which takes any type and answers `None` where upstream asserts.
-`type_alloc_size` takes a `SizedType` and answers a plain `TypeSize`. The crate's folds that
+`type_alloc_size` takes a `SizedType` and answers a `ByteSize`. The crate's folds that
 mirror `getTypeAllocSize` (`ConstantFoldLoadFromConst`, `ReadDataFromGlobal`,
 `getGEPIndicesForOffset`) go through `try_type_alloc_size`. `getSequentialElementStride` takes a
 `SizedType` and answers `None` for an unsized element: its two callers ask it only of a sized one
@@ -1406,8 +1406,8 @@ layout, or the element's alloc size. `StructLayout::StructLayout` asserts `!ST->
 its size sum asserts in `TypeSize::operator+=`. A release build skips the asserts and answers
 numbers for a type that has no size: an opaque struct laid out with no elements.
 
-**llvmkit:** the precondition is in the signature. A query's answer is a plain `TypeSize`,
-`Align` or `bool`, since a sized type always has one. Inside a sized type every type its walk
+**llvmkit:** the precondition is in the signature. A query's answer is a `BitSize`,
+`ByteSize`, `Align` or `bool`, since a sized type always has one. Inside a sized type every type its walk
 reaches is sized (a sized struct's fields, a sized array's element, a sized target extension
 type's layout type), so the walks' arms for unsized types are `reached_unsized`, an
 `unreachable!` that names that closure. The crate's own callers that start from an arbitrary type

@@ -769,11 +769,13 @@ replacement:
                 .instructions()?;
             let sum = instructions.next().unwrap();
             let other = instructions.next().unwrap();
-            let Some(llvmkit_ir::InstructionKind::Add(add)) = sum.kind() else {
+            let Some(llvmkit_ir::InstructionKind::Add(llvmkit_ir::ScalarOrVector::Scalar(add))) =
+                sum.kind()
+            else {
                 panic!("expected add")
             };
-            let a = add.lhs().id();
-            let b = add.rhs().id();
+            let a = add.lhs().as_erased().id();
+            let b = add.rhs().as_erased().id();
             editor.replace_operand_erased(
                 &other.as_non_terminator().unwrap().operand_target(0)?,
                 b,

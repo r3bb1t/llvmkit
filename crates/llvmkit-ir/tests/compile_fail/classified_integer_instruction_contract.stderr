@@ -1,0 +1,99 @@
+error[E0277]: the trait bound `GlobalId<LocalBrand>: value_id::sealed::PhiValue<LocalBrand>` is not satisfied
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:25:57
+   |
+25 | impl<'ctx> llvmkit_ir::PhiValueId<'ctx, LocalBrand> for llvmkit_ir::GlobalId<LocalBrand> {}
+   |                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `value_id::sealed::PhiValue<LocalBrand>` is not implemented for `GlobalId<LocalBrand>`
+   |
+help: the following other types implement trait `value_id::sealed::PhiValue<B>`
+  --> src/value_id.rs
+   |
+   | impl<W: IntWidth, B: ModuleBrand> sealed::PhiValue<B> for IntValueId<W, B> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `IntValueId<W, B>`
+   | impl<K: FloatKind, B: ModuleBrand> sealed::PhiValue<B> for FloatValueId<K, B> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `FloatValueId<K, B>`
+   | impl<A: AddrSpace, B: ModuleBrand> sealed::PhiValue<B> for PointerValueId<A, B> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `PointerValueId<A, B>`
+note: required by a bound in `PhiValueId`
+  --> src/value_id.rs
+   |
+   | pub trait PhiValueId<'ctx, B: ModuleBrand>:
+   |           ---------- required by a bound in this trait
+   |     sealed::PhiValue<B>
+   |     ^^^^^^^^^^^^^^^^^^^ required by this bound in `PhiValueId`
+   = note: `PhiValueId` is a "sealed trait", because to implement it you also need to implement `llvmkit_ir::value_id::sealed::PhiValue`, which is not accessible; this is usually done to force you to use one of the provided types that already implement it
+   = help: the following types implement the trait:
+             llvmkit_ir::IntValueId<W, B>
+             llvmkit_ir::FloatValueId<K, B>
+             llvmkit_ir::PointerValueId<A, B>
+
+error[E0308]: mismatched types
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:14:14
+   |
+14 |     only_add(sub);
+   |     -------- ^^^ expected `AddInst<'_, i32, DynBrand>`, found `SubInst<'_, i32, DynBrand>`
+   |     |
+   |     arguments to this function are incorrect
+   |
+   = note: expected struct `AddInst<'_, i32, DynBrand>`
+              found struct `SubInst<'_, i32, DynBrand>`
+note: function defined here
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:5:4
+   |
+ 5 | fn only_add(_: AddInst<'_, i32, DynBrand>) {}
+   |    ^^^^^^^^ -----------------------------
+
+error[E0308]: mismatched types
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:15:14
+   |
+15 |     only_add(view);
+   |     -------- ^^^^ expected `AddInst<'_, i32, DynBrand>`, found `InstructionView<'_, DynBrand>`
+   |     |
+   |     arguments to this function are incorrect
+   |
+   = note: expected struct `AddInst<'_, i32, DynBrand>`
+              found struct `InstructionView<'_, DynBrand>`
+note: function defined here
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:5:4
+   |
+ 5 | fn only_add(_: AddInst<'_, i32, DynBrand>) {}
+   |    ^^^^^^^^ -----------------------------
+
+error[E0277]: the trait bound `FaddInst<'_, DynBrand>: IntegerBinary` is not satisfied
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:16:20
+   |
+16 |     integer_binary(float);
+   |     -------------- ^^^^^ the trait `IntegerBinary` is not implemented for `FaddInst<'_, DynBrand>`
+   |     |
+   |     required by a bound introduced by this call
+   |
+help: the following other types implement trait `IntegerBinary`
+  --> src/integer_binary.rs
+   |
+   |           impl<'ctx, S: IntegerShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> IntegerBinary for $name<'ctx, S, B, C> {}
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |           |
+   |           `AddInst<'ctx, S, B, C>`
+   |           `SubInst<'ctx, S, B, C>`
+...
+   | / integer_binary_handle!(
+   | |     /// A classified integer `add` with an admitted operand and result shape.
+   | |     AddInst, AddKind, AddId, AddFlags
+   | | );
+   | |_- in this macro invocation
+   | / integer_binary_handle!(
+   | |     /// A classified integer `sub` with an admitted operand and result shape.
+   | |     SubInst, SubKind, SubId, SubFlags
+   | | );
+   | |_- in this macro invocation
+note: required by a bound in `integer_binary`
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:6:22
+   |
+ 6 | fn integer_binary<I: IntegerBinary>(_: I) {}
+   |                      ^^^^^^^^^^^^^ required by this bound in `integer_binary`
+   = note: this error originates in the macro `integer_binary_handle` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no method named `is_exact` found for struct `AddInst<'ctx, S, B, C>` in the current scope
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:17:17
+   |
+17 |     let _ = add.is_exact();
+   |                 ^^^^^^^^ method not found in `AddInst<'_, i32, DynBrand>`

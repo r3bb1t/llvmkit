@@ -2631,6 +2631,12 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand + 'ctx, C: Capability>
     pub fn ty(self) -> VectorType<'ctx, E, L, B, C> {
         VectorType::new(self.ty, self.module)
     }
+
+    /// Persistent identity preserving the vector's element and count markers.
+    #[inline]
+    pub fn id(self) -> crate::VectorValueId<E, L, B> {
+        crate::VectorValueId::from_raw(self.module.id(), self.id)
+    }
     /// Optional textual name.
     pub fn name(self) -> Option<String> {
         self.as_erased().name()
