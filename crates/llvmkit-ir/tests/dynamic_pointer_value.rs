@@ -363,6 +363,122 @@ fn dynamic_sequential_gep_admits_sized_sources_and_rejects_scalable_structures()
     module.verify_borrowed()
 }
 
+/// llvmkit-specific physical projection through
+/// `GetElementPtrInst::getIndexedType` (`llvm/lib/IR/Instructions.cpp`) and
+/// `IRBuilderBase::CreateGEP`'s normal folding. The multi-index path uses the
+/// aggregate indexing in `test/Assembler/getelementptr.ll`. The GEP
+/// returns the scalar pointer's original address space as in
+/// `test/Assembler/2007-12-11-AddressSpaces.ll`.
+#[test]
+fn raw_scalar_gep_preserves_the_physical_indexed_type_through_folds_and_ids() -> IrResult<()> {
+    use llvmkit_ir::{DynamicPointerValueId, IntDyn, IntValue};
+
+    let mut module = Module::dynamic("physical_gep")?;
+    let foreign = Module::dynamic("foreign")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let function = key
+        .globals()
+        .add_typed_function::<(), (i32,), _>("index", Linkage::External)?;
+    let function = ir.resolve(function)?;
+    let (index,) = function.params();
+    let entry = function.append_basic_block(&mut key, "entry")?;
+    let builder = IrBuilder::at_end(&mut key, entry)?;
+    let null = ir.ptr_type_in::<5>().const_null();
+    let pointer: PointerValue<'_, Space<5>, DynBrand> = null.as_erased().try_into()?;
+    let nominal = builder.element_gep(pointer.with_pointee::<Distance>(), 0i32, "")?;
+    let holder = ir.struct_type([
+        ir.array_type(ir.f64_type(), 4)?.as_type(),
+        ir.i32_type().as_type(),
+    ])?;
+    let zero: IntValue<'_, IntDyn, _> = ir.i32_type().const_zero().as_erased().try_into()?;
+    let folded: DynamicPointerValueId<Space<5>, DynBrand> = builder.gep_dynamic_access(
+        holder,
+        nominal.as_pointer_value(),
+        [zero; 3],
+        GepNoWrapFlags::empty(),
+        "unused_name",
+    )?;
+    assert_eq!(folded.erase_schema(), pointer.id());
+    assert_eq!(builder.insert_block().instruction_count()?, 0);
+
+    let emitted = builder.gep_dynamic_access(
+        holder,
+        nominal.as_pointer_value(),
+        [zero, zero, index.as_dyn()],
+        GepNoWrapFlags::NUW,
+        "element",
+    )?;
+    assert_ne!(emitted.erase_schema(), pointer.id());
+    assert_eq!(builder.insert_block().instruction_count()?, 1);
+    for address in [folded, emitted] {
+        let resolved: DynamicPointerValue<'_, Space<5>, DynBrand, ReadOnly> =
+            ir.as_view().resolve(address)?;
+        assert_eq!(resolved.access_type(), ir.as_view().f64_type().as_type());
+        assert_eq!(
+            resolved.erase_schema().ty().address_space(),
+            address_space::<5>()
+        );
+        assert!(resolved.try_schema::<Distance>().is_none());
+        assert!(matches!(
+            foreign.resolve(address),
+            Err(IrError::ForeignValueId)
+        ));
+    }
+    let text = ir.to_string();
+    assert!(text.contains("%element = getelementptr nuw { [4 x double], i32 }, ptr addrspace(5) null, i32 0, i32 0, i32 %0"), "{text}");
+    builder.ret_void()?;
+    module.verify_borrowed()
+}
+
+/// llvmkit-specific check that the physical GEP path applies
+/// `Verifier::visitGetElementPtrInst` before allowing the normal folder to
+/// reuse a null base on a zero path. `test/Verifier/scalable-vector-struct-gep.ll`
+/// pins the same source restriction on LLVM's instruction path.
+#[test]
+fn raw_scalar_gep_rejects_an_ineligible_source_or_path_before_folding() -> IrResult<()> {
+    let mut module = Module::dynamic("physical_gep_admission")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let opaque = key.types().opaque_struct("O")?;
+    let vector = VectorType::scalable_of(ir.i32_type(), lanes::<2>()).as_type();
+    let structure = ir.struct_type([vector, vector])?;
+    let valid_structure = ir.struct_type([ir.i32_type().as_type()])?;
+    let function = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let function = ir.resolve(function)?;
+    let entry = function.append_basic_block(&mut key, "entry")?;
+    let builder = IrBuilder::at_end(&mut key, entry)?;
+    let null = ir.ptr_type_in::<5>().const_null();
+    let zero = ir.i32_type().const_zero().as_dyn();
+    let wide_zero = ir.i64_type().const_zero().as_dyn();
+    let plain = GepNoWrapFlags::empty();
+    assert!(matches!(
+        builder.gep_dynamic_access(opaque, null, [zero], plain, "unsized"),
+        Err(IrError::UnsizedType {
+            kind: TypeKindLabel::Struct
+        })
+    ));
+    assert!(matches!(
+        builder.gep_dynamic_access(structure, null, [zero], plain, "scalable_struct"),
+        Err(IrError::Builder(BuilderError::GepScalableStructSource))
+    ));
+    assert!(matches!(
+        builder.gep_dynamic_access(
+            valid_structure,
+            null,
+            [wide_zero; 2],
+            plain,
+            "bad_struct_index"
+        ),
+        Err(IrError::GepInvalidIndices)
+    ));
+    assert_eq!(builder.insert_block().instruction_count()?, 0);
+    builder.ret_void()?;
+    module.verify_borrowed()
+}
+
 /// llvmkit-specific owner/liveness admission around the deletion modeled on
 /// `llvm/lib/IR/Instruction.cpp::Instruction::eraseFromParent`.
 #[test]

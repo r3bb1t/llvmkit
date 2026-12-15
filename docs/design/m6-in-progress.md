@@ -1,5 +1,28 @@
 # M6 implementation checkpoints
 
+## Exact physical result of scalar indexing
+
+`gep_dynamic_access` accepts a raw scalar pointer and an explicit LLVM
+source type. It keeps the indexed type and address space in the result ID
+through folding, emission and owner/liveness admission. A schema-bearing
+input must deliberately project its raw pointer. The result carries the
+physical indexing interpretation independently of any nominal schema
+on the original address.
+
+The ordinary scalar GEP builder and this projection share one transient
+indexing result. The projected path admits source and access eligibility
+before the folder can reuse a value. The ordinary raw path still supports
+incomplete IR. Shared constant-expression and vector schema admission
+remain in M6.
+
+The `crates` tree `77af240f44529b1d5844445ff7bc81ebe4fee779` passed
+114 focused IR tests and 70 constant parser tests on Rust 1.96.0.
+LLVM 22.1.4 verified llvmkit's nested scalar GEP and use lists in address
+space 5. The original `Assembler/getelementptr.ll` round-trip and
+use-list checks passed.
+All four downstream compiler suites and workspace Clippy with all
+targets, all features and `-D warnings` passed.
+
 ## Unnamed protected addition
 
 The [Record loop](ownership-implementation/record-protected.rs) uses

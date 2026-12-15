@@ -177,6 +177,17 @@ impl<Name: AsRef<str>> AsRef<str> for GepResultName<'_, Name> {
     }
 }
 
+/// One admitted scalar indexing path, retaining its exact physical result.
+/// The path and projected type travel with the source, base and flags
+/// until publication or folding consumes them.
+struct AdmittedScalarGep<'ctx, A: crate::AddrSpace, B: ModuleBrand> {
+    source: Type<'ctx, B>,
+    indexed_type: Type<'ctx, B>,
+    base: PointerValue<'ctx, A, B>,
+    indices: Vec<Value<'ctx, B>>,
+    flags: GepNoWrapFlags,
+}
+
 fn field_gep_indices<'ctx, B: ModuleBrand>(
     module: ModuleRef<'ctx, B>,
     field: u32,
@@ -7922,10 +7933,7 @@ where
         let ptr = address.erase_schema().into_pointer_value(owner)?;
         // The address and its selected type were admitted together.
         let source = Type::new(address.access_type().slot_trusting_same_module(), owner);
-        SizedType::try_from(source)?;
-        if source.is_struct() && source.is_scalable() {
-            return Err(BuilderError::GepScalableStructSource.into());
-        }
+        Self::require_gep_source(source)?;
         let index = index.into_int_value(owner)?.as_erased();
         // GetIndexedType skips the first index. It strides source elements,
         // so the scalar integer lift suffices and the indexed type is source.
@@ -7935,6 +7943,52 @@ where
             source,
             address.nominal_schema(),
         ))
+    }
+
+    /// Index an explicitly selected LLVM source type and retain the exact
+    /// physical access type at the end of the path. The result preserves the
+    /// base pointer's address space, including its static marker.
+    ///
+    /// Pass a scalar pointer. For a schema-bearing address, explicitly
+    /// project its pointer with [`TypedPointerValue::as_pointer_value`] or
+    /// [`DynamicPointerValue::erase_schema`]. The new address describes the
+    /// selected physical indexing interpretation. A registered nominal
+    /// field schema comes from a field selector, independently of its
+    /// physical LLVM type.
+    ///
+    /// A valid source and index path are required before consulting the
+    /// trusted folder. A fold can return an existing value, which carries
+    /// the same projected access type as an emitted GEP.
+    pub fn gep_dynamic_access<T, P, I, V>(
+        &self,
+        source_ty: T,
+        ptr: P,
+        indices: I,
+        flags: GepNoWrapFlags,
+        name: impl AsRef<str>,
+    ) -> IrResult<crate::DynamicPointerValueId<P::Space, B>>
+    where
+        T: IrType<'ctx, B>,
+        P: IntoPointerValue<'ctx, B>,
+        I: IntoIterator<Item = V>,
+        V: IntoIntValue<'ctx, IntDyn, B>,
+        F: TrustedFolder<'ctx, B>,
+    {
+        let source = self.admit_type(source_ty)?;
+        Self::require_gep_source(source)?;
+        let path = self.admit_scalar_gep(source, ptr, indices, flags)?;
+        let projected = path.indexed_type;
+        crate::type_components::require_component(crate::TypePosition::AccessSchema, projected)?;
+        let result = self.emit_indexed_scalar_gep(path, name)?;
+        Ok(DynamicPointerValue::new_admitted(result, projected, None).id())
+    }
+
+    fn require_gep_source(source: Type<'ctx, B>) -> IrResult<()> {
+        SizedType::try_from(source)?;
+        if source.is_struct() && source.is_scalable() {
+            return Err(BuilderError::GepScalableStructSource.into());
+        }
+        Ok(())
     }
 
     /// `getelementptr` with explicit [`crate::GepNoWrapFlags`]. Use this
@@ -8140,31 +8194,55 @@ where
         V: IntoIntValue<'ctx, IntDyn, B>,
         N: AsRef<str>,
     {
-        // Boundary: the caller's source element type, at any capability.
-        let source_ty = self.admit_type(source_ty)?;
-        let source_ty_id = source_ty.slot_trusting_same_module();
-        let p = ptr.into_pointer_value(self.mutable_ref())?;
-        let mut idx_values = Vec::new();
-        for index in indices {
-            let iv = index.into_int_value(self.mutable_ref())?;
-            idx_values.push(iv.as_erased());
-        }
-        // Reject index sequences that do not index into the source element
-        // type (`GetElementPtrInst::getIndexedType`) — the parser's
-        // build-time gate mirroring upstream's parse-time rejection (D10).
-        if crate::constants::gep_indexed_type(
+        let source = self.admit_type(source_ty)?;
+        let path = self.admit_scalar_gep(source, ptr, indices, flags)?;
+        self.emit_indexed_scalar_gep(path, name)
+            .map(PointerValue::id)
+    }
+
+    fn admit_scalar_gep<P, I, V>(
+        &self,
+        source: Type<'ctx, B>,
+        ptr: P,
+        indices: I,
+        flags: GepNoWrapFlags,
+    ) -> IrResult<AdmittedScalarGep<'ctx, P::Space, B>>
+    where
+        P: IntoPointerValue<'ctx, B>,
+        I: IntoIterator<Item = V>,
+        V: IntoIntValue<'ctx, IntDyn, B>,
+    {
+        let owner = self.mutable_ref();
+        let base = ptr.into_pointer_value(owner)?;
+        let indices = indices
+            .into_iter()
+            .map(|index| index.into_int_value(owner).map(IntValue::as_erased))
+            .collect::<IrResult<Vec<_>>>()?;
+        // GetIndexedType skips the first index, which already carries the
+        // scalar integer invariant from the operand lift.
+        let indexed_type = crate::constants::gep_indexed_type(
             self.module,
-            source_ty_id,
-            idx_values
+            source.slot_trusting_same_module(),
+            indices
                 .iter()
                 .map(|index| index.slot_trusting_same_module()),
         )
-        .is_none()
-        {
-            return Err(IrError::GepInvalidIndices);
-        }
-        self.emit_scalar_gep(source_ty, p, &idx_values, flags, name)
-            .map(PointerValue::id)
+        .ok_or(IrError::GepInvalidIndices)?;
+        Ok(AdmittedScalarGep {
+            source,
+            indexed_type: Type::new(indexed_type, owner),
+            base,
+            indices,
+            flags,
+        })
+    }
+
+    fn emit_indexed_scalar_gep<A: crate::AddrSpace>(
+        &self,
+        path: AdmittedScalarGep<'ctx, A, B>,
+        name: impl AsRef<str>,
+    ) -> IrResult<PointerValue<'ctx, A, B>> {
+        self.emit_scalar_gep(path.source, path.base, &path.indices, path.flags, name)
     }
 
     /// Publish or fold a structurally admitted scalar indexing operation.
