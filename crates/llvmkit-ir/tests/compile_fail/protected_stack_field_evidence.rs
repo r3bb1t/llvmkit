@@ -50,4 +50,15 @@ fn cannot_run_a_conversion_inside_load(
     })
 }
 
+fn cannot_store_a_literal_of_the_wrong_width(
+    builder: &mut IrBuilder<'_, '_, DynBrand, ConstantFolder, PositionedAtEnd, Dyn>,
+) -> IrResult<()> {
+    builder.with_position(|emit| {
+        let schema = emit.admit_alloca::<i64>()?;
+        let address = emit.alloca(schema)?;
+        emit.store(0i32, address)?;
+        Ok(())
+    })
+}
+
 fn main() {}

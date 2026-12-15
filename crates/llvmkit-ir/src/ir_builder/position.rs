@@ -8,8 +8,7 @@ use super::{
 };
 use super::{PositionFolder, field_gep_indices};
 use crate::instr_types::{
-    AllocaFlags, AllocaInstData, GepInstData, IntoInstructionKind, LoadInstData, Opcode,
-    StoreInstData,
+    AllocaFlags, AllocaInstData, GepInstData, LoadInstData, Opcode, StoreInstData,
 };
 use crate::instruction::InstructionKindData;
 use crate::module::PendingSemanticEdit;
@@ -19,8 +18,9 @@ use crate::r#type::TypeSlot;
 use crate::{
     AddrSpace, AddressSpace, Branded, Capability, DominatorTree, FieldOf, FieldSelector, FloatKind,
     FloatValueId, GepNoWrapFlags, InstructionView, IrField, PointerValue, PointerValueId,
-    PublicationError, SizedType, SpaceDyn, StaticAccessValue, StaticAccessValueId, StructFieldAt,
-    StructSchema, SyncScope, TrustedFolder, Type, TypedPointerValue, TypedPointerValueId, ValueId,
+    PublicationError, SizedType, SpaceDyn, StaticAccessValue, StaticAccessValueId, StaticIntWidth,
+    StructFieldAt, StructSchema, SyncScope, TrustedFolder, Type, TypedPointerValue,
+    TypedPointerValueId, ValueId,
 };
 use core::marker::PhantomData;
 use std::collections::HashSet;
@@ -41,6 +41,13 @@ pub struct Available<'point, K> {
 }
 
 impl<'point, K> Available<'point, K> {
+    pub(crate) fn new(id: K, _: CrateOnly) -> Self {
+        Self {
+            id,
+            point: PhantomData,
+        }
+    }
+
     /// Keep the typed ID without retaining its position proof.
     pub fn id(self) -> K {
         self.id
@@ -141,6 +148,48 @@ pub struct StackSchema<'point, T: IrField, B: ModuleBrand> {
     point: Invariant<'point>,
 }
 
+pub(crate) mod protected_store {
+    use super::*;
+
+    pub trait Sealed<'point, T: IrField, B: ModuleBrand> {
+        fn materialize(
+            self,
+            owner: ModuleRef<'_, B>,
+            token: CrateOnly,
+        ) -> Available<'point, ValueId<B>>;
+    }
+
+    impl<'point, T: IrField, B: ModuleBrand> Sealed<'point, T, B>
+        for Available<'point, StaticAccessValueId<T, B>>
+    {
+        fn materialize(self, _: ModuleRef<'_, B>, _: CrateOnly) -> Available<'point, ValueId<B>> {
+            self.project(StaticAccessValueId::as_erased)
+        }
+    }
+
+    impl<'point, W, B> Sealed<'point, W, B> for Available<'point, IntValueId<W, B>>
+    where
+        W: StaticIntWidth + IrField<Layout = W>,
+        B: ModuleBrand,
+    {
+        fn materialize(self, _: ModuleRef<'_, B>, _: CrateOnly) -> Available<'point, ValueId<B>> {
+            self.project(IntValueId::erase_shape)
+        }
+    }
+}
+
+/// A schema-compatible store operand whose availability follows from
+/// this position's evidence or from a built-in host literal.
+pub trait ProtectedStoreOperand<'point, T: IrField, B: ModuleBrand>:
+    protected_store::Sealed<'point, T, B>
+{
+}
+
+impl<'point, T: IrField, B: ModuleBrand, V: protected_store::Sealed<'point, T, B>>
+    ProtectedStoreOperand<'point, T, B> for V
+{
+}
+
 /// The temporary insertion state inside `IrBuilder::with_position`.
 #[doc(hidden)]
 pub struct At<'point, S>(Invariant<'point>, PhantomData<S>);
@@ -170,11 +219,8 @@ impl<'point, S: Positioning> Positioning for At<'point, S> {
     type Output<K: Copy> = Available<'point, K>;
     const CHECK_AVAILABILITY: bool = true;
 
-    fn output<K: Copy>(id: K, _: CrateOnly) -> Self::Output<K> {
-        Available {
-            id,
-            point: PhantomData,
-        }
+    fn output<K: Copy>(id: K, token: CrateOnly) -> Self::Output<K> {
+        Available::new(id, token)
     }
 }
 
@@ -307,6 +353,33 @@ where
         _: CrateOnly,
     ) -> IrResult<IntValue<'context, W, B>> {
         Ok(IntValueId::resolve_available(self, builder))
+    }
+}
+
+impl<'point, 'context, W, B, S> operand::Sealed<'context, W, B, At<'point, S>>
+    for Available<'point, StaticAccessValueId<W, B>>
+where
+    W: StaticIntWidth + IrField<Layout = W>,
+    B: ModuleBrand,
+{
+}
+
+impl<'point, 'context, W, B, S> IntoPositionedIntValue<'context, W, B, At<'point, S>>
+    for Available<'point, StaticAccessValueId<W, B>>
+where
+    W: StaticIntWidth + IrField<Layout = W>,
+    B: ModuleBrand,
+    S: Positioning,
+{
+    fn lift<F: IrBuilderFolder<'context, B>, R: ReturnMarker>(
+        self,
+        builder: &IrBuilder<'_, 'context, B, F, At<'point, S>, R>,
+        _: CrateOnly,
+    ) -> IrResult<IntValue<'context, W, B>> {
+        Ok(IntValueId::resolve_available(
+            self.project(IntValueId::from_access_id),
+            builder,
+        ))
     }
 }
 
@@ -620,11 +693,11 @@ where
         Ok(At::<'point, S>::output(value.id(), CrateOnly(())))
     }
 
-    /// Publish a store from a value already admitted under this address's
-    /// schema and available at this point.
+    /// Publish a store from an available value or a built-in literal of
+    /// the address schema. Literal interning follows publication admission.
     pub fn store<T: IrField, A: AddrSpace>(
         &self,
-        value: Available<'point, StaticAccessValueId<T, B>>,
+        value: impl ProtectedStoreOperand<'point, T, B>,
         address: impl ProtectedAddress<'point, T, A, B>,
     ) -> Result<(), PublicationError> {
         let address = address.address();
@@ -634,18 +707,20 @@ where
                 .project(|id| id.as_pointer_id().erase_shape()),
             self,
         );
-        let value = ValueId::slot_of_available(value.project(StaticAccessValueId::as_erased), self);
-        let data = StoreInstData::new(
-            value,
-            ptr,
-            address.align,
-            false,
-            AtomicOrdering::NotAtomic,
-            SyncScope::System,
-        );
         self.append_unnamed_value(
             self.module.context().void(),
-            InstructionKindData::Store(data),
+            |_: &PendingSemanticEdit<'_>| {
+                let value = value.materialize(self.mutable_ref(), CrateOnly(()));
+                let value = ValueId::slot_of_available(value, self);
+                InstructionKindData::Store(StoreInstData::new(
+                    value,
+                    ptr,
+                    address.align,
+                    false,
+                    AtomicOrdering::NotAtomic,
+                    SyncScope::System,
+                ))
+            },
         )?;
         Ok(())
     }
@@ -687,39 +762,21 @@ where
             self,
         );
         let ty = self.module.context().value_data(ptr).ty;
-        let instruction = self.append_unnamed_value(
-            ty,
-            PreparedFieldGep {
-                source,
+        let instruction = self.append_unnamed_value(ty, |_: &PendingSemanticEdit<'_>| {
+            let indices = field_gep_indices(source.module, field.index())
+                .map(Value::slot_trusting_same_module);
+            InstructionKindData::Gep(GepInstData::new(
+                source.slot_trusting_same_module(),
                 ptr,
-                field: field.index(),
-            },
-        )?;
+                indices,
+                GepNoWrapFlags::empty(),
+            ))
+        })?;
         let pointer = PointerValue::from_value_unchecked(instruction.to_erased());
         let address = TypedPointerValue::new_admitted(pointer, access);
         Ok(StackAddress(AvailableAddress {
             address: At::<'point, S>::output(address.id(), CrateOnly(())),
             align,
         }))
-    }
-}
-
-/// Materialize the two integer literals only after publication is admitted.
-struct PreparedFieldGep<'ctx, B: ModuleBrand> {
-    source: Type<'ctx, B>,
-    ptr: crate::value::ValueSlot,
-    field: u32,
-}
-
-impl<B: ModuleBrand> IntoInstructionKind for PreparedFieldGep<'_, B> {
-    fn into_kind(self, _: &PendingSemanticEdit<'_>) -> InstructionKindData {
-        let indices =
-            field_gep_indices(self.source.module, self.field).map(Value::slot_trusting_same_module);
-        InstructionKindData::Gep(GepInstData::new(
-            self.source.slot_trusting_same_module(),
-            self.ptr,
-            indices,
-            GepNoWrapFlags::empty(),
-        ))
     }
 }

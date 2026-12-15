@@ -618,6 +618,22 @@ impl<A: AddrSpace, B: ModuleBrand> PointerValueId<A, B> {
     }
 }
 
+impl<W: IntWidth, B: ModuleBrand> IntValueId<W, B> {
+    #[inline]
+    pub(crate) fn erase_shape(self) -> ValueId<B> {
+        ValueId::from_raw(self.tag, self.slot)
+    }
+
+    /// The schema's physical layout is the same sealed integer marker.
+    pub(crate) fn from_access_id(id: crate::StaticAccessValueId<W, B>) -> Self
+    where
+        W: crate::StaticIntWidth + crate::IrField<Layout = W>,
+    {
+        let value = id.as_erased();
+        Self::from_raw(value.tag, value.slot)
+    }
+}
+
 impl<Ret: FunctionReturn, B: ModuleBrand> TypedCallInstId<Ret, B> {
     /// Drop the return *schema*, yielding the marker-erased
     /// [`CallInstId<Dyn>`](CallInstId) — the id-side mirror of

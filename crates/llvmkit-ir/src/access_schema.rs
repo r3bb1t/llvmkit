@@ -5,12 +5,13 @@ use core::marker::PhantomData;
 
 use crate::capability::{Capability, CapabilityOf, Mutable};
 use crate::dynamic_pointer_value::{DynamicAccessValue, DynamicAccessValueId};
+use crate::ir_builder::ProtectedStoreInput;
 use crate::module::{Invariant, ModuleBrand, ModuleRef};
 use crate::struct_schema::{FieldLayout, IrField};
 use crate::{
-    Branded, ConstantFloatValue, ConstantIntValue, ConstantPointerNull, CrateOnly, FloatValue,
-    FloatValueId, IntValue, IntValueId, IrResult, IsValue, PointerValue, PointerValueId, Ptr,
-    Space, Type, Value, ValueId, ViewIn, Width,
+    Available, Branded, ConstantFloatValue, ConstantIntValue, ConstantPointerNull, CrateOnly,
+    FloatValue, FloatValueId, IntValue, IntValueId, IrResult, IsValue, PointerValue,
+    PointerValueId, Ptr, Space, Type, Value, ValueId, ViewIn, Width,
 };
 
 mod sealed {
@@ -236,15 +237,33 @@ macro_rules! scalar_store {
     };
 }
 
+macro_rules! literal_store {
+    ($schema:ty, $literal:ty, $type_method:ident, $constant:ident) => {
+        impl<'ctx, B: ModuleBrand> sealed::Store<'ctx, $schema, B> for $literal {
+            #[inline]
+            fn admit(self, owner: ModuleRef<'ctx, B>, _: CrateOnly) -> IrResult<Value<'ctx, B>> {
+                Ok(owner.$type_method().$constant(self).as_erased())
+            }
+        }
+
+        impl<'point, B: ModuleBrand> ProtectedStoreInput<'point, $schema, B> for $literal {
+            #[inline]
+            fn materialize(
+                self,
+                owner: ModuleRef<'_, B>,
+                token: CrateOnly,
+            ) -> Available<'point, ValueId<B>> {
+                let id = owner.$type_method().$constant(self).as_erased().id();
+                Available::new(id, token)
+            }
+        }
+    };
+}
+
 macro_rules! integer_stores {
     ($($schema:ty => $width:ty, $type_method:ident, [$($literal:ty),+]),+ $(,)?) => {$(
         scalar_store!($schema, $width, IntValue, ConstantIntValue, IntValueId);
-        $(impl<'ctx, B: ModuleBrand> sealed::Store<'ctx, $schema, B> for $literal {
-            #[inline]
-            fn admit(self, owner: ModuleRef<'ctx, B>, _: CrateOnly) -> IrResult<Value<'ctx, B>> {
-                Ok(owner.$type_method().const_int(self).as_erased())
-            }
-        })+
+        $(literal_store!($schema, $literal, $type_method, const_int);)+
     )+};
 }
 
@@ -278,19 +297,8 @@ float_stores!(
     crate::PpcFp128
 );
 
-impl<'ctx, B: ModuleBrand> sealed::Store<'ctx, f32, B> for f32 {
-    #[inline]
-    fn admit(self, owner: ModuleRef<'ctx, B>, _: CrateOnly) -> IrResult<Value<'ctx, B>> {
-        Ok(owner.f32_type().const_float(self).as_erased())
-    }
-}
-
-impl<'ctx, B: ModuleBrand> sealed::Store<'ctx, f64, B> for f64 {
-    #[inline]
-    fn admit(self, owner: ModuleRef<'ctx, B>, _: CrateOnly) -> IrResult<Value<'ctx, B>> {
-        Ok(owner.f64_type().const_double(self).as_erased())
-    }
-}
+literal_store!(f32, f32, f32_type, const_float);
+literal_store!(f64, f64, f64_type, const_double);
 
 scalar_store!(Width<N>, Width<N>, IntValue, ConstantIntValue, IntValueId, const N: u32);
 scalar_store!(Ptr<N>, Space<N>, PointerValue, ConstantPointerNull, PointerValueId, const N: u32);

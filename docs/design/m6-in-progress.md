@@ -1,5 +1,43 @@
 # M6 implementation checkpoints
 
+## Protected literal stores and Record arithmetic
+
+A protected store accepts a built-in layout-compatible literal, a
+same-scope schema-bearing value, or a same-scope canonical static integer
+value whose width matches the field. The store's seal excludes caller
+conversions. A refusal of the publication guard precedes literal
+interning.
+
+A protected load of a canonical static integer supplies arithmetic's
+width and point evidence. The result can feed a compatible store directly.
+The [runnable Record loop](ownership-implementation/record-protected.rs)
+uses the default folder and publishes each non-folded instruction as it is
+built. Only its final value ID leaves the writer. It resolves that ID once
+for the return outside the protected scope.
+
+```sh
+cargo +1.96.0 build --locked -p llvmkit-ir --lib
+target=${CARGO_TARGET_DIR:-target}
+rustc +1.96.0 --edition=2024 -L "dependency=$target/debug/deps" \
+  --extern "llvmkit_ir=$target/debug/libllvmkit_ir.rlib" \
+  docs/design/ownership-implementation/record-protected.rs -o /tmp/llvmkit-record
+/tmp/llvmkit-record 3
+```
+
+The add still uses the checked, optionally named arithmetic path, with an
+empty spelling in the example. Folder substitutions take the existing
+owner, type and availability checks. The final unnamed add contract and
+its folding effects remain open. The memory emissions retain the narrow
+`PublicationError` contract.
+
+The `crates` tree `ea04435d24671a3b8d35a383b4b8c64eadb9979d` passed
+24 focused integration tests, the literal-store exhaustion test, seven
+interruption tests and all four downstream compiler suites on Rust
+1.96.0. Workspace Clippy passed for all targets and features with
+`-D warnings`. With loop lengths 0, 1, 3 and 8, the protected and
+ordinary typed builders printed identical IR. LLVM 22.1.4 passed
+assembly, verification and use-list checks on each output.
+
 ## Protected stack field projection
 
 `alloca(schema)` returns a `StackAddress`. A generated field selector

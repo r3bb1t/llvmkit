@@ -46,6 +46,42 @@ note: required by a bound in `ir_builder::position::<impl IrBuilder<'_, 'context
    |         address: impl ProtectedAddress<'point, T, A, B>,
    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `ir_builder::position::<impl IrBuilder<'_, 'context, B, F, At<'point, S>, R>>::load`
 
+error[E0277]: the trait bound `i32: ProtectedStoreOperand<'_, i64, DynBrand>` is not satisfied
+  --> tests/compile_fail/protected_stack_field_evidence.rs:59:20
+   |
+59 |         emit.store(0i32, address)?;
+   |              ----- ^^^^ the trait `ir_builder::position::protected_store::Sealed<'_, i64, DynBrand>` is not implemented for `i32`
+   |              |
+   |              required by a bound introduced by this call
+   |
+help: `i32` implements trait `ir_builder::position::protected_store::Sealed<'point, T, B>`
+  --> src/access_schema.rs
+   |
+   |           impl<'point, B: ModuleBrand> ProtectedStoreInput<'point, $schema, B> for $literal {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |           |
+   |           `ir_builder::position::protected_store::Sealed<'_, i32, B>`
+   |           `ir_builder::position::protected_store::Sealed<'_, u32, B>`
+...
+   | / integer_stores! {
+   | |     bool => bool, bool_type, [bool],
+   | |     i8 => i8, i8_type, [i8, u8],
+   | |     i16 => i16, i16_type, [i16, u16],
+...  |
+   | |     u128 => i128, i128_type, [i128, u128],
+   | | }
+   | |_- in this macro invocation
+   = note: required for `i32` to implement `ProtectedStoreOperand<'_, i64, DynBrand>`
+note: required by a bound in `ir_builder::position::<impl IrBuilder<'_, 'context, B, F, llvmkit_ir::ir_builder::At<'point, S>, R>>::store`
+  --> src/ir_builder/position.rs
+   |
+   |     pub fn store<T: IrField, A: AddrSpace>(
+   |            ----- required by a bound in this associated function
+   |         &self,
+   |         value: impl ProtectedStoreOperand<'point, T, B>,
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `ir_builder::position::<impl IrBuilder<'_, 'context, B, F, At<'point, S>, R>>::store`
+   = note: this error originates in the macro `literal_store` which comes from the expansion of the macro `integer_stores` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error: lifetime may not live long enough
   --> tests/compile_fail/protected_stack_field_evidence.rs:30:9
    |

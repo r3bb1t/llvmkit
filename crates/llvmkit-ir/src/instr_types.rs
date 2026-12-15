@@ -3436,6 +3436,15 @@ impl IntoInstructionKind for InstructionKindData {
     }
 }
 
+impl<F> IntoInstructionKind for F
+where
+    F: FnOnce(&PendingSemanticEdit<'_>) -> InstructionKindData,
+{
+    fn into_kind(self, edit: &PendingSemanticEdit<'_>) -> InstructionKindData {
+        self(edit)
+    }
+}
+
 /// The common part of CallInst::init, InvokeInst::init and CallBrInst::init
 /// (Instructions.cpp). Consume all iterators before starting publication.
 pub(crate) struct PreparedCall {

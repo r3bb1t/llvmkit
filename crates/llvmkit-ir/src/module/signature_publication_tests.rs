@@ -83,6 +83,38 @@ fn protected_stack_field_refuses_an_exhausted_revision_before_publication() -> I
     core.require_coherent()
 }
 
+/// llvmkit-specific. Refusal of the store precedes even scalar literal
+/// interning. Earlier publication in this position remains visible.
+#[test]
+fn protected_literal_store_refuses_before_interning() -> IrResult<()> {
+    let mut module = Module::dynamic("literal-store-revision")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let mut builder = crate::IrBuilder::at_end(&mut key, entry)?;
+    let core = ir.core_ref();
+    builder.with_position(|emit| {
+        let schema = emit.admit_alloca::<i64>()?;
+        core.edit_revision.set(u64::MAX - 1);
+        let address = emit.alloca(schema)?;
+        emit.store(1i64, address)?;
+        let revision = ir.as_view().analysis_revision();
+        let value_count = core.context().value_count();
+        assert!(matches!(
+            emit.store(42i64, address),
+            Err(crate::PublicationError::RevisionExhausted)
+        ));
+        assert_eq!(core.context().value_count(), value_count);
+        assert!(ir.as_view().matches_analysis_revision(revision));
+        Ok(())
+    })?;
+    assert_eq!(builder.insert_block().instruction_count()?, 2);
+    core.require_coherent()
+}
+
 /// llvmkit-specific. LLVM Function::Function takes a ready FunctionType.
 /// Registration of an identified return type cannot spend the last
 /// revision needed to create the requested function.

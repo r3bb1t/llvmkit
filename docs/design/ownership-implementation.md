@@ -1326,6 +1326,11 @@ and scalar access schemas. The checks below describe the full milestone.
   Preserve the selected field's schema and ABI alignment, and retain the
   base's address space. Cover per-write exhaustion, caught interruption,
   point-proof escape and load/store through the resulting address.
+- [x] Route protected loads through checked static integer arithmetic and
+  compatible stores with the original point evidence. Admit built-in
+  literals without conversion callbacks. Run the
+  [protected Record loop](ownership-implementation/record-protected.rs)
+  with normal folding and immediate publication.
 - [ ] Use ordinary admitted methods first. Finalize each signature from the
   M5 audit. Keep narrow errors for any remaining effect, including opt-in
   naming and fallible folders. Defer emit_sequence!. Exercise this **target**

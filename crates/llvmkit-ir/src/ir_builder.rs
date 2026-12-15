@@ -567,9 +567,10 @@ impl<P: InsertionPlace> Positioning for InPass<P> {
 mod emission_fault_tests;
 mod position;
 pub use folder::PositionFolder;
+pub(crate) use position::protected_store::Sealed as ProtectedStoreInput;
 pub use position::{
     At, AvailabilityValueId, Available, AvailableAddress, IntoPositionedIntValue, ProtectedAddress,
-    StackAddress, StackSchema,
+    ProtectedStoreOperand, StackAddress, StackSchema,
 };
 
 /// The bound for downstream helpers that use the general instruction

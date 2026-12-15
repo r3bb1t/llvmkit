@@ -156,6 +156,45 @@ fn unnamed_record_construction_retains_the_address_schema_across_a_rust_loop() -
     Ok(())
 }
 
+/// llvmkit-specific. A load's schema and availability compose with static
+/// integer addition and its compatible store. The ordinary folder still
+/// folds a literal pair and every non-folded iteration publishes immediately.
+#[test]
+fn protected_record_arithmetic_retains_schema_and_availability() -> IrResult<()> {
+    let mut module = Module::dynamic("protected-record-arithmetic")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let f = layout
+        .globals()
+        .add_typed_function::<i64, (), _>("f", Linkage::External)?;
+    let f = ir.resolve(f)?;
+    let entry = f.append_basic_block(&mut layout, "entry")?;
+    let mut b = f.builder(&mut layout).try_position_at_end(entry)?;
+    let result = b.with_position(|emit| {
+        let schema = emit.admit_alloca::<CpuState>()?;
+        let record = emit.alloca(schema)?;
+        let offset = emit.field_gep(record, CpuStateFields::PC)?;
+        emit.store(0i64, offset)?;
+        let count = ir.instruction_count()?;
+        let increment = emit.int_add(1i64, 3i64, "")?;
+        assert_eq!(ir.instruction_count()?, count);
+        for _ in 0..3 {
+            let before = ir.instruction_count()?;
+            let old = emit.load(offset)?;
+            let next = emit.int_add(old, increment, "")?;
+            emit.store(next, offset)?;
+            assert_eq!(ir.instruction_count()?, before + 3);
+        }
+        Ok(emit.load(offset)?.id())
+    })?;
+    b.ret(ir.resolve(result)?.erase_nominal())?;
+    let module = module.verify()?;
+    let text = module.to_string();
+    assert!(text.contains("store i64 0, ptr %1"));
+    assert!(text.contains("add i64 %2, 4"));
+    Ok(())
+}
+
 /// llvmkit-specific. Emit a field GEP and use its schema and point evidence
 /// directly, with the same IR as the ordinary field and load/store paths.
 #[test]
