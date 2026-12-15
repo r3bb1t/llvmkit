@@ -1331,6 +1331,9 @@ and scalar access schemas. The checks below describe the full milestone.
 - [x] Retain successful indexed-type evidence in classified GEP
   observations. Admit new structural paths at checked index edits and
   invalidate the cached projection before mutation.
+- [x] Retain physical access schemas from linked verified classified loads
+  and stores. Derive byte extents from verified access types without
+  rechecking sizedness. Refuse foreign and detached instructions.
 - [x] Admit scalar load/store addresses at a protected point. Retain
   schema and availability through immediate unnamed loads and compatible
   stores. Check exhaustion and interruption on the shared publication

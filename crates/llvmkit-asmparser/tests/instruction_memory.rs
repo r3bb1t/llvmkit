@@ -1,10 +1,12 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::instr_types::Opcode;
+use llvmkit_ir::iter::BlockCursor;
 use llvmkit_ir::{
     AAResults, AliasResult, Analyses, BlockError, ByteSize, DynBrand, FunctionView,
-    InstructionView, IrError, IrResult, LocationExtent, MemoryLocation, MetadataAttachmentKind,
-    ModRefInfo, Module, ReadOnly, SpaceDyn, Verified, VerifiedRead, evaluate_aliases,
-    evaluate_aliases_with_metadata, inspect_function, run_function_pass,
+    InstructionKind, InstructionView, IrBuilder, IrError, IrResult, Linkage, LocationExtent,
+    MemoryLocation, MetadataAttachmentKind, ModRefInfo, Module, ReadOnly, SpaceDyn, Verified,
+    VerifiedRead, Width, evaluate_aliases, evaluate_aliases_with_metadata, inspect_function,
+    run_function_pass,
 };
 use llvmkit_transforms::parse_function_pass_pipeline;
 
@@ -47,14 +49,20 @@ target datalayout = "e-p:64:64-p3:32:32-i24:32"
 define void @accesses(ptr %p, ptr addrspace(3) %local) {
   store i24 42, ptr addrspace(3) %local, align 4
   %scalable = load <vscale x 4 x i32>, ptr %p, align 16
+  %loaded_pointer = load ptr addrspace(3), ptr %p, align 4
   %exchange = cmpxchg ptr %p, i32 0, i32 1 monotonic monotonic
   %rmw = atomicrmw add ptr %p, i64 1 monotonic
+  %exchange_pointer = cmpxchg ptr %p, ptr addrspace(3) null, ptr addrspace(3) %local monotonic monotonic
+  %rmw_pointer = atomicrmw xchg ptr %p, ptr addrspace(3) %local monotonic
   %next = va_arg ptr %p, i32
   ret void
 }
 "#;
 
 /// llvmkit-specific check of `llvm/lib/Analysis/MemoryLocation.cpp::MemoryLocation::getOrNone`.
+/// The atomics with pointer values use the mixed address spaces of
+/// `llvm/test/Transforms/AtomicExpand/X86/expand-atomic-non-integer.ll` and
+/// `llvm/test/Transforms/AtomicExpand/AMDGPU/expand-atomicrmw-flat-noalias-addrspace.ll`.
 #[test]
 fn single_access_extents() {
     let module = verified(ACCESSES);
@@ -63,33 +71,57 @@ fn single_access_extents() {
     // The target pads i24 objects to a four-byte stride. The store below
     // touches only three bytes, even though its declared alignment is four.
     assert_eq!(view.data_layout().type_alloc_size(i24), ByteSize::fixed(4));
+    let read = module.verified_read();
+    let function = view.functions().unwrap().next().unwrap();
+    let alias = AAResults::with_basic_aa(&read, function.id()).unwrap();
     let mut insts = instructions(&module);
-    for extent in [
-        LocationExtent::Exact(ByteSize::fixed(3)),
-        LocationExtent::Exact(ByteSize::scalable(16)),
-        LocationExtent::Exact(ByteSize::fixed(4)),
-        LocationExtent::Exact(ByteSize::fixed(8)),
-        LocationExtent::AfterPointer,
+    for (extent, address_space) in [
+        (LocationExtent::Exact(ByteSize::fixed(3)), 3),
+        (LocationExtent::Exact(ByteSize::scalable(16)), 0),
+        (LocationExtent::Exact(ByteSize::fixed(4)), 0),
+        (LocationExtent::Exact(ByteSize::fixed(4)), 0),
+        (LocationExtent::Exact(ByteSize::fixed(8)), 0),
+        // Both pointer-valued atomics access four-byte values in AS3, even
+        // though their address operand is an eight-byte pointer in AS0.
+        (LocationExtent::Exact(ByteSize::fixed(4)), 0),
+        (LocationExtent::Exact(ByteSize::fixed(4)), 0),
+        (LocationExtent::AfterPointer, 0),
     ] {
         let inst = insts.next().unwrap();
         let memory_instruction = module.memory_instruction(inst).unwrap();
+        let size = memory_instruction.single_access_size().unwrap();
+        assert_eq!(size.extent(), extent);
         assert_eq!(
-            memory_instruction.single_access_size().unwrap().extent(),
-            extent
+            alias.memory_instruction(inst).unwrap().single_access_size(),
+            Some(size)
         );
         let access = memory_instruction.single_access_location().unwrap();
-        assert_eq!(access.size().extent(), extent);
+        assert_eq!(access.size(), size);
         assert!(access.alias_metadata().tbaa().is_none());
-        if inst.name().is_none() {
-            assert_eq!(
-                module
-                    .resolve(access.pointer())
-                    .expect("live ID")
-                    .ty()
-                    .address_space(),
-                llvmkit_ir::AddressSpace::new(3).unwrap()
-            );
+        match inst.kind() {
+            Some(InstructionKind::Load(load)) => {
+                let address = view.resolve(read.load_address(load).unwrap().id()).unwrap();
+                assert_eq!(address.access_type(), load.loaded_ty());
+                assert_eq!(address.erase_schema().id(), access.pointer());
+            }
+            Some(InstructionKind::Store(store)) => {
+                let address = view
+                    .resolve(read.store_address(store).unwrap().id())
+                    .unwrap();
+                assert_eq!(address.access_type(), i24.as_type());
+                assert!(address.try_schema::<Width<24>>().is_none());
+                assert_eq!(address.erase_schema().id(), access.pointer());
+            }
+            _ => {}
         }
+        assert_eq!(
+            module
+                .resolve(access.pointer())
+                .unwrap()
+                .ty()
+                .address_space(),
+            llvmkit_ir::AddressSpace::new(address_space).unwrap()
+        );
     }
     let ret = module.memory_instruction(insts.next().unwrap()).unwrap();
     assert!(ret.single_access_location().is_none());
@@ -106,6 +138,52 @@ fn memory_instruction_checks_dynamic_module_identity() {
         owner.memory_instruction(inst),
         Err(IrError::ForeignValueId)
     ));
+    let Some(InstructionKind::Store(store)) = inst.kind() else {
+        panic!("expected a store");
+    };
+    assert!(matches!(
+        owner.verified_read().store_address(store),
+        Err(IrError::ForeignValueId)
+    ));
+}
+
+/// No upstream counterpart for checked observation of an owned ID. The
+/// detached instruction uses `llvm/lib/IR/Instruction.cpp::removeFromParent`
+/// semantics. See `llvm/lib/IR/Verifier.cpp::Verifier::visitFunction` for
+/// verification of the linked function body.
+#[test]
+fn live_detached_store_has_no_verified_access_schema() -> IrResult<()> {
+    let mut module = Module::dynamic("detached-store")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let function = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir
+        .resolve(function)?
+        .append_basic_block(&mut layout, "entry")?;
+    let builder = IrBuilder::at_end(&mut layout, entry)?;
+    let store = builder.store(
+        ir.i32_type().const_int(1i32),
+        ir.ptr_type_in::<0>().const_null(),
+    )?;
+    let id = store.to_erased().id();
+    let (attached, cursor) = BlockCursor::at_start(builder.into_insert_block())
+        .step()
+        .unwrap();
+    let _detached = attached.detach_from_parent(&mut layout)?;
+    IrBuilder::at_end(&mut layout, cursor.into_block())?.ret_void()?;
+
+    let module = module.verify()?;
+    let instruction: InstructionView<'_, DynBrand, ReadOnly> = module.resolve(id)?.try_into()?;
+    let Some(InstructionKind::Store(store)) = instruction.kind() else {
+        panic!("expected a live store");
+    };
+    assert!(matches!(
+        module.verified_read().store_address(store),
+        Err(IrError::InstructionHasNoParent)
+    ));
+    Ok(())
 }
 
 /// llvmkit-specific check of `llvm/lib/IR/Metadata.cpp::Instruction::getAAMetadata`.

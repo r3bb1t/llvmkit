@@ -422,6 +422,12 @@ The user's domain meaning is outside LLVM verification.
 | GEP with raw source type | Checked indexing establishes a physical source/result relation, not evidence that the underlying allocation used the source type or an original nominal declaration. |
 | Pointer-valued load | E.g. `TypedPointerValueId<Ptr<3>, Space<5>, B>` refers to a scalar address in space 5 and loads a pointer in space 3. The loaded pointer has an unknown access schema. |
 
+`VerifiedRead::load_address` and `store_address` accept a classified
+instruction and admit its membership in the verified body. The returned
+address ID retains the physical schema used by that particular instruction.
+The address space comes from the pointer operand. For pointer-valued loads,
+the result's address space comes from the access type.
+
 ### Open declarations and sealed admission
 
 Keep `IrField` and `IrStruct` declarations extensible. Existing

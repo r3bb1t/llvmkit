@@ -3,12 +3,16 @@
 use core::marker::PhantomData;
 
 use crate::error::BlockError;
+use crate::instruction::Classified::{Inst, Term};
+use crate::instruction::InstructionKind::{AtomicCmpXchg, AtomicRmw, Call, Load, Store, VaArg};
+use crate::instruction::TerminatorKind::{CallBr, Invoke};
 use crate::module::AnalysisRevision;
+use crate::value::ValueSlotAccess;
 use crate::{
-    AddrSpace, Branded, ByteSize, Dyn, FunctionId, InstructionKind, InstructionView, IrError,
-    IrResult, MemoryEffects, MetadataAttachmentKind, MetadataAttachmentSet, MetadataId, ModRefInfo,
-    Module, ModuleBrand, ModuleView, PointerValue, PointerValueId, ReadOnly, SizedType, SpaceDyn,
-    Type, Verified,
+    AddrSpace, Branded, ByteSize, Dyn, DynamicPointerValue, FunctionId, InstructionView, IrError,
+    IrResult, LoadInst, MemoryEffects, MetadataAttachmentKind, MetadataAttachmentSet, MetadataId,
+    ModRefInfo, Module, ModuleBrand, ModuleView, PointerValue, PointerValueId, ReadOnly, SizedType,
+    SpaceDyn, StoreInst, Unterminated, Verified,
 };
 
 /// An access extent in bytes. The unbounded cases stay within the underlying object.
@@ -208,9 +212,28 @@ pub struct MemoryInstruction<'read, B: ModuleBrand> {
     inst: InstructionView<'read, B, ReadOnly>,
 }
 
-struct SingleAccess<'read, B: ModuleBrand> {
+pub(super) struct SizedAccess<'read, B: ModuleBrand> {
     pointer: PointerValue<'read, SpaceDyn, B, ReadOnly>,
-    access_type: Option<Type<'read, B, ReadOnly>>,
+    ty: SizedType<'read, B, ReadOnly>,
+}
+
+impl<'read, B: ModuleBrand> SizedAccess<'read, B> {
+    pub(super) fn pointer(&self) -> PointerValue<'read, SpaceDyn, B, ReadOnly> {
+        self.pointer
+    }
+
+    pub(super) fn ty(&self) -> SizedType<'read, B, ReadOnly> {
+        self.ty
+    }
+}
+
+pub(super) enum MemoryOperation<'read, B: ModuleBrand> {
+    Load(SizedAccess<'read, B>),
+    Store(SizedAccess<'read, B>),
+    Atomic(SizedAccess<'read, B>),
+    VaArg(PointerValue<'read, SpaceDyn, B, ReadOnly>),
+    Call,
+    Other,
 }
 
 /// A read-only view admitted by verification for the duration of a read.
@@ -250,12 +273,46 @@ impl<'read, B: ModuleBrand> VerifiedRead<'read, B> {
     ///
     /// Returns [`IrError::ForeignValueId`] for a different owning module or
     /// [`IrError::InstructionHasNoParent`] for a detached instruction.
-    /// A block outside a function is refused with [`BlockError::BlockNotInFunction`].
+    /// Also refuses a retired instruction or parent, an interrupted owner,
+    /// or a block outside a function with [`BlockError::BlockNotInFunction`].
     pub fn memory_instruction(
         &self,
         inst: InstructionView<'read, B, ReadOnly>,
     ) -> IrResult<MemoryInstruction<'read, B>> {
-        MemoryInstruction::admit(self.module, inst)
+        MemoryInstruction::admit_in_verified_module(self.module, inst)
+    }
+
+    /// Project the physical access schema of this classified load's address.
+    /// The schema describes this access and retains its exact LLVM type and
+    /// address space. The IR supplies no nominal field interpretation.
+    ///
+    /// Returns the same admission errors as [`Self::memory_instruction`].
+    pub fn load_address(
+        &self,
+        load: LoadInst<'read, B, ReadOnly>,
+    ) -> IrResult<DynamicPointerValue<'read, SpaceDyn, B, ReadOnly>> {
+        self.memory_instruction(load.as_view())?;
+        Ok(DynamicPointerValue::new_admitted(
+            load.pointer(),
+            load.loaded_ty(),
+            None,
+        ))
+    }
+
+    /// Project the physical access schema of this classified store's address.
+    /// Successful admission retains the exact stored type and address space.
+    ///
+    /// Returns the same admission errors as [`Self::memory_instruction`].
+    pub fn store_address(
+        &self,
+        store: StoreInst<'read, B, ReadOnly>,
+    ) -> IrResult<DynamicPointerValue<'read, SpaceDyn, B, ReadOnly>> {
+        self.memory_instruction(store.as_view())?;
+        Ok(DynamicPointerValue::new_admitted(
+            store.pointer(),
+            store.value_operand().ty(),
+            None,
+        ))
     }
 }
 
@@ -277,24 +334,38 @@ impl<B: ModuleBrand> Module<B, Verified> {
 }
 
 impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
-    pub(crate) fn admit(
+    pub(super) fn admit_in_verified_module(
         module: ModuleView<'read, B>,
         inst: InstructionView<'read, B, ReadOnly>,
     ) -> IrResult<Self> {
-        if module.id() != inst.module().id() {
-            return Err(IrError::ForeignValueId);
-        }
-        if inst.parent_slot().is_none() {
+        let slot = inst.slot_in(module.id())?;
+        let parent = inst
+            .stored_parent()
+            .ok_or(IrError::InstructionHasNoParent)?;
+        let block = module.resolve(parent)?.to_block::<Unterminated>();
+        if !block.holds_instruction(slot) {
             return Err(IrError::InstructionHasNoParent);
         }
-        let function = inst
-            .to_erased()
-            .local_parent_function_id()
+        let function = block
+            .stored_parent_function()
             .ok_or(BlockError::BlockNotInFunction)?;
-        Ok(Self {
-            function: FunctionId::from_raw(module.id(), function),
-            inst,
-        })
+        if !function
+            .data()
+            .basic_blocks
+            .borrow()
+            .contains(block.slot_trusting_same_module())
+        {
+            return Err(BlockError::BlockNotInFunction.into());
+        }
+        Ok(Self::in_verified_function(function.id(), inst))
+    }
+
+    /// The caller obtained this instruction from the verified function's body.
+    pub(super) fn in_verified_function(
+        function: FunctionId<Dyn, B>,
+        inst: InstructionView<'read, B, ReadOnly>,
+    ) -> Self {
+        Self { function, inst }
     }
 
     pub(crate) fn function(&self) -> FunctionId<Dyn, B> {
@@ -324,52 +395,76 @@ impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
     /// type and the module's layout. A `va_arg` has an unknown forward extent.
     /// Returns `None` if this instruction has no single-access projection.
     pub fn single_access_size(&self) -> Option<LocationSize> {
-        let access = self.single_access_operands()?;
-        Some(self.access_size(access.access_type))
+        match self.operation() {
+            MemoryOperation::Load(access)
+            | MemoryOperation::Store(access)
+            | MemoryOperation::Atomic(access) => Some(self.sized_access_size(access.ty)),
+            MemoryOperation::VaArg(_) => Some(LocationSize::after_pointer()),
+            MemoryOperation::Call | MemoryOperation::Other => None,
+        }
     }
 
     /// Project an access for the five cases in LLVM's `MemoryLocation::getOrNone`.
     ///
     /// A missing location places no bound on the instruction's memory effects.
     pub fn single_access_location(&self) -> Option<MemoryLocation<'read, SpaceDyn, B>> {
-        let access = self.single_access_operands()?;
-        Some(self.location_for_access(access.pointer, access.access_type))
-    }
-
-    fn single_access_operands(&self) -> Option<SingleAccess<'read, B>> {
-        let (pointer, access_type) = match self.inst.kind()? {
-            InstructionKind::Load(load) => (load.pointer(), Some(load.loaded_ty())),
-            InstructionKind::Store(store) => (store.pointer(), Some(store.value_operand().ty())),
-            InstructionKind::AtomicCmpXchg(cmpxchg) => {
-                (cmpxchg.pointer(), Some(cmpxchg.access_type()))
+        match self.operation() {
+            MemoryOperation::Load(access)
+            | MemoryOperation::Store(access)
+            | MemoryOperation::Atomic(access) => Some(self.location_for_sized_access(access)),
+            MemoryOperation::VaArg(pointer) => {
+                Some(self.location(pointer, LocationSize::after_pointer()))
             }
-            InstructionKind::AtomicRmw(rmw) => (rmw.pointer(), Some(rmw.value_operand().ty())),
-            InstructionKind::VaArg(va_arg) => (va_arg.pointer(), None),
-            _ => return None,
-        };
-        Some(SingleAccess {
+            MemoryOperation::Call | MemoryOperation::Other => None,
+        }
+    }
+
+    pub(super) fn operation(&self) -> MemoryOperation<'read, B> {
+        // Verification checks sizedness of these exact access types. The
+        // admitted instruction is still attached to that verified body.
+        let sized_access = |pointer, ty| SizedAccess {
             pointer,
-            access_type,
-        })
+            ty: SizedType::from_admitted(ty),
+        };
+        match self.inst.classify() {
+            Inst(Load(load)) => {
+                MemoryOperation::Load(sized_access(load.pointer(), load.loaded_ty()))
+            }
+            Inst(Store(store)) => {
+                MemoryOperation::Store(sized_access(store.pointer(), store.value_operand().ty()))
+            }
+            Inst(AtomicCmpXchg(exchange)) => {
+                MemoryOperation::Atomic(sized_access(exchange.pointer(), exchange.access_type()))
+            }
+            Inst(AtomicRmw(rmw)) => {
+                MemoryOperation::Atomic(sized_access(rmw.pointer(), rmw.value_operand().ty()))
+            }
+            Inst(VaArg(va_arg)) => MemoryOperation::VaArg(va_arg.pointer()),
+            Inst(Call(_)) | Term(Invoke(_) | CallBr(_)) => MemoryOperation::Call,
+            _ => MemoryOperation::Other,
+        }
     }
 
-    fn access_size(&self, access_type: Option<Type<'read, B, ReadOnly>>) -> LocationSize {
-        access_type
-            .and_then(|ty| SizedType::try_from(ty).ok())
-            .map_or_else(LocationSize::after_pointer, |ty| {
-                LocationSize::precise(self.inst.module().data_layout().type_store_size(ty))
-            })
+    fn sized_access_size(&self, ty: SizedType<'read, B, ReadOnly>) -> LocationSize {
+        LocationSize::precise(self.inst.module().data_layout().type_store_size(ty))
     }
 
-    pub(crate) fn location_for_access(
+    pub(super) fn location_for_sized_access(
+        &self,
+        access: SizedAccess<'read, B>,
+    ) -> MemoryLocation<'read, SpaceDyn, B> {
+        self.location(access.pointer, self.sized_access_size(access.ty))
+    }
+
+    fn location(
         &self,
         pointer: PointerValue<'read, SpaceDyn, B, ReadOnly>,
-        access_type: Option<Type<'read, B, ReadOnly>>,
+        size: LocationSize,
     ) -> MemoryLocation<'read, SpaceDyn, B> {
         MemoryLocation {
             function: self.function,
             pointer: pointer.id(),
-            size: self.access_size(access_type),
+            size,
             alias_metadata: AliasMetadata::from_attachments(&MetadataAttachmentSet::from_stored(
                 &self.inst.metadata_stored(),
             )),

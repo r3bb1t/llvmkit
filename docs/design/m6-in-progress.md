@@ -1,5 +1,29 @@
 # M6 implementation checkpoints
 
+## Verified memory extents and access addresses
+
+Verified memory queries preserve sizedness for load, store, compare-exchange
+and RMW. Byte extents use the accessed type rather than the address's pointer
+width or the allocation stride. `va_arg` retains its unknown forward extent.
+The alias evaluator walks linked instructions in its verified function and
+keys memory locations by pointer and exact access type. Arbitrary instruction
+admission checks ownership, liveness and membership in the linked block and
+function before granting the same evidence.
+
+`VerifiedRead::load_address` and `store_address` require a classified handle.
+They project and retain the instruction's exact physical access schema and
+address space on the resulting address ID. Parsing supplies physical LLVM
+types. A separate declaration supplies any nominal interpretation.
+
+The `crates` tree `90f951c3f1f9d017b8ac183e14827cae6f5432d7` passed
+the Rust 1.96.0 `instruction_memory`, `memory_ssa`, `memory_location`
+and `upstream_registry_drift` integration targets and the
+`memory_read_compile_fail` compiler suite. The memory checks cover
+pointer-valued loads, mixed-address-space atomics, scalable extents and
+live detached stores. LLVM 22.1.4 verified llvmkit's emitted fixture
+and use lists. Bitcode matched native LLVM under `llvm-diff`. Workspace
+Clippy passed with all targets, all features and `-D warnings`.
+
 ## External primitive field literals
 
 External `IrField` declarations can select a supported primitive layout

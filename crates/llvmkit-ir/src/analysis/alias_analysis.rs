@@ -230,9 +230,21 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
         &self,
         instruction: InstructionView<'read, B, ReadOnly>,
     ) -> IrResult<MemoryInstruction<'read, B>> {
-        let access = MemoryInstruction::admit(self.function.module(), instruction)?;
+        let access =
+            MemoryInstruction::admit_in_verified_module(self.function.module(), instruction)?;
         self.admit(access.function())?;
         Ok(access)
+    }
+
+    /// Instructions linked into this already verified function.
+    pub(super) fn stored_instructions(
+        &self,
+    ) -> impl Iterator<Item = MemoryInstruction<'read, B>> + use<'read, B> {
+        let function = self.function.id();
+        self.function
+            .stored_basic_blocks()
+            .flat_map(|block| block.stored_instructions())
+            .map(move |inst| MemoryInstruction::in_verified_function(function, inst))
     }
 
     // Both current providers give the top bound for call–call queries.

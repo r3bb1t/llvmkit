@@ -5,13 +5,12 @@ use std::collections::HashSet;
 use std::io::{self, Write};
 
 use crate::asm_writer::{SlotTracker, fmt_operand_ref};
-use crate::instruction::Classified::{Inst, Term};
-use crate::instruction::InstructionKind::{Call, Load, Store};
-use crate::instruction::TerminatorKind::{CallBr, Invoke};
-use crate::r#type::{Type, TypeSlotAccess};
+use crate::r#type::TypeSlotAccess;
+
+use super::memory_location::MemoryOperation;
 use crate::{
     AAResults, AddressSpace, AliasResult, IrError, IrResult, MemoryLocation, ModRefInfo,
-    ModuleBrand, ReadOnly, SpaceDyn, Value,
+    ModuleBrand, ReadOnly, SizedType, SpaceDyn, Value,
 };
 
 /// Counts from one invocation of LLVM's alias analysis evaluator.
@@ -93,23 +92,23 @@ fn evaluate<B: ModuleBrand>(
 
     // AAEvaluator::runInternal uses (pointer, access type) in discovery order.
     // Same-size accesses with different IR types are still different entries.
-    for instruction in alias
-        .function()
-        .stored_basic_blocks()
-        .flat_map(|block| block.stored_instructions())
-    {
-        let (pointer, access_type, decorated) = match instruction.classify() {
-            Inst(Load(load)) => (load.pointer(), load.loaded_ty(), &mut loads),
-            Inst(Store(store)) => (store.pointer(), store.value_operand().ty(), &mut stores),
-            Inst(Call(_)) | Term(Invoke(_) | CallBr(_)) => {
-                calls.push(alias.memory_instruction(instruction)?);
+    for instruction in alias.stored_instructions() {
+        let (access, decorated) = match instruction.operation() {
+            MemoryOperation::Load(access) => (access, &mut loads),
+            MemoryOperation::Store(access) => (access, &mut stores),
+            MemoryOperation::Call => {
+                calls.push(instruction);
                 continue;
             }
             _ => continue,
         };
-        let access = alias.memory_instruction(instruction)?;
-        let location = access.location_for_access(pointer, Some(access_type));
-        if seen.insert((location.pointer(), access_type.slot_trusting_same_module())) {
+        let pointer = access.pointer();
+        let access_type = access.ty();
+        let location = instruction.location_for_sized_access(access);
+        if seen.insert((
+            location.pointer(),
+            access_type.as_type().slot_trusting_same_module(),
+        )) {
             pointers.push(PointerAccess {
                 location: location.without_alias_metadata(),
                 pointer: pointer.as_erased(),
@@ -202,7 +201,7 @@ fn evaluate<B: ModuleBrand>(
 struct PointerAccess<'read, B: ModuleBrand> {
     location: MemoryLocation<'read, SpaceDyn, B>,
     pointer: Value<'read, B, ReadOnly>,
-    access_type: Type<'read, B, ReadOnly>,
+    access_type: SizedType<'read, B, ReadOnly>,
 }
 
 struct QueryOutput<Output> {
