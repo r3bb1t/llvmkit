@@ -2186,7 +2186,7 @@ fn write_atomic_suffix(
 fn fmt_fence(f: &mut fmt::Formatter<'_>, d: &FenceInstData) -> fmt::Result {
     // `fence [syncscope("...")] <ordering>`
     f.write_str("fence")?;
-    write_atomic_suffix(f, d.ordering, &d.sync_scope)
+    write_atomic_suffix(f, d.ordering.into(), &d.sync_scope)
 }
 
 fn fmt_cmpxchg(

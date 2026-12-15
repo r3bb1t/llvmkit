@@ -305,10 +305,7 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
             }
             Inst(VaArg(_)) => ModRefInfo::ModRef,
             Inst(AtomicCmpXchg(exchange))
-                if matches!(
-                    exchange.success_ordering(),
-                    NotAtomic | Unordered | Monotonic
-                ) =>
+                if exchange.success_ordering() == crate::CmpXchgSuccessOrdering::Monotonic =>
             {
                 ModRefInfo::ModRef
             }

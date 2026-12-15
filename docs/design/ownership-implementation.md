@@ -1358,7 +1358,10 @@ and scalar access schemas. The checks below describe the full milestone.
   or a permitted folded substitution must preserve all these facts. A fold
   consumes no instruction name or body revision. Account separately for new
   constants, types and use edges. Never defer, skip, or synthesize success.
-- [ ] Cover semantic attributes, legal atomic domains and orderings, bit and
+- [x] Encode fence and compare-exchange ordering domains in construction,
+  storage and observation. Retain the independent LLVM success and failure
+  constraints and the parser's diagnostics.
+- [ ] Cover semantic attributes, remaining atomic domains and result shapes, bit and
   byte quantities, callable ABI and musttail protocol, tuple limits, precise
   analysis preservation and recoverable pipelines.
 

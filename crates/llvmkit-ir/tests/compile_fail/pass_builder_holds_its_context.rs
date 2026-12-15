@@ -12,7 +12,7 @@
 //! erasing its instruction leaves it dangling.
 
 use llvmkit_ir::{
-    AtomicOrdering, FnCx, FnReport, FunctionPass, IrResult, ModuleBrand, PatchBody, SyncScope,
+    FenceOrdering, FnCx, FnReport, FunctionPass, IrResult, ModuleBrand, PatchBody, SyncScope,
 };
 
 struct EraseUnderBuilder;
@@ -42,7 +42,7 @@ impl<B: ModuleBrand> FunctionPass<B> for EraseUnderBuilder {
         let builder = patch.builder_before(anchor)?;
         patch.erase(&doomed);
         let _ = builder.fence(
-            AtomicOrdering::SequentiallyConsistent,
+            FenceOrdering::SequentiallyConsistent,
             SyncScope::System,
             "",
         );

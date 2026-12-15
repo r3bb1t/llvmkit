@@ -55,11 +55,11 @@ use super::inline_asm::{ConstraintKind, InlineAsm};
 use super::instr_types::{
     AllocaInstData, AtomicCmpXchgInstData, AtomicRmwInstData, CallBrInstData, CallInstData,
     CatchPadInstData, CatchReturnInstData, CatchSwitchInstData, CleanupPadInstData,
-    CleanupReturnInstData, ExtractElementInstData, ExtractValueInstData, FenceInstData,
-    FnegInstData, FreezeInstData, IndirectBrInstData, InsertElementInstData, InsertValueInstData,
-    InvokeInstData, LandingPadClauseKind, LandingPadInstData, LoadInstData, OperandBundleData,
-    OperandBundleTag, ResumeInstData, SelectInstData, ShuffleVectorInstData, StoreInstData,
-    SwitchInstData, VaArgInstData,
+    CleanupReturnInstData, ExtractElementInstData, ExtractValueInstData, FnegInstData,
+    FreezeInstData, IndirectBrInstData, InsertElementInstData, InsertValueInstData, InvokeInstData,
+    LandingPadClauseKind, LandingPadInstData, LoadInstData, OperandBundleData, OperandBundleTag,
+    ResumeInstData, SelectInstData, ShuffleVectorInstData, StoreInstData, SwitchInstData,
+    VaArgInstData,
 };
 use super::instructions::ShuffleVectorInst;
 use super::intrinsics::{IntrinsicId, IntrinsicNameResolution};
@@ -1673,7 +1673,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             InstructionKindData::ExtractElement(d) => self.check_extract_element(f, bb, inst, d),
             InstructionKindData::InsertElement(d) => self.check_insert_element(f, bb, inst, d),
             InstructionKindData::ShuffleVector(d) => self.check_shuffle_vector(f, bb, inst, d),
-            InstructionKindData::Fence(d) => self.check_fence(f, bb, inst, d),
+            // FenceOrdering already encodes LLVM's four legal orderings.
+            InstructionKindData::Fence(_) => Ok(()),
             InstructionKindData::AtomicCmpXchg(d) => self.check_cmpxchg(f, bb, inst, d),
             InstructionKindData::AtomicRmw(d) => self.check_atomicrmw(f, bb, inst, d),
             InstructionKindData::Switch(d) => self.check_switch(f, bb, inst, d, cx.block_index),
@@ -2462,48 +2463,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         Ok(())
     }
 
-    /// `Verifier::visitFenceInst`. The ordering must be one of
-    /// `acquire`/`release`/`acq_rel`/`seq_cst`.
-    fn check_fence(
-        &self,
-        f: FunctionValue<'ctx, Dyn, B, ReadOnly>,
-        bb: &BasicBlock<'ctx, Dyn, Unterminated, B, BlockParamsDyn, ReadOnly>,
-        _inst: &InstructionView<'ctx, B, ReadOnly>,
-        d: &FenceInstData,
-    ) -> IrResult<()> {
-        use crate::support::atomic_ordering::AtomicOrdering as AO;
-        if !matches!(
-            d.ordering,
-            AO::Acquire | AO::Release | AO::AcquireRelease | AO::SequentiallyConsistent
-        ) {
-            return Err(self.fail(
-                f,
-                bb,
-                VerifierRule::AtomicInvalidOrdering,
-                format!(
-                    "fence instructions may only have acquire, release, acq_rel, or seq_cst \
-                     ordering. (got {})",
-                    d.ordering
-                ),
-            ));
-        }
-        Ok(())
-    }
-
-    /// `Verifier::visitAtomicCmpXchgInst`, preceded by the `AtomicCmpXchgInst`
-    /// construction-time `assert`s llvmkit raises as verifier failures.
-    ///
-    /// The first four checks — pointer operand is a pointer, cmp / new value
-    /// types match, both orderings are at least monotonic, the failure
-    /// ordering is not Release / AcqRel — have **no upstream `Check`
-    /// literal**: they are `assert`s inside `AtomicCmpXchgInst::Init` and
-    /// `setFailureOrdering`, which run at construction and so precede
-    /// `visitAtomicCmpXchgInst`. Production paths here do not panic, so they
-    /// keep llvmkit's own wording.
-    ///
-    /// The two statements of `visitAtomicCmpXchgInst` itself follow, in its
-    /// order: `Check(ElTy->isIntOrPtrTy(), …)` on `getOperand(1)` — the `cmp`
-    /// operand — then `checkAtomicMemAccessSize(ElTy, &CXI)`.
+    /// `Verifier::visitAtomicCmpXchgInst`, with the operand checks from
+    /// `AtomicCmpXchgInst::Init` at entry. The payload's ordering types
+    /// encode both ordering domains before verification.
     fn check_cmpxchg(
         &self,
         f: FunctionValue<'ctx, Dyn, B, ReadOnly>,
@@ -2511,7 +2473,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         _inst: &InstructionView<'ctx, B, ReadOnly>,
         d: &AtomicCmpXchgInstData,
     ) -> IrResult<()> {
-        use crate::support::atomic_ordering::AtomicOrdering as AO;
         let ptr_ty = self.value_type(d.ptr.get());
         if !self.module.context().type_data(ptr_ty).is_pointer_data() {
             return Err(self.fail(
@@ -2535,38 +2496,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                     "cmpxchg cmp {} != new {}",
                     self.type_label(cmp_ty),
                     self.type_label(new_ty)
-                ),
-            ));
-        }
-        let strong_enough = |o: AO| {
-            matches!(
-                o,
-                AO::Monotonic
-                    | AO::Acquire
-                    | AO::Release
-                    | AO::AcquireRelease
-                    | AO::SequentiallyConsistent
-            )
-        };
-        if !strong_enough(d.success_ordering) || !strong_enough(d.failure_ordering) {
-            return Err(self.fail(
-                f,
-                bb,
-                VerifierRule::AtomicInvalidOrdering,
-                format!(
-                    "cmpxchg orderings ({}, {}) must be at least monotonic",
-                    d.success_ordering, d.failure_ordering
-                ),
-            ));
-        }
-        if matches!(d.failure_ordering, AO::Release | AO::AcquireRelease) {
-            return Err(self.fail(
-                f,
-                bb,
-                VerifierRule::AtomicInvalidOrdering,
-                format!(
-                    "cmpxchg failure ordering {} cannot be Release/AcqRel",
-                    d.failure_ordering
                 ),
             ));
         }

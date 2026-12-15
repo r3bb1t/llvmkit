@@ -1,5 +1,26 @@
 # M6 implementation checkpoints
 
+## Fence and compare-exchange ordering domains
+
+`FenceOrdering`, `CmpXchgSuccessOrdering` and
+`CmpXchgFailureOrdering` carry the legal LLVM ordering domains through
+construction, storage and observation. The parser admits independently
+supplied ordering tokens once and retains their diagnostics. The
+verifier keeps the independent operand and access-size checks.
+Compare-exchange accepts monotonic success with sequentially consistent
+failure, as LLVM 22.1.4 does.
+
+The `crates` tree `4146fffb5165480d0ce55cba926a9a2fedcaa1eb` passed
+68 focused IR tests, 101 parser tests and two compile-fail doctests on
+Rust 1.96.0. LLVM 22.1.4 verified llvmkit's emitted fences,
+compare-exchange and use lists. Native LLVM also rejected unordered
+and monotonic fences and release and acquire-release failure orders.
+Load, store and RMW ordering domains and typed compare-exchange result
+projections remain in M6.
+
+All four downstream compiler suites passed on this tree. Workspace
+Clippy passed for all targets and features with `-D warnings`.
+
 ## Typed block parameter coverage
 
 Typed blocks use the same tuple definitions as typed function

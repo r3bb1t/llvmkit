@@ -34,7 +34,9 @@ use crate::llvm_context::Context;
 use crate::marker::Dyn;
 use crate::module::{ModuleBrand, ModuleCore, ModuleId, ModuleRef, PendingSemanticEdit};
 use crate::support::alignment::MaybeAlign;
-use crate::support::atomic_ordering::AtomicOrdering;
+use crate::support::atomic_ordering::{
+    AtomicOrdering, CmpXchgFailureOrdering, CmpXchgSuccessOrdering, FenceOrdering,
+};
 use crate::support::known_fp_class::FpClassTest;
 use crate::sync_scope::SyncScope;
 use crate::value::{IsValue, Value, ValueKindData, ValueSlot, ValueSlotAccess};
@@ -4044,12 +4046,12 @@ impl core::hash::Hash for ShuffleVectorInstData {
 /// No SSA operands; ordering and sync-scope only.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct FenceInstData {
-    pub(crate) ordering: AtomicOrdering,
+    pub(crate) ordering: FenceOrdering,
     pub(crate) sync_scope: SyncScope,
 }
 
 impl FenceInstData {
-    pub(crate) fn new(ordering: AtomicOrdering, sync_scope: SyncScope) -> Self {
+    pub(crate) fn new(ordering: FenceOrdering, sync_scope: SyncScope) -> Self {
         Self {
             ordering,
             sync_scope,
@@ -4066,8 +4068,8 @@ pub(crate) struct AtomicCmpXchgInstData {
     pub(crate) cmp: PublicationCell<ValueSlot>,
     pub(crate) new_val: PublicationCell<ValueSlot>,
     pub(crate) align: MaybeAlign,
-    pub(crate) success_ordering: AtomicOrdering,
-    pub(crate) failure_ordering: AtomicOrdering,
+    pub(crate) success_ordering: CmpXchgSuccessOrdering,
+    pub(crate) failure_ordering: CmpXchgFailureOrdering,
     pub(crate) sync_scope: SyncScope,
     pub(crate) weak: bool,
     pub(crate) volatile: bool,
@@ -4847,17 +4849,28 @@ impl core::hash::Hash for CatchSwitchInstData {
 /// (orderings + scope + flags + alignment).
 #[derive(Debug, Clone)]
 pub struct AtomicCmpXchgConfig {
-    success_ordering: AtomicOrdering,
-    failure_ordering: AtomicOrdering,
+    success_ordering: CmpXchgSuccessOrdering,
+    failure_ordering: CmpXchgFailureOrdering,
     sync_scope: SyncScope,
     flags: CmpXchgFlags,
     align: MaybeAlign,
 }
 
 impl AtomicCmpXchgConfig {
+    /// Configure compare-exchange with independent success and failure
+    /// orderings.
+    ///
+    /// ```compile_fail,E0599
+    /// use llvmkit_ir::{AtomicCmpXchgConfig, CmpXchgFailureOrdering, CmpXchgSuccessOrdering, SyncScope};
+    /// let _ = AtomicCmpXchgConfig::new(
+    ///     CmpXchgSuccessOrdering::AcquireRelease,
+    ///     CmpXchgFailureOrdering::Release,
+    ///     SyncScope::System,
+    /// );
+    /// ```
     pub fn new(
-        success_ordering: AtomicOrdering,
-        failure_ordering: AtomicOrdering,
+        success_ordering: CmpXchgSuccessOrdering,
+        failure_ordering: CmpXchgFailureOrdering,
         sync_scope: SyncScope,
     ) -> Self {
         Self {
@@ -4870,13 +4883,13 @@ impl AtomicCmpXchgConfig {
     }
 
     #[must_use]
-    pub fn success_ordering(mut self, ordering: AtomicOrdering) -> Self {
+    pub fn success_ordering(mut self, ordering: CmpXchgSuccessOrdering) -> Self {
         self.success_ordering = ordering;
         self
     }
 
     #[must_use]
-    pub fn failure_ordering(mut self, ordering: AtomicOrdering) -> Self {
+    pub fn failure_ordering(mut self, ordering: CmpXchgFailureOrdering) -> Self {
         self.failure_ordering = ordering;
         self
     }
@@ -4911,11 +4924,11 @@ impl AtomicCmpXchgConfig {
         self
     }
 
-    pub fn success_ordering_value(&self) -> AtomicOrdering {
+    pub fn success_ordering_value(&self) -> CmpXchgSuccessOrdering {
         self.success_ordering
     }
 
-    pub fn failure_ordering_value(&self) -> AtomicOrdering {
+    pub fn failure_ordering_value(&self) -> CmpXchgFailureOrdering {
         self.failure_ordering
     }
 

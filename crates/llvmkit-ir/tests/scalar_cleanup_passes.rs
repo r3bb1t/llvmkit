@@ -1,6 +1,6 @@
 use llvmkit_ir::{
-    Align, Analyses, AtomicOrdering, Dyn, IntPredicate, IntValue, IrBuilder, IrError, Linkage,
-    NoFolder, PointerValue, SyncScope, Value, module_new, run_function_pass,
+    Align, Analyses, AtomicOrdering, Dyn, FenceOrdering, IntPredicate, IntValue, IrBuilder,
+    IrError, Linkage, NoFolder, PointerValue, SyncScope, Value, module_new, run_function_pass,
 };
 use llvmkit_transforms::{InstSimplifyPass, dce};
 
@@ -304,11 +304,7 @@ fn dce_keeps_store_fence_and_call() -> Result<(), IrError> {
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
     b.store(i32_ty.const_int(1_u32), p)?;
-    b.fence(
-        AtomicOrdering::SequentiallyConsistent,
-        SyncScope::System,
-        "",
-    )?;
+    b.fence(FenceOrdering::SequentiallyConsistent, SyncScope::System, "")?;
     b.call_dyn::<Dyn, _, _, _, _>(sink, Vec::<Value<'_, _>>::new(), "")?;
     b.ret_void()?;
 

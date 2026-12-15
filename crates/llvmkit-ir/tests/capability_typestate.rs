@@ -7,13 +7,14 @@
 use core::any::TypeId;
 use llvmkit_ir::{
     AddFlags, AtomicCmpXchgConfig, AtomicCmpXchgInstId, AtomicOrdering, AtomicRmwBinOp,
-    AtomicRmwConfig, AtomicRmwInstId, BlockId, CallInstId, Callee, CapabilityOf, Dyn, DynBrand,
-    FloatDyn, FpPhiInstId, FreezeInstId, FunctionId, FunctionValue, InstructionKind,
-    InstructionView, IntDyn, IntValue, IntrinsicDescriptor, IntrinsicId, IntrinsicInstId,
-    IrBuilder, IrError, Linkage, Module, ModuleState, Mutable, NoFolder, OperandRole,
-    OtherPhiInstId, OverflowingBinaryOperator, PhiInstId, PhiKind, PointerPhiInstId, PointerValue,
-    PossiblyExactOperator, ReadOnly, ShuffleMaskElem, ShuffleVectorInst, SyncScope, TerminatorKind,
-    TypedCallInstId, UdivFlags, Unverified, VaArgInstId, Value, ValueId, VectorType, Verified,
+    AtomicRmwConfig, AtomicRmwInstId, BlockId, CallInstId, Callee, CapabilityOf,
+    CmpXchgFailureOrdering, CmpXchgSuccessOrdering, Dyn, DynBrand, FloatDyn, FpPhiInstId,
+    FreezeInstId, FunctionId, FunctionValue, InstructionKind, InstructionView, IntDyn, IntValue,
+    IntrinsicDescriptor, IntrinsicId, IntrinsicInstId, IrBuilder, IrError, Linkage, Module,
+    ModuleState, Mutable, NoFolder, OperandRole, OtherPhiInstId, OverflowingBinaryOperator,
+    PhiInstId, PhiKind, PointerPhiInstId, PointerValue, PossiblyExactOperator, ReadOnly,
+    ShuffleMaskElem, ShuffleVectorInst, SyncScope, TerminatorKind, TypedCallInstId, UdivFlags,
+    Unverified, VaArgInstId, Value, ValueId, VectorType, Verified,
     is_supported_floating_point_type, lanes,
 };
 
@@ -765,8 +766,8 @@ fn a_verified_modules_blocks_and_instructions_are_read_only() -> Result<(), IrEr
         i32_ty.const_int(0_i32),
         i32_ty.const_int(1_i32),
         AtomicCmpXchgConfig::new(
-            AtomicOrdering::Monotonic,
-            AtomicOrdering::Monotonic,
+            CmpXchgSuccessOrdering::Monotonic,
+            CmpXchgFailureOrdering::Monotonic,
             SyncScope::System,
         ),
         "cx",

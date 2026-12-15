@@ -3,7 +3,8 @@
 //! Every test cites its upstream source per Doctrine D11.
 
 use llvmkit_ir::{
-    AtomicOrdering, AtomicRmwBinOp, AtomicRmwConfig, DataLayout, Dyn, IrBuilder, IrError, Linkage,
+    AtomicCmpXchgConfig, AtomicOrdering, AtomicRmwBinOp, AtomicRmwConfig, CmpXchgFailureOrdering,
+    CmpXchgSuccessOrdering, DataLayout, Dyn, FenceOrdering, IrBuilder, IrError, Linkage,
     PointerValue, SyncScope, VectorType, VerifierRule, lanes, module_new,
 };
 
@@ -26,9 +27,10 @@ fn fence_system_scope_orderings() -> Result<(), IrError> {
         .add_function_dyn("instructions.atomics", fn_ty, Linkage::External)?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
-    let _ = b.fence(AtomicOrdering::Acquire, SyncScope::System, "")?;
-    let _ = b.fence(AtomicOrdering::Release, SyncScope::System, "")?;
-    let _ = b.fence(AtomicOrdering::AcquireRelease, SyncScope::System, "")?;
+    let fence = b.fence(FenceOrdering::Acquire, SyncScope::System, "")?;
+    assert_eq!(fence.ordering(), FenceOrdering::Acquire);
+    let _ = b.fence(FenceOrdering::Release, SyncScope::System, "")?;
+    let _ = b.fence(FenceOrdering::AcquireRelease, SyncScope::System, "")?;
     let _ = b.ret_void()?;
     let text = format!("{m}");
     assert!(text.contains("fence acquire\n"), "got:\n{text}");
@@ -53,7 +55,7 @@ fn fence_singlethread_seq_cst() -> Result<(), IrError> {
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let _ = b.fence(
-        AtomicOrdering::SequentiallyConsistent,
+        FenceOrdering::SequentiallyConsistent,
         SyncScope::SingleThread,
         "",
     )?;
@@ -93,9 +95,9 @@ fn cmpxchg_no_align_monotonic_monotonic() -> Result<(), IrError> {
         word,
         zero,
         four,
-        llvmkit_ir::AtomicCmpXchgConfig::new(
-            AtomicOrdering::Monotonic,
-            AtomicOrdering::Monotonic,
+        AtomicCmpXchgConfig::new(
+            CmpXchgSuccessOrdering::Monotonic,
+            CmpXchgFailureOrdering::Monotonic,
             SyncScope::System,
         ),
         "cmpxchg_no_align.0",
@@ -133,9 +135,9 @@ fn cmpxchg_weak_volatile_singlethread() -> Result<(), IrError> {
         word,
         zero,
         eleven,
-        llvmkit_ir::AtomicCmpXchgConfig::new(
-            AtomicOrdering::SequentiallyConsistent,
-            AtomicOrdering::Monotonic,
+        AtomicCmpXchgConfig::new(
+            CmpXchgSuccessOrdering::SequentiallyConsistent,
+            CmpXchgFailureOrdering::Monotonic,
             SyncScope::SingleThread,
         )
         .weak()
@@ -151,6 +153,47 @@ fn cmpxchg_weak_volatile_singlethread() -> Result<(), IrError> {
         "got:\n{text}"
     );
     Ok(())
+}
+
+/// llvmkit-specific positive control for the independent orderings in
+/// `llvm/include/llvm/IR/Instructions.h::AtomicCmpXchgInst::isValidSuccessOrdering`
+/// and `AtomicCmpXchgInst::isValidFailureOrdering`.
+#[test]
+fn cmpxchg_accepts_failure_ordering_stronger_than_success() -> Result<(), IrError> {
+    let mut module = module_new!("cmpxchg")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let f = layout
+        .globals()
+        .add_typed_function::<(), (llvmkit_ir::Ptr,), _>("exchange", Linkage::External)?;
+    let function = ir.resolve(f)?;
+    let address = function.params().0;
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let builder = IrBuilder::at_end(&mut layout, entry)?;
+    let i32_ty = ir.i32_type();
+    let exchange = builder.atomic_cmpxchg(
+        address,
+        i32_ty.const_int(0_i32),
+        i32_ty.const_int(4_i32),
+        AtomicCmpXchgConfig::new(
+            CmpXchgSuccessOrdering::Monotonic,
+            CmpXchgFailureOrdering::SequentiallyConsistent,
+            SyncScope::System,
+        ),
+        "result",
+    )?;
+    let exchange = builder.resolve(exchange)?;
+    assert_eq!(
+        exchange.success_ordering(),
+        CmpXchgSuccessOrdering::Monotonic
+    );
+    assert_eq!(
+        exchange.failure_ordering(),
+        CmpXchgFailureOrdering::SequentiallyConsistent
+    );
+    builder.ret_void()?;
+    assert!(ir.to_string().contains("i32 0, i32 4 monotonic seq_cst\n"));
+    module.verify_borrowed()
 }
 
 // --------------------------------------------------------------------------

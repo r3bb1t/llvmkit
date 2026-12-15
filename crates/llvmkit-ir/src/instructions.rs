@@ -27,7 +27,9 @@ use super::derived_types::FunctionType;
 use super::float_kind::FloatKind;
 use super::{IrError, IrResult};
 use crate::support::alignment::Align;
-use crate::support::atomic_ordering::AtomicOrdering;
+use crate::support::atomic_ordering::{
+    AtomicOrdering, CmpXchgFailureOrdering, CmpXchgSuccessOrdering, FenceOrdering,
+};
 // Only the crate-internal raw-phi authoring surface lifts through these, and
 // that surface is `#[cfg(test)]` — block arguments are the public way to
 // author a phi. See `docs/design/phi-type-guarantees-design.md`, slice 7.
@@ -3077,7 +3079,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> FenceInst<'ctx, B, C> {
         }
     }
     /// Memory ordering. Mirrors `FenceInst::getOrdering`.
-    pub fn ordering(self) -> AtomicOrdering {
+    pub fn ordering(self) -> FenceOrdering {
         self.payload().ordering
     }
     /// Synchronization scope. Mirrors `FenceInst::getSyncScopeID`.
@@ -3132,10 +3134,10 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> AtomicCmpXchgInst<'ctx, B, C> {
     pub fn align(self) -> Option<Align> {
         self.payload().align.align()
     }
-    pub fn success_ordering(self) -> AtomicOrdering {
+    pub fn success_ordering(self) -> CmpXchgSuccessOrdering {
         self.payload().success_ordering
     }
-    pub fn failure_ordering(self) -> AtomicOrdering {
+    pub fn failure_ordering(self) -> CmpXchgFailureOrdering {
         self.payload().failure_ordering
     }
     pub fn sync_scope(self) -> SyncScope {

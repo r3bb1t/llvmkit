@@ -45,8 +45,8 @@
 //! ```
 
 use llvmkit_ir::{
-    AtomicOrdering, AtomicRmwBinOp, AtomicRmwConfig, IntValue, IrBuilder, IrError, LayoutToken,
-    Linkage, ModuleBrand, Ptr, SyncScope, module_new,
+    AtomicOrdering, AtomicRmwBinOp, AtomicRmwConfig, FenceOrdering, IntValue, IrBuilder, IrError,
+    LayoutToken, Linkage, ModuleBrand, Ptr, SyncScope, module_new,
 };
 
 pub fn main() -> Result<(), IrError> {
@@ -87,7 +87,7 @@ pub fn build_atomic_inc<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<
     let b = IrBuilder::at_end(key, entry)?;
 
     // fence release
-    let _ = b.fence(AtomicOrdering::Release, SyncScope::System, "")?;
+    let _ = b.fence(FenceOrdering::Release, SyncScope::System, "")?;
 
     // %old = atomicrmw add ptr %counter, i32 1 monotonic
     // `f.params()` hands back the parameter already typed as `PointerValue`
@@ -103,7 +103,7 @@ pub fn build_atomic_inc<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<
     )?;
 
     // fence acquire
-    let _ = b.fence(AtomicOrdering::Acquire, SyncScope::System, "")?;
+    let _ = b.fence(FenceOrdering::Acquire, SyncScope::System, "")?;
 
     // ret i32 %old
     let result: IntValue<'_, i32, _> = b.resolve(old)?.to_erased().try_into()?;

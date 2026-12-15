@@ -89,6 +89,75 @@ impl FromStr for AtomicOrdering {
     }
 }
 
+/// An LLVM ordering that is outside the domain of the selected operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("invalid {operation} ordering: {ordering}")]
+pub struct InvalidAtomicOrdering {
+    operation: &'static str,
+    ordering: AtomicOrdering,
+}
+
+macro_rules! ordering_domain {
+    ($(#[$doc:meta])* $name:ident, $operation:literal, [$($variant:ident),+ $(,)?]) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum $name {
+            $(
+                #[doc = concat!("The [`AtomicOrdering::", stringify!($variant), "`] ordering.")]
+                $variant,
+            )+
+        }
+
+        impl From<$name> for AtomicOrdering {
+            #[inline]
+            fn from(ordering: $name) -> Self {
+                match ordering {
+                    $($name::$variant => Self::$variant,)+
+                }
+            }
+        }
+
+        impl TryFrom<AtomicOrdering> for $name {
+            type Error = InvalidAtomicOrdering;
+
+            #[inline]
+            fn try_from(ordering: AtomicOrdering) -> Result<Self, Self::Error> {
+                match ordering {
+                    $(AtomicOrdering::$variant => Ok(Self::$variant),)+
+                    _ => Err(InvalidAtomicOrdering { operation: $operation, ordering }),
+                }
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(AtomicOrdering::from(*self).as_str())
+            }
+        }
+    };
+}
+
+ordering_domain!(
+    /// Ordering for a `fence`. Mirrors `Verifier::visitFenceInst`.
+    FenceOrdering, "fence", [Acquire, Release, AcquireRelease, SequentiallyConsistent]
+);
+
+ordering_domain!(
+    /// Ordering for a successful compare-exchange. Mirrors
+    /// `AtomicCmpXchgInst::isValidSuccessOrdering`.
+    CmpXchgSuccessOrdering, "cmpxchg success", [
+        Monotonic, Acquire, Release, AcquireRelease, SequentiallyConsistent,
+    ]
+);
+
+ordering_domain!(
+    /// Ordering for a failed compare-exchange. Mirrors
+    /// `AtomicCmpXchgInst::isValidFailureOrdering`.
+    ///
+    /// This ordering is independent of the success ordering.
+    CmpXchgFailureOrdering, "cmpxchg failure", [Monotonic, Acquire, SequentiallyConsistent]
+);
+
 /// Upstream provenance: mirrors `enum class AtomicOrdering` and `toIRString`
 /// in `include/llvm/Support/AtomicOrdering.h`.
 ///
@@ -130,5 +199,41 @@ mod tests {
                 keyword: "acquire_release".to_string(),
             })
         );
+    }
+
+    /// llvmkit-specific admission coverage over `Verifier::visitFenceInst`
+    /// and `AtomicCmpXchgInst::isValidSuccessOrdering/isValidFailureOrdering`.
+    #[test]
+    fn operation_ordering_admission_preserves_llvm_domains() {
+        use AtomicOrdering::*;
+
+        for ordering in AtomicOrdering::VARIANTS {
+            let fence = FenceOrdering::try_from(ordering)
+                .ok()
+                .map(AtomicOrdering::from);
+            assert_eq!(
+                fence,
+                matches!(
+                    ordering,
+                    Acquire | Release | AcquireRelease | SequentiallyConsistent
+                )
+                .then_some(ordering)
+            );
+            let success = CmpXchgSuccessOrdering::try_from(ordering)
+                .ok()
+                .map(AtomicOrdering::from);
+            assert_eq!(
+                success,
+                (!matches!(ordering, NotAtomic | Unordered)).then_some(ordering)
+            );
+            let failure = CmpXchgFailureOrdering::try_from(ordering)
+                .ok()
+                .map(AtomicOrdering::from);
+            assert_eq!(
+                failure,
+                matches!(ordering, Monotonic | Acquire | SequentiallyConsistent)
+                    .then_some(ordering)
+            );
+        }
     }
 }

@@ -148,7 +148,7 @@ use super::value_symbol_table::PreparedLocalName;
 use super::vec_len::{LenDyn, StaticVecLen, VecLen};
 use super::{DynamicAccessValue, DynamicPointerValue};
 use crate::support::alignment::{Align, MaybeAlign};
-use crate::support::atomic_ordering::AtomicOrdering;
+use crate::support::atomic_ordering::{AtomicOrdering, FenceOrdering};
 
 type IntegerEmission<'ctx, W, B> = Emission<IntValue<'ctx, W, B>, IntValue<'ctx, W, B>>;
 
@@ -5552,10 +5552,27 @@ where
     // ---- Atomic ops: fence / cmpxchg / atomicrmw ----
 
     /// Produce `fence <ordering>` (or `fence syncscope("...") <ordering>`).
-    /// Mirrors `IRBuilder::CreateFence`. Only publication can refuse this raw construction.
+    /// Mirrors `IRBuilder::CreateFence`. The ordering is established by its
+    /// type. Publication can still fail.
+    ///
+    /// ```compile_fail,E0308
+    /// use llvmkit_ir::{
+    ///     AtomicOrdering, IrBuilder, IrBuilderFolder, ModuleBrand, OrdinaryPosition,
+    ///     ReturnMarker, SyncScope,
+    /// };
+    /// fn fence<'ctx, B, F, S, R>(builder: &IrBuilder<'_, 'ctx, B, F, S, R>)
+    /// where
+    ///     B: ModuleBrand,
+    ///     F: IrBuilderFolder<'ctx, B>,
+    ///     S: OrdinaryPosition,
+    ///     R: ReturnMarker,
+    /// {
+    ///     let _ = builder.fence(AtomicOrdering::Monotonic, SyncScope::System, "");
+    /// }
+    /// ```
     pub fn fence<Name: AsRef<str>>(
         &self,
-        ordering: AtomicOrdering,
+        ordering: FenceOrdering,
         sync_scope: SyncScope,
         _name: Name,
     ) -> Result<FenceInst<'ctx, B>, crate::PublicationError> {
@@ -5580,9 +5597,9 @@ where
     ///
     /// ```compile_fail,E0277
     /// use llvmkit_ir::{
-    ///     AtomicCmpXchgConfig, AtomicOrdering, IntValue, IrBuilder, IrBuilderFolder,
-    ///     Len, ModuleBrand, OrdinaryPosition, PointerShape, ReturnMarker, Space,
-    ///     SyncScope, VectorValue,
+    ///     AtomicCmpXchgConfig, CmpXchgFailureOrdering, CmpXchgSuccessOrdering,
+    ///     IntValue, IrBuilder, IrBuilderFolder, Len, ModuleBrand, OrdinaryPosition,
+    ///     PointerShape, ReturnMarker, Space, SyncScope, VectorValue,
     /// };
     ///
     /// fn exchange<'ctx, B, F, S, R>(
@@ -5597,7 +5614,7 @@ where
     ///     R: ReturnMarker,
     /// {
     ///     let config = AtomicCmpXchgConfig::new(
-    ///         AtomicOrdering::Monotonic, AtomicOrdering::Monotonic, SyncScope::System,
+    ///         CmpXchgSuccessOrdering::Monotonic, CmpXchgFailureOrdering::Monotonic, SyncScope::System,
     ///     );
     ///     let _ = builder.atomic_cmpxchg(address, word, word, config, "old");
     /// }

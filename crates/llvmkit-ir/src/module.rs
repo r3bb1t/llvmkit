@@ -1805,7 +1805,7 @@ mod emission_tests {
     /// recovery state or finite analysis revision to admit before insertion.
     #[test]
     fn void_producers_report_only_publication_failures() -> IrResult<()> {
-        use crate::{AtomicOrdering, PublicationError, SyncScope};
+        use crate::{FenceOrdering, PublicationError, SyncScope};
         let mut module = Module::dynamic("void")?;
         let mut key = module.layout_token();
         let ir = key.module();
@@ -1819,7 +1819,7 @@ mod emission_tests {
         let original = ir.to_string();
         ir.core_ref().edit_revision.set(u64::MAX);
         assert!(matches!(
-            builder.fence(AtomicOrdering::Acquire, SyncScope::System, ""),
+            builder.fence(FenceOrdering::Acquire, SyncScope::System, ""),
             Err(PublicationError::RevisionExhausted)
         ));
         assert!(matches!(

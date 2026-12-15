@@ -396,7 +396,10 @@ pub use support::ap_float::{
     ApFloatSign, ApFloatStatus, BinaryExponent, Exactness, LosesInfo, NanPayload, RoundingMode,
 };
 pub use support::ap_int::{ApInt, ApIntDivRem, ApIntRounding, ApIntTruncation, Signedness};
-pub use support::atomic_ordering::AtomicOrdering;
+pub use support::atomic_ordering::{
+    AtomicOrdering, CmpXchgFailureOrdering, CmpXchgSuccessOrdering, FenceOrdering,
+    InvalidAtomicOrdering,
+};
 pub use support::cfg_update::{CfgEdge, CfgUpdate};
 pub use support::floating_point_mode::{DenormalMode, DenormalModeKind, DenormalModeSide};
 pub use support::known_bits::{AddSubOperation, KnownBits, ShiftAmountKnowledge};

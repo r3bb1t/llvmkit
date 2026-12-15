@@ -50,11 +50,12 @@ use llvmkit_ir::{
 };
 use llvmkit_ir::{
     Align, AnyTypeEnum, ApFloat, ApFloatSemantics, ApFloatSign, ApInt, AtomicOrdering,
-    AtomicRmwBinOp, CallingConv, CastOperation, Constant, ConstantError, ConstantExprError,
-    ConstantExprFlags, ConstantExprInRange, ConstantExprOpcode, ConstantExprOptions,
-    DllStorageClass, Dyn, FastMathFlags, FloatPredicate, FpClassTest, GepNoWrapFlags, IntDyn,
-    IntType, IntValue, IntrinsicNameResolution, IrBuilder, IrError, IrResult, Linkage, MaybeAlign,
-    Module, ModuleBrand, NoFolder, OperandBundleTag, PointerValue, PositionedAtEnd, RoundingMode,
+    AtomicRmwBinOp, CallingConv, CastOperation, CmpXchgFailureOrdering, CmpXchgSuccessOrdering,
+    Constant, ConstantError, ConstantExprError, ConstantExprFlags, ConstantExprInRange,
+    ConstantExprOpcode, ConstantExprOptions, DllStorageClass, Dyn, FastMathFlags, FenceOrdering,
+    FloatPredicate, FpClassTest, GepNoWrapFlags, IntDyn, IntType, IntValue,
+    IntrinsicNameResolution, IrBuilder, IrError, IrResult, Linkage, MaybeAlign, Module,
+    ModuleBrand, NoFolder, OperandBundleTag, PointerValue, PositionedAtEnd, RoundingMode,
     SelectionKind, Signedness, StructType, SyncScope, ThreadLocalMode, TruncFlags, Type, TypeKind,
     UiToFpFlags, UnnamedAddr, Unverified, ValueCategory, VectorType, Visibility, ZextFlags,
     derived_types::PointerType, resolve_intrinsic_name, shufflevector_mask_from_constant,
@@ -1082,26 +1083,6 @@ fn check_value_id(
         });
     }
     Ok(())
-}
-
-/// Mirrors `AtomicCmpXchgInst::isValidSuccessOrdering`.
-fn cmpxchg_success_ordering_is_valid(ordering: AtomicOrdering) -> bool {
-    !matches!(
-        ordering,
-        AtomicOrdering::NotAtomic | AtomicOrdering::Unordered
-    )
-}
-
-/// Mirrors `AtomicCmpXchgInst::isValidFailureOrdering`, which additionally
-/// denies the two orderings that imply a release.
-fn cmpxchg_failure_ordering_is_valid(ordering: AtomicOrdering) -> bool {
-    !matches!(
-        ordering,
-        AtomicOrdering::NotAtomic
-            | AtomicOrdering::Unordered
-            | AtomicOrdering::AcquireRelease
-            | AtomicOrdering::Release
-    )
 }
 
 fn vector_shape_type<'ctx, B: ModuleBrand + 'ctx>(ty: Type<'ctx, B>) -> Option<(NonZeroU32, bool)> {
@@ -15459,15 +15440,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     fn parse_fence(&mut self, b: &ParsedBlockBuilder<'_, 'ctx, B>) -> ParseResult<()> {
         let sync_scope = self.parse_optional_syncscope()?;
         let ordering = self.parse_atomic_ordering()?;
-        // `parseFence`'s two rules, both `tokError` so both anchor at the
-        // token after the ordering. llvmkit had neither: the orderings
-        // reached the builder.
-        if ordering == AtomicOrdering::Unordered {
-            return Err(self.message("fence cannot be unordered"));
-        }
-        if ordering == AtomicOrdering::Monotonic {
-            return Err(self.message("fence cannot be monotonic"));
-        }
+        // The rejected atomic keywords are unordered and monotonic.
+        // `tokError` anchors either complaint after the ordering token.
+        let ordering = FenceOrdering::try_from(ordering)
+            .map_err(|_| self.message(format!("fence cannot be {ordering}")))?;
         b.fence(ordering, sync_scope, "")
             .map_err(|error| self.builder_err("fence", error.into()))?;
         Ok(())
@@ -15501,16 +15477,12 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let failure_ord = self.parse_atomic_ordering()?;
         let align = self.parse_optional_comma_align_strict()?;
 
-        // `parseCmpXchg`'s five checks, in its order. The two ordering rules
-        // are `tokError` and come *first*, before the operand types are even
-        // looked at; llvmkit reached none of them, since every rejection came
-        // from the builder.
-        if !cmpxchg_success_ordering_is_valid(success_ord) {
-            return Err(self.message("invalid cmpxchg success ordering"));
-        }
-        if !cmpxchg_failure_ordering_is_valid(failure_ord) {
-            return Err(self.message("invalid cmpxchg failure ordering"));
-        }
+        // `parseCmpXchg` reports either ordering violation at the current
+        // token before it examines the operand types.
+        let success_ord = CmpXchgSuccessOrdering::try_from(success_ord)
+            .map_err(|_| self.message("invalid cmpxchg success ordering"))?;
+        let failure_ord = CmpXchgFailureOrdering::try_from(failure_ord)
+            .map_err(|_| self.message("invalid cmpxchg failure ordering"))?;
         let ptr: llvmkit_ir::PointerValue<'ctx, llvmkit_ir::SpaceDyn, B> = ptr_v
             .try_into()
             .map_err(|_| self.message_at(ptr_loc, "cmpxchg operand must be a pointer"))?;
