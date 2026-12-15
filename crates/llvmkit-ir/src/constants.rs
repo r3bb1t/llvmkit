@@ -2955,11 +2955,11 @@ pub(crate) fn advance_gep_index_type(
 pub(crate) fn gep_indexed_type(
     module: &ModuleCore,
     source_ty: TypeSlot,
-    indices: &[ValueSlot],
+    indices: impl IntoIterator<Item = ValueSlot>,
 ) -> Option<TypeSlot> {
     let mut current = source_ty;
-    for index in indices.iter().skip(1) {
-        current = type_at_gep_index(module, current, *index)?;
+    for index in indices.into_iter().skip(1) {
+        current = type_at_gep_index(module, current, index)?;
     }
     Some(current)
 }

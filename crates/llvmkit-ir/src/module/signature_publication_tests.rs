@@ -182,7 +182,7 @@ fn typed_gep_preflights_emission_and_leaves_folded_names_unused() -> IrResult<()
     let core = owner.core_ref();
     let before = core.edit_revision.get();
     assert!(matches!(
-        builder.field_gep::<Container, _, 0, _>(slot, "bad\0field"),
+        builder.field_gep(slot, ContainerFields::LEAF, "bad\0field"),
         Err(IrError::InvalidValueName { .. })
     ));
     assert!(matches!(
@@ -199,11 +199,16 @@ fn typed_gep_preflights_emission_and_leaves_folded_names_unused() -> IrResult<()
     ));
     assert!(owner.named_struct("Container").is_none());
     assert_eq!(core.edit_revision.get(), u64::MAX - 1);
-    let folded = builder.field_gep::<Container, _, 0, _>(
+    let folded = builder.field_gep(
         null,
+        ContainerFields::LEAF,
         NameCallback(|| panic!("a folded GEP has no result name")),
     )?;
     assert_eq!(folded.as_pointer_value(), null.as_pointer_value());
+    assert_eq!(
+        folded.access_type(),
+        owner.named_struct("Leaf").unwrap().as_type()
+    );
     assert!(owner.named_struct("Container").is_some());
     assert_eq!(core.edit_revision.get(), u64::MAX);
     assert_eq!(builder.into_insert_block().instructions()?.count(), 1);
@@ -310,7 +315,7 @@ fn typed_memory_checks_publication_before_registering_the_layout() -> IrResult<(
         Err(IrError::EditRevisionExhausted)
     ));
     assert!(matches!(
-        builder.load_from(ptr).typed::<Leaf>(""),
+        builder.load_from(ptr.as_pointer_value()).typed::<Leaf>(""),
         Err(IrError::EditRevisionExhausted)
     ));
     assert!(ir.named_struct("Container").is_none());

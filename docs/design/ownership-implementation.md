@@ -6,7 +6,7 @@ M4's approval, known failures and comparison methodology remain unchanged.
 A checked box records demonstrated behavior. Later milestones depend on closing
 every preceding gate. See the [approved semantic instruction design](semantic-instructions.md)
 and the [post-M5 handoff](ownership-implementation/handoff.md). M6 is
-underway on its separate branch. M7 requires explicit authorization. Keep the
+underway on its separate branch. M7 follows the verified M6 exit. Keep the
 arena experiment independent and intrinsics out of this work.
 
 ## M5 — Exclusive mutation and checked publication
@@ -1287,8 +1287,8 @@ compiler cost open.
 ## M6 — Semantic API and analysis guarantees
 
 **In progress.** The [M6 checkpoints](m6-in-progress.md) record the
-operand boundary, classified add/sub and comparisons, and dimensional
-quantities. The checks below describe the full milestone.
+operand boundary, classified add/sub and comparisons, dimensional quantities,
+and scalar access schemas. The checks below describe the full milestone.
 
 - [x] Require classification in the existing exhaustive hierarchy before
   accessing data operands or capturing an operand edit target. Remove
@@ -1302,10 +1302,13 @@ quantities. The checks below describe the full milestone.
 - [ ] Test generic shape, ID and capability equality via the authoritative
   ViewIn projection. Project precise arithmetic, comparison, cast and memory
   results. Preserve exact dynamic pair evidence through derived operations.
-- [ ] Admit open declarations into sealed schemas. Separate nominal labels,
-  physical layout and access intent. Test external derives, explicit erasure,
-  scalar versus vector addresses, operation eligibility and shared GEP
-  admission. Static field selection is total independent of emission.
+- [x] Make static field selection total independently of emission. Generate
+  selectors in external derives and reject mismatched schemas or ordinals.
+  Preserve static and exact dynamic scalar address schemas through IDs and
+  fresh views, with separate physical, nominal and address-space erasure.
+- [ ] Complete admission of open declarations into sealed schemas and
+  canonical typed access values. Complete operation eligibility and shared
+  GEP admission, including schema-preserving scalar and vector results.
 - [ ] Use ordinary admitted methods first. Finalize each signature from the
   M5 audit. Keep narrow errors for any remaining effect, including opt-in
   naming and fallible folders. Defer emit_sequence!. Exercise this **target**
@@ -1339,7 +1342,7 @@ quantities. The checks below describe the full milestone.
 
 ## M7 — Persistent SSA and integration
 
-**Paused.** M6 exit evidence and explicit authorization are prerequisites.
+**Pending.** Implementation follows the verified M6 exit.
 
 - [ ] Store owned identities, relationships and dependencies. Re-admit live
   observations, edge facts and availability under the current authority.

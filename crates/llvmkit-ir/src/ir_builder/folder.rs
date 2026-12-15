@@ -188,17 +188,16 @@ pub trait IrBuilderFolder<'ctx, B: ModuleBrand + 'ctx> {
     /// A proven refusal to fold before a typed GEP registers its source
     /// type. The caller supplies the pointer and any dynamic index. The
     /// field form's implicit indices are integer constants. The private
-    /// token keeps this decision with the built-in folders. A custom
-    /// folder needs the registered type to decide.
+    /// token keeps this decision with the built-in folders.
     #[doc(hidden)]
     fn requires_gep_instruction(_operands: &[Value<'ctx, B>], _token: CrateOnly) -> bool {
         false
     }
 
     /// Ask this folder for a GEP result before requesting an instruction
-    /// name. A typed GEP can register its source schema to supply `source_ty`.
-    /// That registration survives a custom folder's refusal or a later
-    /// failed insertion.
+    /// name. Schema-preserving GEPs use the sealed [`TrustedFolder`]
+    /// contract. An external folder can substitute raw pointers through the
+    /// general GEP builders.
     fn fold_gep_dyn(
         &self,
         _: FoldWriter<'_, B>,
@@ -595,6 +594,8 @@ pub(super) mod trusted_folder_sealed {
 /// and [`ConstantFolder`](super::constant_folder::ConstantFolder) — whose
 /// struct-field folding is type-correct by construction: `ConstantFolder`
 /// hands back the constant aggregate's own element, `NoFolder` folds nothing.
+/// Their GEP folds preserve the indexing operation, so a typed builder
+/// can retain the result's projected access schema.
 ///
 /// The typed derived reads rely on these folders. A folder of your
 /// own could fold a field read to a value of another type, so its builder reads
@@ -604,8 +605,8 @@ pub(super) mod trusted_folder_sealed {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not one of llvmkit's own folders",
     label = "not a `TrustedFolder`",
-    note = "a typed field read takes `NoFolder` or `ConstantFolder`; with a folder of \
-            your own, use the `try_` form, which checks what it folds"
+    note = "use `NoFolder` or `ConstantFolder` for trusted schema operations. Custom folders \
+            can use checked `try_` field reads and GEPs with an explicit source type"
 )]
 pub trait TrustedFolder<'ctx, B: ModuleBrand + 'ctx>:
     IrBuilderFolder<'ctx, B> + trusted_folder_sealed::Sealed

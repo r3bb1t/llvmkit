@@ -7,12 +7,19 @@ error[E0277]: the trait bound `GlobalId<LocalBrand>: value_id::sealed::PhiValue<
 help: the following other types implement trait `value_id::sealed::PhiValue<B>`
   --> src/value_id.rs
    |
-   | impl<W: IntWidth, B: ModuleBrand> sealed::PhiValue<B> for IntValueId<W, B> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `IntValueId<W, B>`
-   | impl<K: FloatKind, B: ModuleBrand> sealed::PhiValue<B> for FloatValueId<K, B> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `FloatValueId<K, B>`
-   | impl<A: AddrSpace, B: ModuleBrand> sealed::PhiValue<B> for PointerValueId<A, B> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `PointerValueId<A, B>`
+   |         impl<$marker: $bound, B: ModuleBrand> sealed::PhiValue<B> for $id<$marker, B> {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         `FloatValueId<K, B>`
+   |         `IntValueId<W, B>`
+   |         `PointerValueId<A, B>`
+...
+   | phi_value_id!(IntValueId, W: IntWidth);
+   | -------------------------------------- in this macro invocation
+   | phi_value_id!(FloatValueId, K: FloatKind);
+   | ----------------------------------------- in this macro invocation
+   | phi_value_id!(PointerValueId, A: AddrSpace);
+   | ------------------------------------------- in this macro invocation
 note: required by a bound in `PhiValueId`
   --> src/value_id.rs
    |
@@ -25,6 +32,7 @@ note: required by a bound in `PhiValueId`
              llvmkit_ir::IntValueId<W, B>
              llvmkit_ir::FloatValueId<K, B>
              llvmkit_ir::PointerValueId<A, B>
+   = note: this error originates in the macro `phi_value_id` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0308]: mismatched types
   --> tests/compile_fail/classified_integer_instruction_contract.rs:15:14

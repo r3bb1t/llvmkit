@@ -43,8 +43,8 @@ roles. `value_id.rs::ViewIn` already projects borrowed views from owned IDs.
 `type_components.rs` expose narrower vector marker coverage than scalar
 coverage. `struct_schema.rs::IrField`, `IntoIrField`, `IntoLayoutValue` and
 `IrBuilder::field_gep` have useful declaration and field bounds but the
-latter traverses general GEP validation. `TypedPointerValue::with_pointee`
-is an unchecked assertion. `ir_builder/position.rs` introduces scoped
+latter traverses general GEP validation. `PointerValue::with_pointee`
+records an unchecked assertion. `ir_builder/position.rs` introduces scoped
 availability and `Positioning::Output`. Read implementations and semantic
 callers on the current checkout when starting each migration.
 

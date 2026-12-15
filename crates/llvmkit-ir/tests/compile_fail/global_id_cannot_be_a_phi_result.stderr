@@ -9,12 +9,19 @@ error[E0277]: the trait bound `GlobalId<DynBrand>: PhiValueId<'_, DynBrand>` is 
 help: the following other types implement trait `PhiValueId<'ctx, B>`
   --> src/value_id.rs
    |
-   | impl<'ctx, W: IntWidth, B: ModuleBrand> PhiValueId<'ctx, B> for IntValueId<W, B> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `IntValueId<W, B>`
-   | impl<'ctx, K: FloatKind, B: ModuleBrand> PhiValueId<'ctx, B> for FloatValueId<K, B> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `FloatValueId<K, B>`
-   | impl<'ctx, A: AddrSpace, B: ModuleBrand> PhiValueId<'ctx, B> for PointerValueId<A, B> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `PointerValueId<A, B>`
+   |         impl<'ctx, $marker: $bound, B: ModuleBrand> PhiValueId<'ctx, B> for $id<$marker, B> {}
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         `FloatValueId<K, B>`
+   |         `IntValueId<W, B>`
+   |         `PointerValueId<A, B>`
+...
+   | phi_value_id!(IntValueId, W: IntWidth);
+   | -------------------------------------- in this macro invocation
+   | phi_value_id!(FloatValueId, K: FloatKind);
+   | ----------------------------------------- in this macro invocation
+   | phi_value_id!(PointerValueId, A: AddrSpace);
+   | ------------------------------------------- in this macro invocation
 note: required by a bound in `FnReshape::<'m, 'r, 'ctx, B, R>::insert_phi`
   --> src/pass_context.rs
    |
@@ -23,3 +30,4 @@ note: required by a bound in `FnReshape::<'m, 'r, 'ctx, B, R>::insert_phi`
 ...
    |         Id: PhiValueId<'m, B>,
    |             ^^^^^^^^^^^^^^^^^ required by this bound in `FnReshape::<'m, 'r, 'ctx, B, R>::insert_phi`
+   = note: this error originates in the macro `phi_value_id` (in Nightly builds, run with -Z macro-backtrace for more info)

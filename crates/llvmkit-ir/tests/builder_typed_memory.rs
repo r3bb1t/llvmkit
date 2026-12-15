@@ -6,8 +6,8 @@
 //! is not an accurate print-form anchor).
 
 use llvmkit_ir::{
-    Analyses, BodyEditor, DynBrand, FunctionView, IrBuilder, IrError, IrResult, IrStruct, Linkage,
-    Module, inspect_then_patch, module_new, run_function_pass,
+    Analyses, BodyEditor, DynBrand, FunctionView, GepNoWrapFlags, IrBuilder, IrError, IrResult,
+    IrStruct, Linkage, Module, inspect_then_patch, module_new, run_function_pass,
 };
 
 #[derive(IrStruct)]
@@ -68,14 +68,9 @@ fn typed_alloca_load_store_round_trip_prints_identically_to_erased() -> IrResult
     Ok(())
 }
 
-/// Example-lock: `field_gep::<S, I>` is llvmkit-specific compile-time
-/// field projection over opaque pointers (LLVM's own `IrBuilder` narrows
-/// `CreateStructGEP`'s result type only at runtime). Print form is anchored
-/// on `test/Assembler/getelementptr.ll`'s positive struct-GEP print form,
-/// shared with `tests/builder_gep.rs::struct_gep`'s exact `getelementptr
-/// inbounds nuw %S, ptr %x, i32 0, i32 N` form (the `nuw` flag matches
-/// `IRBuilder::CreateStructGEP` in `IRBuilder.h`, which passes
-/// `GEPNoWrapFlags::inBounds() | GEPNoWrapFlags::noUnsignedWrap()`).
+/// llvmkit-specific field projection over opaque pointers. The plain form
+/// follows `test/Assembler/getelementptr.ll`. The explicit flags reproduce
+/// `IRBuilder::CreateStructGEP` and the existing `builder_gep::struct_gep` port.
 #[test]
 fn field_gep_projects_field_type_at_compile_time() -> IrResult<()> {
     // `#[derive(IrStruct)]` is dual-purpose (Rust data + IR schema, see
@@ -95,14 +90,68 @@ fn field_gep_projects_field_type_at_compile_time() -> IrResult<()> {
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = m.resolve(f)?.builder(&mut key).position_at_end(entry)?;
     let cpu = b.typed_alloca::<CpuState, _>("cpu")?;
-    let pc_ptr = b.field_gep::<CpuState, _, 1, _>(cpu, "pc.ptr")?; // TypedPointerValue<i64, SpaceDyn>
-    let pc = b.typed_load(pc_ptr, "pc")?; // IntValue<'_, i64, _>
+    let pc_ptr = b.field_gep(cpu.id(), CpuStateFields::PC, "pc.ptr")?;
+    assert_eq!(pc_ptr.access_type(), m.i64_type().as_type());
+    let explicit = b.field_gep_with_flags(
+        cpu,
+        CpuStateFields::PC,
+        GepNoWrapFlags::inbounds() | GepNoWrapFlags::NUW,
+        "pc.flags",
+    )?;
+    assert_eq!(explicit.access_type(), pc_ptr.access_type());
+    let pc = b.typed_load(pc_ptr.id(), "pc")?;
     b.ret(pc)?;
     let printed = format!("{m}");
     assert!(
-        printed.contains("getelementptr inbounds nuw %CpuState, ptr %cpu, i32 0, i32 1"),
+        printed.contains("%pc.ptr = getelementptr %CpuState, ptr %cpu, i32 0, i32 1"),
         "got:\n{printed}"
     );
+    assert!(
+        printed
+            .contains("%pc.flags = getelementptr inbounds nuw %CpuState, ptr %cpu, i32 0, i32 1"),
+        "got:\n{printed}"
+    );
+    Ok(())
+}
+
+/// llvmkit-specific construction loop. The memory forms are anchored in
+/// `llvm/test/Assembler/getelementptr.ll`. `IRBuilderBase::CreateAdd` in
+/// `llvm/include/llvm/IR/IRBuilder.h` folds constants before insertion.
+#[test]
+fn unnamed_record_construction_retains_the_address_schema_across_a_rust_loop() -> IrResult<()> {
+    #[derive(IrStruct)]
+    struct Record {
+        count: i32,
+        offset: i64,
+    }
+
+    let host = Record {
+        count: 3,
+        offset: 0,
+    };
+    let mut module = Module::dynamic("record-loop")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let function = layout
+        .globals()
+        .add_typed_function::<i64, (), _>("f", Linkage::External)?;
+    let function = ir.resolve(function)?;
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let b = function.builder(&mut layout).try_position_at_end(entry)?;
+    let record = b.typed_alloca::<Record, _>("")?;
+    let offset = b.field_gep(record.id(), RecordFields::OFFSET, "")?.id();
+    b.typed_store(host.offset, offset)?;
+    for _ in 0..host.count {
+        let before = b.insert_block().instruction_count()?;
+        let old = b.typed_load(offset, "")?;
+        let next = b.int_add(old, 4i64, "")?;
+        b.typed_store(next, offset)?;
+        assert_eq!(b.insert_block().instruction_count()?, before + 3);
+    }
+    let result = b.typed_load(offset, "")?;
+    b.ret(result)?;
+    let module = module.verify()?;
+    assert_eq!(module.resolve(offset)?.access_type().to_string(), "i64");
     Ok(())
 }
 

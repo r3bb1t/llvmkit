@@ -5022,14 +5022,13 @@ pub fn indexed_gep_type<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     // boundary (F2): Task 27
     // Each index's slot is read against `source_ty`'s arena; nothing proves
     // the index belongs to that module.
-    let slots: Vec<_> = indices
+    let slots = indices
         .iter()
-        .map(|index| index.slot_trusting_same_module())
-        .collect();
+        .map(|index| index.slot_trusting_same_module());
     crate::constants::gep_indexed_type(
         module.module(),
         source_ty.slot_trusting_same_module(),
-        &slots,
+        slots,
     )
     .map(|indexed| Type::new(indexed, module))
 }

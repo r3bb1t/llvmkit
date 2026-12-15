@@ -1,7 +1,8 @@
 use llvmkit_ir::{
-    Align, Capability, Dyn, Fp128, Half, IntValue, IntoErasedValue, IntoIrField, IntoLayoutValue,
-    IrBuilder, IrError, Linkage, Module, ModuleBrand, ModuleRef, Mutable, Ptr, SchemaValue,
-    StructFields, StructSchema, StructSchemaValue, StructValue, Value, Width, X86Fp80, module_new,
+    Align, Capability, Dyn, FieldSelector, Fp128, Half, IntValue, IntoErasedValue, IntoIrField,
+    IntoLayoutValue, IrBuilder, IrError, Linkage, Module, ModuleBrand, ModuleRef, Mutable, Ptr,
+    SchemaValue, StructFields, StructSchema, StructSchemaValue, StructValue, Value, Width, X86Fp80,
+    module_new,
 };
 use llvmkit_macros::Branded;
 
@@ -57,6 +58,13 @@ impl StructSchema for Point {
     type Fields = (i32, i32);
 
     const NAME: &'static str = "Point";
+}
+
+/// llvmkit-specific structural selection from a hand-declared field tuple.
+#[test]
+fn manual_schema_accepts_const_structural_fields() {
+    const Y: FieldSelector<Point, 1> = FieldSelector::at();
+    assert_eq!(Y.index(), 1);
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx> Hand<'ctx, Point, B> {
@@ -410,8 +418,12 @@ fn a_refused_mint_through_the_builder_leaves_nothing() -> Result<(), IrError> {
         recursive("CycleA")
     );
     assert_eq!(
-        b.field_gep::<FreshThenExisting, _, 0, _>(slot.as_pointer_value().with_pointee(), "z")
-            .map(|_| ()),
+        b.field_gep(
+            slot.as_pointer_value().with_pointee::<FreshThenExisting>(),
+            FieldSelector::<FreshThenExisting, 0>::at(),
+            "z",
+        )
+        .map(|_| ()),
         mismatch("Existing")
     );
     assert!(m.named_struct("Fresh").is_none());
@@ -601,18 +613,23 @@ fn a_refused_operand_mints_no_part_of_a_schema() -> Result<(), IrError> {
     let refused = |result: Result<(), IrError>| {
         assert_eq!(result, Err(IrError::ForeignValueId));
     };
+    // Admission in the other module does not carry over to this builder.
+    refused(b.typed_load(foreign, "foreign").map(|_| ()));
+    refused(b.typed_load(foreign.id(), "foreign.id").map(|_| ()));
+    refused(b.typed_store(0_i32, foreign.id()).map(|_| ()));
+    refused(b.typed_store(foreign_int, slot).map(|_| ()));
     refused(b.typed_load(foreign_pointer(), "a").map(|_| ()));
     refused(
         b.typed_load_with_align(foreign_pointer(), Align::ONE, "b")
             .map(|_| ()),
     );
     refused(
-        b.load_from(foreign_pointer())
+        b.load_from(foreign_pointer().as_pointer_value())
             .typed::<Fresh>("c")
             .map(|_| ()),
     );
     refused(
-        b.field_gep::<Fresh, _, 0, _>(foreign_pointer(), "d")
+        b.field_gep(foreign_pointer(), FieldSelector::<Fresh, 0>::at(), "d")
             .map(|_| ()),
     );
     refused(
@@ -632,7 +649,7 @@ fn a_refused_operand_mints_no_part_of_a_schema() -> Result<(), IrError> {
             .map(|_| ()),
     );
     refused(
-        b.indirect_call::<fn(i32) -> Fresh, _, _, _>(slot, (foreign_int,), "i")
+        b.indirect_call::<fn(i32) -> Fresh, _, _, _>(slot.as_pointer_value(), (foreign_int,), "i")
             .map(|_| ()),
     );
     assert!(m.named_struct("Fresh").is_none());

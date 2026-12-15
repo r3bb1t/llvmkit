@@ -118,6 +118,12 @@ For `struct Point { x: i32, y: i32 }`, the derive creates:
   `%Point` body and rejecting a mismatched one with
   `IrError::StructBodyMismatch`; building and matching come from the same
   layouts, so they cannot disagree.
+- `PointFields::X` and `PointFields::Y`, typed field selectors. Selecting a
+  field is infallible and does not register a layout or emit IR. With an
+  allocated `point` address, `builder.field_gep(point, PointFields::X, "")?`
+  emits a plain GEP and retains the field schema. Use `field_gep_with_flags`
+  when the program supplies the corresponding no-wrap promises. The address's
+  `.id()` preserves its schema for later resolution or typed memory operations.
 - Field access and construction require an ordinary insertion point.
   The fallible methods accept `PositionedAtEnd`, `PositionedBefore` and
   `InPass` builders. The infallible methods require `PositionedAtEnd`.

@@ -1,5 +1,73 @@
 # M6 implementation checkpoints
 
+## Schema-bearing scalar addresses
+
+`PointerValue::with_pointee` yields a `PointeeAssertion`. It selects an
+interpretation for a builder to admit and gives no schema-bearing ID. Typed
+allocation and typed scalar GEP return `TypedPointerValue`, which retains the
+exact layout with the declared schema. Its `TypedPointerValueId` resolves
+through the underlying pointer ID for owner and liveness and then projects
+the retained layout at the observing capability. The generic `ViewIn`
+contract is for resolution. The places that can mint a PHI or the result of
+an already-classified instruction keep their own sealed minting rules.
+
+`FieldSelector<S, I>` is a total structural projection against the declared
+field tuple. `#[derive(IrStruct)]` provides named selectors such as
+`RecordFields::OFFSET`. Selection requires neither registration nor an IR
+write. `field_gep` uses the admitted body and selector and emits plain GEP by
+default. `field_gep_with_flags` accepts explicit promises. The sealed trusted
+folders preserve the indexing relation before carrying the schema to a fold
+result. Custom raw pointer folders use the general GEP builders and can
+explicitly select a physical access type for the resulting pointer.
+
+`DynamicPointerValue` retains exact LLVM type identity and an optional
+nominal declaration. `widen_schema` on the static view or ID retains both.
+Address-space erasure, nominal erasure and complete access-schema erasure
+are separate. `for_access` on a raw scalar pointer checks owner, liveness and
+the selected type's access-schema domain. It records a physical
+interpretation, including when the pointer does not come from an allocation
+of that type. Ordinary loads and stores check sizedness for default ABI
+alignment. A dynamic load carries its selected interpretation through a
+`DynamicAccessValueId`. Dynamic stores check owner, liveness, exact type and
+nominal equality. Loading a pointer gives the pointer's own LLVM address
+space without selecting another access schema for that pointer.
+
+The [Record loop](../../crates/llvmkit-ir/tests/builder_typed_memory.rs)
+uses ordinary unnamed construction and the normal folder. It retains a
+field address ID through a host-side loop and checks immediate publication.
+This checkpoint keeps the genuine admission, naming, and publication
+errors on ordinary builders. The protected unnamed writer, canonical
+static access-value projections, operation eligibility for the remaining
+forms, and vector schema GEPs are part of the remaining M6 work.
+
+### Scalar schema verification
+
+The `crates` tree `deb03f9e7cae943336fca681b9511a238bd9da43` passed
+154 focused runtime tests and all four downstream compiler suites on Rust
+1.96.0. Workspace Clippy passed with all targets, all features and
+`-D warnings`. Formatting and whitespace checks passed. Run the focused
+checks with the pinned diagnostic configuration from the ownership handoff.
+
+```sh
+cargo +1.96.0 test --locked --all-features -p llvmkit-ir \
+  --test address_space_pointers --test builder_gep --test builder_typed_memory \
+  --test derived_struct_schema --test dynamic_pointer_value --test struct_schema \
+  --test type_components --test upstream_registry_drift --test typestate_compile_fail
+cargo +1.96.0 test --locked --all-features -p llvmkit-ir --lib module::signature_publication_tests
+```
+
+LLVM 22.1.4 assembled, verified and disassembled the three-iteration Record
+example, including the plain and explicitly flagged GEPs. The instruction
+text survived the round trip, and `verify-uselistorder` passed. The pinned
+`Assembler/getelementptr.ll` fixture passed its original FileCheck
+and use-list commands. The schema selector's plain GEP default is the
+intentional emission policy described above.
+
+Verification used the normal incremental build configuration. Superseded
+generated cache directories were archived to recover disk space. The
+paired performance and compilation-cost measurements remain due at the
+M6 exit gate.
+
 ## Mandatory operand classification
 
 Classify an instruction with `kind`, `terminator_kind`, or `classify`
@@ -98,7 +166,7 @@ same order. Occurrence roles preserve repeated uses and PHI predecessors.
 The legacy operand API remained during this first slice. The succeeding
 checkpoint covers its removal. Role-local availability, broader instruction
 families, and the full [M6 exit gate](ownership-implementation.md#evidence-required-at-each-exit)
-remain in scope. M7 requires separate authorization.
+remain in scope. M7 follows the verified M6 exit.
 
 The dimensional API now exposes `BitSize` and `ByteSize`. Its compiler
 fixtures check that a bit count cannot be passed as a memory extent and

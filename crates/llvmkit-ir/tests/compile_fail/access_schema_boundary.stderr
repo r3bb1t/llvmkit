@@ -1,0 +1,103 @@
+error[E0277]: the trait bound `TypedPointerValueId<i64, SpaceDyn, DynBrand>: IntoPointerValue<'static, DynBrand>` is not satisfied
+  --> tests/compile_fail/access_schema_boundary.rs:22:6
+   |
+22 | ) -> impl IntoPointerValue<'static, DynBrand> {
+   |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `IntoPointerValue<'static, DynBrand>` is not implemented for `TypedPointerValueId<i64, SpaceDyn, DynBrand>`
+23 |     pointer
+   |     ------- return type was inferred to be `TypedPointerValueId<i64, SpaceDyn, DynBrand>` here
+   |
+help: the following other types implement trait `IntoPointerValue<'ctx, B>`
+  --> src/value.rs
+   |
+   | / impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> IntoPointerValue<'ctx, B>
+   | |     for PointerValue<'ctx, A, B, C>
+   | |___________________________________^ `PointerValue<'ctx, A, B, C>`
+...
+   | / impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> IntoPointerValue<'ctx, B>
+   | |     for ConstantPointerNull<'ctx, A, B, C>
+   | |__________________________________________^ `ConstantPointerNull<'ctx, A, B, C>`
+   |
+  ::: src/value_id.rs
+   |
+   |   impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> IntoPointerValue<'ctx, B> for PointerValueId<A, B> {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `PointerValueId<A, B>`
+
+error[E0599]: no method named `id` found for struct `PointeeAssertion<'ctx, T, A, B, C>` in the current scope
+  --> tests/compile_fail/access_schema_boundary.rs:17:35
+   |
+17 |     pointer.with_pointee::<i64>().id()
+   |     -------                       ^^ method not found in `PointeeAssertion<'_, i64, SpaceDyn, DynBrand>`
+   |     |
+   |     method `id` is available on `PointerValue<'_, SpaceDyn, DynBrand>`
+
+error[E0277]: `CustomFolder` is not one of llvmkit's own folders
+  --> tests/compile_fail/access_schema_boundary.rs:33:15
+   |
+33 |     let _ = b.field_gep(base, LeftFields::VALUE, "");
+   |               ^^^^^^^^^ not a `TrustedFolder`
+   |
+help: the trait `TrustedFolder<'_, DynBrand>` is not implemented for `CustomFolder`
+  --> tests/compile_fail/access_schema_boundary.rs:26:1
+   |
+26 | struct CustomFolder;
+   | ^^^^^^^^^^^^^^^^^^^
+   = note: use `NoFolder` or `ConstantFolder` for trusted schema operations. Custom folders can use checked `try_` field reads and GEPs with an explicit source type
+help: the following other types implement trait `TrustedFolder<'ctx, B>`
+  --> src/ir_builder/no_folder.rs
+   |
+   | impl<'ctx, B: ModuleBrand + 'ctx> TrustedFolder<'ctx, B> for NoFolder {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `NoFolder`
+   |
+  ::: src/ir_builder/constant_folder.rs
+   |
+   | impl<'ctx, B: ModuleBrand + 'ctx> TrustedFolder<'ctx, B> for ConstantFolder {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ConstantFolder`
+note: required by a bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::field_gep`
+  --> src/ir_builder.rs
+   |
+   |     pub fn field_gep<Schema, A, const I: u32, Name>(
+   |            --------- required by a bound in this associated function
+...
+   |         F: TrustedFolder<'ctx, B>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::field_gep`
+
+error[E0277]: the trait bound `PointerValueId<SpaceDyn, DynBrand>: IntoAccessPointer<'_, i64, DynBrand>` is not satisfied
+  --> tests/compile_fail/access_schema_boundary.rs:47:39
+   |
+47 |     let _ = b.typed_load::<i64, _, _>(unknown, "");
+   |               ----------              ^^^^^^^ the trait `IntoAccessPointer<'_, i64, DynBrand>` is not implemented for `PointerValueId<SpaceDyn, DynBrand>`
+   |               |
+   |               required by a bound introduced by this call
+   |
+help: the following other types implement trait `IntoAccessPointer<'ctx, T, B>`
+  --> src/typed_pointer_value.rs
+   |
+   | / impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> IntoAccessPointer<'ctx, T, B>
+   | |     for TypedPointerValue<'ctx, T, A, B, C>
+   | |___________________________________________^ `TypedPointerValue<'ctx, T, A, B, C>`
+...
+   | / impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand> IntoAccessPointer<'ctx, T, B>
+   | |     for TypedPointerValueId<T, A, B>
+   | |____________________________________^ `TypedPointerValueId<T, A, B>`
+...
+   | / impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> IntoAccessPointer<'ctx, T, B>
+   | |     for PointeeAssertion<'ctx, T, A, B, C>
+   | |__________________________________________^ `PointeeAssertion<'ctx, T, A, B, C>`
+note: required by a bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::typed_load`
+  --> src/ir_builder.rs
+   |
+   |     pub fn typed_load<T, A, Name>(
+   |            ---------- required by a bound in this associated function
+   |         &self,
+   |         ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>,
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::typed_load`
+
+error[E0308]: `?` operator has incompatible types
+  --> tests/compile_fail/access_schema_boundary.rs:49:62
+   |
+49 |     let _: TypedPointerValue<'_, Left, Space<3>, DynBrand> = b.typed_load(storage, "")?;
+   |                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `TypedPointerValue<'_, Left, ..., ...>`, found `PointerValue<'_, Space<3>, DynBrand>`
+   |
+   = note: `?` operator cannot convert from `PointerValue<'_, llvmkit_ir::Space<3>, DynBrand>` to `TypedPointerValue<'_, Left, llvmkit_ir::Space<3>, DynBrand>`
+   = note: expected struct `TypedPointerValue<'_, Left, llvmkit_ir::Space<3>, DynBrand>`
+              found struct `PointerValue<'_, llvmkit_ir::Space<3>, DynBrand>`

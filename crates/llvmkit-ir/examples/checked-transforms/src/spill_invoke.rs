@@ -38,7 +38,8 @@ impl FunctionPass<DynBrand> for SpillInvoke {
         let anchor = entry.first_insertion_anchor()?.expect("entry terminator");
         let slot = editor
             .builder_before(anchor)?
-            .typed_alloca::<i32, _>("spill")?;
+            .typed_alloca::<i32, _>("spill")?
+            .id();
 
         // The invoke result becomes available on its normal edge.
         let anchor = editor.edit_invoke(self.call)?.split_normal("normal.edge")?;

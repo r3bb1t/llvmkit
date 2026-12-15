@@ -8,9 +8,11 @@ use crate::element::VecElem;
 use crate::instr_types::{AddFlags, BinaryOpData, SubFlags};
 use crate::instruction::{InstructionKindData, InstructionView};
 use crate::int_width::{IntDyn, IntWidth};
-use crate::module::{ModuleBrand, ModuleRef};
+use crate::module::{ModuleBrand, ModuleId, ModuleRef};
 use crate::r#type::{Type, TypeData, TypeSlot};
-use crate::value::{IntValue, IsValue, Value, ValueData, ValueKindData, ValueSlot, VectorValue};
+use crate::value::{
+    IntValue, IsValue, SealedValueSlot, Value, ValueData, ValueKindData, ValueSlot, VectorValue,
+};
 use crate::value_id::{AddId, IntValueId, SubId, VectorValueId, ViewIn};
 use crate::vec_len::{LenDyn, VecLen};
 
@@ -51,6 +53,10 @@ mod sealed {
     use super::*;
 
     pub trait Shape: Sized {
+        fn result_id<B: ModuleBrand>(tag: ModuleId, slot: SealedValueSlot) -> Self::Id<B>
+        where
+            Self: IntegerShape;
+
         fn matches<B: ModuleBrand, C: Capability>(ty: Type<'_, B, C>) -> bool;
 
         fn project<'ctx, B: ModuleBrand, C: Capability>(
@@ -73,6 +79,14 @@ impl<W: IntWidth> IntegerShape for W {
 }
 
 impl<W: IntWidth> sealed::Shape for W {
+    #[inline]
+    fn result_id<B: ModuleBrand>(
+        tag: ModuleId,
+        slot: SealedValueSlot,
+    ) -> <Self as IntegerShape>::Id<B> {
+        IntValueId::from_raw(tag, slot.0)
+    }
+
     #[inline]
     fn matches<B: ModuleBrand, C: Capability>(ty: Type<'_, B, C>) -> bool {
         matches!(ty.data(), TypeData::Integer { bits } if W::static_bits().is_none_or(|width| width == *bits))
@@ -105,6 +119,14 @@ impl<E: VecElem + IntWidth, L: VecLen> IntegerShape for VectorShape<E, L> {
 }
 
 impl<E: VecElem + IntWidth, L: VecLen> sealed::Shape for VectorShape<E, L> {
+    #[inline]
+    fn result_id<B: ModuleBrand>(
+        tag: ModuleId,
+        slot: SealedValueSlot,
+    ) -> <Self as IntegerShape>::Id<B> {
+        VectorValueId::from_raw(tag, slot.0)
+    }
+
     fn matches<B: ModuleBrand, C: Capability>(ty: Type<'_, B, C>) -> bool {
         let Some((element, minimum, scalable)) = ty.data().as_vector() else {
             return false;

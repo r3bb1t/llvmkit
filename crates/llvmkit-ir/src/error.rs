@@ -133,10 +133,11 @@ impl fmt::Display for TypeKindLabel {
 /// Where a component type sits in the type being built — the position an
 /// [`IrError::InvalidTypeComponent`] names.
 ///
-/// Each position is one of LLVM's component rules, and its `Display` is the
-/// wording `LLParser` uses when the rule rejects a parsed type.
+/// Positions for LLVM type components use `LLParser`'s diagnostic wording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TypePosition {
+    /// The physical type selected for an opaque-pointer access schema.
+    AccessSchema,
     /// A vector's element: `VectorType::isValidElementType`.
     VectorElement,
     /// An array's element: `ArrayType::isValidElementType`.
@@ -161,6 +162,7 @@ pub enum TypePosition {
 impl fmt::Display for TypePosition {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            TypePosition::AccessSchema => f.write_str("invalid access schema type"),
             TypePosition::VectorElement => f.write_str("invalid vector element type"),
             TypePosition::ArrayElement => f.write_str("invalid array element type"),
             TypePosition::StructElement { index } => {
@@ -3019,6 +3021,9 @@ impl From<FieldEmissionError> for IrError {
 /// text the condition was reported with, upstream's own where one exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum BuilderError {
+    /// The access and the value carry different nominal interpretations.
+    #[error("the value's nominal schema differs from the selected memory access schema")]
+    AccessSchemaMismatch,
     /// The position would place an ordinary instruction before a required
     /// leading instruction or within a required terminator sequence.
     #[error("cannot emit ordinary instructions at this insertion position")]

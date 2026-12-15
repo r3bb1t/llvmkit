@@ -92,8 +92,8 @@ pub(crate) struct ValueSlot(NonZeroUsize);
 
 mod sealed_value_slot {
     /// A [`ValueSlot`](super::ValueSlot) as it appears in the signature of a
-    /// public trait's hidden or sealed method — `ViewIn::id_from_raw` and the
-    /// dominator seal's block slot — which a bound on the public trait makes
+    /// public trait's hidden or sealed method, such as PHI result minting
+    /// or the dominator seal's block slot, which a bound on the trait makes
     /// reachable from outside the crate. The module that declares it is
     /// private and its field is crate-private, so code outside llvmkit can
     /// neither build one, and so call a method that takes one, nor read the
@@ -3673,9 +3673,7 @@ pub trait IntoPointerValue<'ctx, B: ModuleBrand>:
     ) -> IrResult<PointerValue<'ctx, Self::Space, B, ModuleCapability>>;
 }
 
-/// Seals [`IntoPointerValue`] to the pointer-value handles below.
-/// [`TypedPointerValue`](crate::TypedPointerValue) also implements it
-/// (its `Sealed` impl lives beside its lift impl).
+/// Seals [`IntoPointerValue`] to the plain pointer-value family.
 pub(crate) mod into_pointer_value_sealed {
     pub trait Sealed {}
 }

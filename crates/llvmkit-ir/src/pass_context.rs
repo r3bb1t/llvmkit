@@ -3331,7 +3331,7 @@ where
         let ty = first.resolve_checked(module_ref)?.ty();
         let phi = self.insert_phi_value::<I, _>(block, ty, &erased)?;
         // The PHI has the first incoming's exact type, which witnesses Id.
-        Ok(Id::id_from_raw(
+        Ok(Id::phi_id_from_slot(
             module_ref.id(),
             SealedValueSlot(phi.slot_trusting_same_module()),
         ))

@@ -31,7 +31,7 @@ use crate::function_signature::{
 use crate::instruction::{Instruction, state::Attached};
 use crate::int_width::{IntoIntValue, Width};
 use crate::marker::{Dyn, Ptr, ReturnMarker};
-use crate::module::{ModuleBrand, ModuleRef, PublicationAuthority, UniqueBrand};
+use crate::module::{Invariant, ModuleBrand, ModuleRef, PublicationAuthority, UniqueBrand};
 use crate::struct_body_state::BodySet;
 use crate::r#type::{Type, TypeData, TypeSlotAccess};
 use crate::value::{
@@ -1680,16 +1680,47 @@ impl_field_list! {
     (F0 t0, F1 t1, F2 t2, F3 t3, F4 t4, F5 t5, F6 t6, F7 t7, F8 t8, F9 t9, F10 t10, F11 t11, F12 t12, F13 t13, F14 t14, F15 t15);
 }
 
-/// The `I`-th top-level field schema of a field tuple. Implemented for
-/// tuple arities 1..=16, one impl per (arity, index) pair, so an
-/// out-of-range index is "no impl" -- a compile error at the
-/// `field_gep::<S, _, I, _>` call site.
-pub trait StructFieldAt<const I: u32> {
+/// The declared field kind at index `I` in a field tuple. The sealed
+/// [`FieldList`] implementations admit only indices within the tuple.
+pub trait StructFieldAt<const I: u32>: FieldList {
     type Field: IrField;
 }
 
 /// Field schema of `S` at index `I`.
 pub type FieldOf<S, const I: u32> = <<S as StructSchema>::Fields as StructFieldAt<I>>::Field;
+
+/// Selects one declared field of `S` by its position in the schema.
+///
+/// The derive supplies named constants on `SFields`. Use [`Self::at`] when
+/// naming the field by index. Selection is independent of type registration
+/// and instruction emission.
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy)]
+pub struct FieldSelector<S: StructSchema, const I: u32>
+where
+    S::Fields: StructFieldAt<I>,
+{
+    schema: Invariant<S>,
+}
+
+impl<S: StructSchema, const I: u32> FieldSelector<S, I>
+where
+    S::Fields: StructFieldAt<I>,
+{
+    /// Selects the field at the statically admitted index.
+    #[inline]
+    pub const fn at() -> Self {
+        Self {
+            schema: PhantomData,
+        }
+    }
+
+    /// The zero-based position of the field in its declared schema.
+    #[inline]
+    pub const fn index(self) -> u32 {
+        I
+    }
+}
 
 // `$generics` / `$tuple` are matched as single opaque token trees (each a
 // parenthesized group, not a `$(...)+` repetition), so both can be spliced

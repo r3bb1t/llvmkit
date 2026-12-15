@@ -1,0 +1,49 @@
+error[E0308]: mismatched types
+  --> tests/compile_fail/field_selector_wrong_schema_or_index.rs:20:19
+   |
+20 |     select_offset(OtherFields::OFFSET);
+   |     ------------- ^^^^^^^^^^^^^^^^^^^ expected `FieldSelector<Record, 1>`, found `FieldSelector<Other, 1>`
+   |     |
+   |     arguments to this function are incorrect
+   |
+   = note: expected struct `FieldSelector<Record, 1>`
+              found struct `FieldSelector<Other, 1>`
+note: function defined here
+  --> tests/compile_fail/field_selector_wrong_schema_or_index.rs:17:4
+   |
+17 | fn select_offset(_: FieldSelector<Record, 1>) {}
+   |    ^^^^^^^^^^^^^ ---------------------------
+
+error[E0277]: the trait bound `(i32, i64): StructFieldAt<7>` is not satisfied
+  --> tests/compile_fail/field_selector_wrong_schema_or_index.rs:21:13
+   |
+21 |     let _ = FieldSelector::<Record, 7>::at();
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `StructFieldAt<7>` is not implemented for `(i32, i64)`
+   |
+   = help: the following other types implement trait `StructFieldAt<I>`:
+             (F0, F1, F2, F3, F4, F5, F6, F7)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14)
+             (F0, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15)
+note: required by a bound in `FieldSelector`
+  --> src/struct_schema.rs
+   |
+   | pub struct FieldSelector<S: StructSchema, const I: u32>
+   |            ------------- required by a bound in this struct
+   | where
+   |     S::Fields: StructFieldAt<I>,
+   |                ^^^^^^^^^^^^^^^^ required by this bound in `FieldSelector`
+
+error[E0599]: the associated function or constant `at` exists for struct `FieldSelector<Record, 7>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/field_selector_wrong_schema_or_index.rs:21:41
+   |
+21 |     let _ = FieldSelector::<Record, 7>::at();
+   |                                         ^^ associated function or constant cannot be called on `FieldSelector<Record, 7>` due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `(i32, i64): StructFieldAt<7>`

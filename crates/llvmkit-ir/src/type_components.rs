@@ -286,6 +286,13 @@ pub(crate) fn require_component<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     component: Type<'ctx, B, C>,
 ) -> IrResult<()> {
     let valid = match position {
+        TypePosition::AccessSchema => {
+            component.is_first_class()
+                && !matches!(
+                    component.kind(),
+                    crate::TypeKind::Label | crate::TypeKind::Metadata | crate::TypeKind::Token
+                )
+        }
         TypePosition::VectorElement => component.is_valid_vector_element(),
         TypePosition::ArrayElement => component.is_valid_array_element(),
         TypePosition::StructElement { .. } => component.is_valid_struct_element(),

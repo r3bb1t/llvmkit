@@ -18,9 +18,9 @@
 use llvmkit_ir::{
     AddressSpace, Align, ConstantIntValue, ConstantPointerNull, DataLayout, Dyn, InstructionKind,
     InstructionView, IntDyn, IntPredicate, IntValue, IntrinsicId, IrBuilder, IrError, IrStruct,
-    Linkage, MaybeAlign, Module, NoFolder, PointerPhiInstId, PointerType, PointerValue,
-    PointerValueId, PointerVariable, Ptr, Space, SpaceDyn, SsaBuilder, SsaState, TypedPointerValue,
-    UnnamedAddr, address_space, module_new,
+    Linkage, MaybeAlign, Module, NoFolder, PointeeAssertion, PointerPhiInstId, PointerType,
+    PointerValue, PointerValueId, PointerVariable, Ptr, Space, SpaceDyn, SsaBuilder, SsaState,
+    TypedPointerValue, TypedPointerValueId, UnnamedAddr, address_space, module_new,
 };
 
 /// Port of `unittests/IR/ValueTest.cpp::TEST(GlobalTest, CreateAddressSpace)`.
@@ -670,9 +670,9 @@ fn a_pointer_variable_keeps_its_address_space() -> Result<(), IrError> {
     Ok(())
 }
 
-/// A pointee-typed pointer keeps its pointer's address space: `with_pointee`
-/// on a `Space<3>` pointer is `Space<3>`, `element_gep` keeps it, and
-/// `typed_alloca` — the DataLayout's alloca address space — is `SpaceDyn`.
+/// `with_pointee` records a caller assertion in `Space<3>`. The address
+/// admitted by `element_gep` keeps that space through ID resolution.
+/// `typed_alloca` takes the DataLayout's alloca space as `SpaceDyn`.
 /// llvmkit-specific (D3).
 #[test]
 fn a_typed_pointer_keeps_its_address_space() -> Result<(), IrError> {
@@ -685,12 +685,17 @@ fn a_typed_pointer_keeps_its_address_space() -> Result<(), IrError> {
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
     let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
     let (p,): (PointerValue<'_, Space<3>, _>,) = m.resolve(f)?.params();
-    let typed: TypedPointerValue<'_, i32, Space<3>, _> = p.with_pointee::<i32>();
+    let asserted: PointeeAssertion<'_, i32, Space<3>, _> = p.with_pointee::<i32>();
+    assert_eq!(asserted.as_pointer_value(), p);
     let next: TypedPointerValue<'_, i32, Space<3>, _> =
-        b.element_gep::<i32, _, i32, _, _>(typed, 1_i32, "next")?;
-    let _: IntValue<'_, i32, _> = b.typed_load(next, "v")?;
+        b.element_gep::<i32, _, i32, _, _>(asserted, 1_i32, "next")?;
+    let id: TypedPointerValueId<i32, Space<3>, _> = next.id();
+    let resolved: TypedPointerValue<'_, i32, Space<3>, _> = m.resolve(id)?;
+    assert_eq!(resolved.as_pointer_value(), next.as_pointer_value());
+    assert_eq!(resolved.access_type(), m.i32_type().as_type());
+    let _: IntValue<'_, i32, _> = b.typed_load(resolved, "v")?;
     let slot: TypedPointerValue<'_, i32, SpaceDyn, _> = b.typed_alloca::<i32, _>("slot")?;
-    let _ = slot;
+    assert_eq!(slot.access_type(), m.i32_type().as_type());
     let text = format!("{m}");
     for line in [
         "%next = getelementptr i32, ptr addrspace(3) %0, i32 1",

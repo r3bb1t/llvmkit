@@ -75,7 +75,7 @@ use crate::instructions::{
     PointerPhiInst, TypedCallInst, VaArgInst,
 };
 use crate::int_width::{IntDyn, IntWidth, IntoIntValue, into_int_value_sealed};
-use crate::integer_binary::{AddInst, IntegerShape, SubInst};
+use crate::integer_binary::{AddInst, IntegerShape, IntegerShapeProjection, SubInst};
 use crate::intrinsic_inst::IntrinsicInst;
 use crate::marker::{Dyn, ReturnMarker};
 use crate::metadata::StoredBrand;
@@ -637,9 +637,20 @@ impl<R: ReturnMarker, B: ModuleBrand, Params: BlockParams> BlockId<R, B, Params>
 // --------------------------------------------------------------------------
 
 mod sealed {
+    use super::{ModuleId, SealedValueSlot};
+
     pub trait Sealed<B: super::ModuleBrand> {}
-    pub trait PhiValue<B: super::ModuleBrand> {}
+    pub trait PhiValue<B: super::ModuleBrand> {
+        fn phi_id_from_slot(tag: ModuleId, slot: SealedValueSlot) -> Self;
+    }
 }
+
+impl<T: crate::IrField, A: AddrSpace, B: ModuleBrand> sealed::Sealed<B>
+    for crate::TypedPointerValueId<T, A, B>
+{
+}
+impl<A: AddrSpace, B: ModuleBrand> sealed::Sealed<B> for crate::DynamicPointerValueId<A, B> {}
+impl<B: ModuleBrand> sealed::Sealed<B> for crate::DynamicAccessValueId<B> {}
 
 /// Resolve a value id back into its borrowing handle within a module.
 ///
@@ -671,25 +682,6 @@ pub trait ViewIn<'ctx, B: ModuleBrand>: Copy + sealed::Sealed<B> {
         self,
         module: ModuleRef<'ctx, B, C>,
     ) -> IrResult<Self::View<C>>;
-
-    /// Mint the id from an already-resolved `(tag, slot)` pair — the minting
-    /// leg that pairs with [`resolve_in`](Self::resolve_in), so `ViewIn` names
-    /// *both* directions of the id/handle correspondence rather than only
-    /// id → handle.
-    ///
-    /// Crate-internal (`#[doc(hidden)]` on a sealed trait): it performs no
-    /// category check, so the caller must already know the slot holds a value
-    /// of `Self::View`'s shape. It exists for the *generic* minting sites —
-    /// [`FnReshape::insert_phi`](crate::FnReshape::insert_phi) is the only one
-    /// today — that are parameterised over the id and therefore cannot name a
-    /// concrete `from_raw`; every monomorphic site calls its id's inherent
-    /// `from_raw` directly.
-    ///
-    /// The slot comes wrapped in a value only llvmkit can build, so a bound on
-    /// this public trait does not let code outside the crate mint an id with a
-    /// tag of its choosing over a slot of its choosing.
-    #[doc(hidden)]
-    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self;
 }
 
 /// A typed value ID whose marker describes the value's type and can be
@@ -708,13 +700,22 @@ pub trait PhiValueId<'ctx, B: ModuleBrand>:
 {
 }
 
-impl<W: IntWidth, B: ModuleBrand> sealed::PhiValue<B> for IntValueId<W, B> {}
-impl<K: FloatKind, B: ModuleBrand> sealed::PhiValue<B> for FloatValueId<K, B> {}
-impl<A: AddrSpace, B: ModuleBrand> sealed::PhiValue<B> for PointerValueId<A, B> {}
+macro_rules! phi_value_id {
+    ($id:ident, $marker:ident: $bound:ident) => {
+        impl<$marker: $bound, B: ModuleBrand> sealed::PhiValue<B> for $id<$marker, B> {
+            #[inline]
+            fn phi_id_from_slot(tag: ModuleId, slot: SealedValueSlot) -> Self {
+                Self::from_raw(tag, slot.0)
+            }
+        }
 
-impl<'ctx, W: IntWidth, B: ModuleBrand> PhiValueId<'ctx, B> for IntValueId<W, B> {}
-impl<'ctx, K: FloatKind, B: ModuleBrand> PhiValueId<'ctx, B> for FloatValueId<K, B> {}
-impl<'ctx, A: AddrSpace, B: ModuleBrand> PhiValueId<'ctx, B> for PointerValueId<A, B> {}
+        impl<'ctx, $marker: $bound, B: ModuleBrand> PhiValueId<'ctx, B> for $id<$marker, B> {}
+    };
+}
+
+phi_value_id!(IntValueId, W: IntWidth);
+phi_value_id!(FloatValueId, K: FloatKind);
+phi_value_id!(PointerValueId, A: AddrSpace);
 
 #[inline]
 fn live_data<B: ModuleBrand, C: Capability>(
@@ -731,11 +732,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for ValueId<B> {
     type View<C: Capability> = Value<'ctx, B, C>;
 
     #[inline]
-    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-        Self::from_raw(tag, slot.0)
-    }
-
-    #[inline]
     fn resolve_checked<C: Capability>(
         self,
         module: ModuleRef<'ctx, B, C>,
@@ -749,11 +745,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for ValueId<B> {
 impl<E: VecElem, L: VecLen, B: ModuleBrand> sealed::Sealed<B> for VectorValueId<E, L, B> {}
 impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand> ViewIn<'ctx, B> for VectorValueId<E, L, B> {
     type View<C: Capability> = VectorValue<'ctx, E, L, B, C>;
-
-    #[inline]
-    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-        Self::from_raw(tag, slot.0)
-    }
 
     #[inline]
     fn resolve_checked<C: Capability>(
@@ -775,20 +766,12 @@ macro_rules! shaped_instruction_id {
             /// Preserve the projected shape of the SSA result.
             #[inline]
             pub fn result_id(self) -> <$result as IntegerShape>::Id<B> {
-                <<$result as IntegerShape>::Id<B> as ViewIn<'static, B>>::id_from_raw(
-                    self.tag,
-                    SealedValueSlot(self.slot),
-                )
+                <$result as IntegerShapeProjection>::result_id(self.tag, SealedValueSlot(self.slot))
             }
         }
 
         impl<'ctx, $marker: $shape, B: ModuleBrand> ViewIn<'ctx, B> for $id<$marker, B> {
             type View<C: Capability> = $view<'ctx, $marker, B, C>;
-
-            #[inline]
-            fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-                Self::from_raw(tag, slot.0)
-            }
 
             #[inline]
             fn resolve_checked<C: Capability>(
@@ -829,11 +812,6 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for IntValueId<W,
     type View<C: Capability> = IntValue<'ctx, W, B, C>;
 
     #[inline]
-    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-        Self::from_raw(tag, slot.0)
-    }
-
-    #[inline]
     fn resolve_checked<C: Capability>(
         self,
         module: ModuleRef<'ctx, B, C>,
@@ -856,11 +834,6 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for IntValueId<W,
 impl<K: FloatKind, B: ModuleBrand> sealed::Sealed<B> for FloatValueId<K, B> {}
 impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FloatValueId<K, B> {
     type View<C: Capability> = FloatValue<'ctx, K, B, C>;
-
-    #[inline]
-    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-        Self::from_raw(tag, slot.0)
-    }
 
     #[inline]
     fn resolve_checked<C: Capability>(
@@ -893,11 +866,6 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PointerValue
     type View<C: Capability> = PointerValue<'ctx, A, B, C>;
 
     #[inline]
-    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-        Self::from_raw(tag, slot.0)
-    }
-
-    #[inline]
     fn resolve_checked<C: Capability>(
         self,
         module: ModuleRef<'ctx, B, C>,
@@ -924,11 +892,6 @@ impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PointerValue
 impl<R: ReturnMarker, B: ModuleBrand> sealed::Sealed<B> for FunctionId<R, B> {}
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FunctionId<R, B> {
     type View<C: Capability> = FunctionValue<'ctx, R, B, C>;
-
-    #[inline]
-    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-        Self::from_raw(tag, slot.0)
-    }
 
     #[inline]
     fn resolve_checked<C: Capability>(
@@ -973,11 +936,6 @@ macro_rules! impl_view_in_for_typed_function_id {
             B: ModuleBrand + 'ctx,
         {
             type View<C: Capability> = $facade<'ctx, Ret, Params, B, C>;
-
-            #[inline]
-            fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-                Self::from_raw(tag, slot.0)
-            }
 
             #[inline]
             fn resolve_checked<C: Capability>(
@@ -1025,11 +983,6 @@ macro_rules! impl_view_in_for_global_id {
             type View<C: Capability> = $handle<'ctx, B, C>;
 
             #[inline]
-            fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-                Self::from_raw(tag, slot.0)
-            }
-
-            #[inline]
             fn resolve_checked<C: Capability>(
                 self,
                 module: ModuleRef<'ctx, B, C>,
@@ -1059,11 +1012,6 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx, Params: BlockParams> ViewIn<'
     for BlockId<R, B, Params>
 {
     type View<C: Capability> = BasicBlockLabel<'ctx, R, B, Params, C>;
-
-    #[inline]
-    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-        Self::from_raw(tag, slot.0)
-    }
 
     #[inline]
     fn resolve_checked<C: Capability>(
@@ -1108,11 +1056,6 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for CallInstI
     type View<C: Capability> = CallInst<'ctx, R, B, C>;
 
     #[inline]
-    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-        Self::from_raw(tag, slot.0)
-    }
-
-    #[inline]
     fn resolve_checked<C: Capability>(
         self,
         module: ModuleRef<'ctx, B, C>,
@@ -1129,11 +1072,6 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for CallInstI
 impl<Ret: FunctionReturn, B: ModuleBrand> sealed::Sealed<B> for TypedCallInstId<Ret, B> {}
 impl<'ctx, Ret: FunctionReturn, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for TypedCallInstId<Ret, B> {
     type View<C: Capability> = TypedCallInst<'ctx, Ret, B, C>;
-
-    #[inline]
-    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-        Self::from_raw(tag, slot.0)
-    }
 
     #[inline]
     fn resolve_checked<C: Capability>(
@@ -1154,11 +1092,6 @@ impl<'ctx, Ret: FunctionReturn, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for Typed
 impl<R: ReturnMarker, B: ModuleBrand> sealed::Sealed<B> for IntrinsicInstId<R, B> {}
 impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for IntrinsicInstId<R, B> {
     type View<C: Capability> = IntrinsicInst<'ctx, R, B, C>;
-
-    #[inline]
-    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-        Self::from_raw(tag, slot.0)
-    }
 
     #[inline]
     fn resolve_checked<C: Capability>(
@@ -1184,11 +1117,6 @@ macro_rules! impl_view_in_for_instruction_id {
         impl<B: ModuleBrand> sealed::Sealed<B> for $name<B> {}
         impl<'ctx, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for $name<B> {
             type View<C: Capability> = $handle<'ctx, B, C>;
-
-            #[inline]
-            fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-                Self::from_raw(tag, slot.0)
-            }
 
             #[inline]
             fn resolve_checked<C: Capability>(
@@ -1242,11 +1170,6 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PhiInstId<W, 
     type View<C: Capability> = PhiInst<'ctx, W, B, C>;
 
     #[inline]
-    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-        Self::from_raw(tag, slot.0)
-    }
-
-    #[inline]
     fn resolve_checked<C: Capability>(
         self,
         module: ModuleRef<'ctx, B, C>,
@@ -1266,11 +1189,6 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PhiInstId<W, 
 impl<K: FloatKind, B: ModuleBrand> sealed::Sealed<B> for FpPhiInstId<K, B> {}
 impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FpPhiInstId<K, B> {
     type View<C: Capability> = FpPhiInst<'ctx, K, B, C>;
-
-    #[inline]
-    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-        Self::from_raw(tag, slot.0)
-    }
 
     #[inline]
     fn resolve_checked<C: Capability>(
@@ -1298,11 +1216,6 @@ impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for FpPhiInstId<
 impl<A: AddrSpace, B: ModuleBrand> sealed::Sealed<B> for PointerPhiInstId<A, B> {}
 impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> ViewIn<'ctx, B> for PointerPhiInstId<A, B> {
     type View<C: Capability> = PointerPhiInst<'ctx, A, B, C>;
-
-    #[inline]
-    fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
-        Self::from_raw(tag, slot.0)
-    }
 
     #[inline]
     fn resolve_checked<C: Capability>(

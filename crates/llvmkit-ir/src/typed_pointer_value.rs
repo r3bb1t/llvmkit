@@ -1,26 +1,25 @@
-//! Rust-side static pointee overlay on opaque pointers.
-//!
-//! [`TypedPointerValue`] wraps a plain [`PointerValue`] and remembers a
-//! pointee schema `T: IrField` at the type level. It is compile-time
-//! bookkeeping only: the wrapped value's IR type is a plain opaque
-//! pointer and printed IR is byte-identical to the erased path.
-//! Unrelated to [`crate::TypedPointerType`], which is the IR-level
-//! (GPU-only) typed-pointer *type* and prints differently.
+//! Admitted Rust access schemas over LLVM opaque pointers.
 
+use core::any::TypeId;
 use core::fmt;
-use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 
-use super::value::into_pointer_value_sealed::Sealed;
 use crate::addr_space::{AddrSpace, SpaceDyn};
 use crate::capability::{Capability, CapabilityOf, Mutable};
-use crate::error::IrResult;
-use crate::module::{ModuleBrand, ModuleRef};
+use crate::dynamic_pointer_value::{DynamicPointerValue, DynamicPointerValueId};
+use crate::module::{Invariant, ModuleBrand, ModuleRef};
 use crate::struct_schema::IrField;
+use crate::r#type::{Type, TypeSlot, TypeSlotAccess};
 use crate::value::{IntoPointerValue, PointerValue, Value};
+use crate::value_id::{PointerValueId, ViewIn};
+use crate::{Branded, CrateOnly, IrResult};
 
-/// Opaque `ptr` value plus a phantom pointee schema `T`, in the address space
-/// its marker `A` names.
+/// A scalar opaque pointer with an admitted access schema. The LLVM pointer
+/// type carries the address space and the schema carries the type of the
+/// selected access. Admission does not prove dereferenceability, bounds,
+/// lifetime, or memory safety.
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TypedPointerValue<
     'ctx,
     T: IrField,
@@ -29,20 +28,8 @@ pub struct TypedPointerValue<
     C: Capability = Mutable,
 > {
     ptr: PointerValue<'ctx, A, B, C>,
-    _pointee: PhantomData<fn() -> T>,
-}
-
-impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> Clone
-    for TypedPointerValue<'ctx, T, A, B, C>
-{
-    #[inline]
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> Copy
-    for TypedPointerValue<'ctx, T, A, B, C>
-{
+    access: TypeSlot,
+    schema: Invariant<T>,
 }
 
 impl<T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> CapabilityOf
@@ -51,115 +38,241 @@ impl<T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> CapabilityOf
     type Capability = C;
 }
 
-impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> fmt::Display
-    for TypedPointerValue<'ctx, T, A, B, C>
-{
-    /// Print the operand form `ptr <ref>`. The pointee schema `T` is
-    /// compile-time-only bookkeeping and does not appear in the output, so
-    /// this is byte-identical to what the erased
-    /// [`PointerValue`] / [`Value`] handles print.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.ptr, f)
-    }
-}
-
-impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> PartialEq
-    for TypedPointerValue<'ctx, T, A, B, C>
-{
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.ptr == other.ptr
-    }
-}
-
-impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> Eq
-    for TypedPointerValue<'ctx, T, A, B, C>
-{
-}
-
-impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> Hash
-    for TypedPointerValue<'ctx, T, A, B, C>
-{
-    #[inline]
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.ptr.hash(state);
-    }
-}
-
-impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> fmt::Debug
-    for TypedPointerValue<'ctx, T, A, B, C>
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TypedPointerValue")
-            .field("ptr", &self.ptr)
-            .finish()
-    }
-}
-
-impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability>
+impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability>
     TypedPointerValue<'ctx, T, A, B, C>
 {
+    /// The caller has admitted the layout for T in the pointer's owner.
     #[inline]
-    pub(crate) fn from_pointer(ptr: PointerValue<'ctx, A, B, C>) -> Self {
+    pub(crate) fn new_admitted(ptr: PointerValue<'ctx, A, B, C>, access: Type<'ctx, B, C>) -> Self {
         Self {
             ptr,
-            _pointee: PhantomData,
+            access: access.slot_trusting_same_module(),
+            schema: PhantomData,
         }
     }
 
-    /// Erase the pointee schema (D3 opt-out), keeping the address space.
+    /// The exact LLVM type of the admitted access.
+    #[inline]
+    pub fn access_type(self) -> Type<'ctx, B, C> {
+        Type::new(self.access, self.ptr.as_erased().module)
+    }
+
+    /// Retain the schema and pointer identity across observation scopes.
+    #[inline]
+    pub fn id(self) -> TypedPointerValueId<T, A, B> {
+        TypedPointerValueId {
+            ptr: self.ptr.id(),
+            access: self.access,
+            schema: PhantomData,
+        }
+    }
+
+    /// Erase the access schema while retaining the scalar address space.
     #[inline]
     pub fn as_pointer_value(self) -> PointerValue<'ctx, A, B, C> {
         self.ptr
     }
 
-    /// Erase the address-space marker, keeping the pointee schema. Never
-    /// implicit (the no-silent-erasure rule).
+    /// Erase the static address-space marker while retaining the access schema.
     #[inline]
     pub fn as_dyn(self) -> TypedPointerValue<'ctx, T, SpaceDyn, B, C> {
-        TypedPointerValue::from_pointer(self.ptr.as_dyn())
+        TypedPointerValue::new_admitted(self.ptr.as_dyn(), self.access_type())
     }
 
-    /// Widen to the erased [`Value`] handle, at the same capability.
+    /// Widen the schema marker while retaining the exact type and declaration.
+    #[inline]
+    pub fn widen_schema(self) -> DynamicPointerValue<'ctx, A, B, C> {
+        DynamicPointerValue::new_admitted(self.ptr, self.access_type(), Some(TypeId::of::<T>()))
+    }
+
+    /// Erase the access schema and all static pointer markers.
     #[inline]
     pub fn as_erased(self) -> Value<'ctx, B, C> {
         self.ptr.as_erased()
     }
 }
 
-impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> Sealed
-    for TypedPointerValue<'ctx, T, A, B, C>
+impl<T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> fmt::Display
+    for TypedPointerValue<'_, T, A, B, C>
 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.ptr, f)
+    }
 }
 
-impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> IntoPointerValue<'ctx, B>
+/// A persistent scalar pointer identity with its admitted access type and
+/// nominal schema. Resolving admits owner and liveness and acquires the
+/// observing module's capability. It does not establish insertion-point
+/// availability.
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TypedPointerValueId<T: IrField, A: AddrSpace, B: ModuleBrand> {
+    ptr: PointerValueId<A, B>,
+    access: TypeSlot,
+    schema: Invariant<T>,
+}
+
+impl<T: IrField, A: AddrSpace, B: ModuleBrand> TypedPointerValueId<T, A, B> {
+    /// Widen the schema marker and record the declaration with the type.
+    #[inline]
+    pub fn widen_schema(self) -> DynamicPointerValueId<A, B> {
+        DynamicPointerValueId::new_admitted(self.ptr, self.access, Some(TypeId::of::<T>()))
+    }
+
+    /// Discard the access schema, preserving the pointer's address space.
+    #[inline]
+    pub fn as_pointer_id(self) -> PointerValueId<A, B> {
+        self.ptr
+    }
+
+    /// Erase the address-space marker, retaining the access schema.
+    #[inline]
+    pub fn as_dyn(self) -> TypedPointerValueId<T, SpaceDyn, B> {
+        TypedPointerValueId {
+            ptr: self.ptr.as_dyn(),
+            access: self.access,
+            schema: PhantomData,
+        }
+    }
+}
+
+impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand> ViewIn<'ctx, B>
+    for TypedPointerValueId<T, A, B>
+{
+    type View<C: Capability> = TypedPointerValue<'ctx, T, A, B, C>;
+
+    #[inline]
+    fn resolve_checked<C: Capability>(
+        self,
+        owner: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
+        let ptr = self.ptr.resolve_checked(owner)?;
+        Ok(TypedPointerValue::new_admitted(
+            ptr,
+            Type::new(self.access, owner),
+        ))
+    }
+}
+
+/// A caller-selected pointee interpretation. Consuming this as a typed
+/// construction input must admit the schema in the receiving owner.
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy)]
+pub struct PointeeAssertion<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability = Mutable>
+{
+    ptr: PointerValue<'ctx, A, B, C>,
+    schema: Invariant<T>,
+}
+
+impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability>
+    PointeeAssertion<'ctx, T, A, B, C>
+{
+    /// Discard the assertion and return the original pointer.
+    #[inline]
+    pub fn as_pointer_value(self) -> PointerValue<'ctx, A, B, C> {
+        self.ptr
+    }
+}
+
+impl<'ctx, A: AddrSpace, B: ModuleBrand, C: Capability> PointerValue<'ctx, A, B, C> {
+    /// Select a schema for an opaque-pointer access. This records the caller's
+    /// interpretation without checking the pointee or admitting the layout.
+    #[inline]
+    pub fn with_pointee<T: IrField>(self) -> PointeeAssertion<'ctx, T, A, B, C> {
+        PointeeAssertion {
+            ptr: self,
+            schema: PhantomData,
+        }
+    }
+}
+
+mod sealed {
+    pub trait AccessInput {}
+}
+
+/// An input to schema-sensitive builders. A schema-bearing address or ID
+/// carries its exact admitted access type. An explicit pointee assertion
+/// requests layout admission as part of the operation.
+pub trait IntoAccessPointer<'ctx, T: IrField, B: ModuleBrand>: sealed::AccessInput {
+    type Space: AddrSpace;
+
+    #[doc(hidden)]
+    fn admit_pointer(
+        self,
+        owner: ModuleRef<'ctx, B>,
+        proof: CrateOnly,
+    ) -> IrResult<AccessPointerInput<'ctx, Self::Space, B>>;
+}
+
+#[doc(hidden)]
+pub struct AccessPointerInput<'ctx, A: AddrSpace, B: ModuleBrand> {
+    pub(crate) ptr: PointerValue<'ctx, A, B>,
+    pub(crate) access: Option<Type<'ctx, B>>,
+}
+
+impl<T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> sealed::AccessInput
+    for TypedPointerValue<'_, T, A, B, C>
+{
+}
+impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> IntoAccessPointer<'ctx, T, B>
     for TypedPointerValue<'ctx, T, A, B, C>
 {
     type Space = A;
 
     #[inline]
-    fn into_pointer_value<ModuleCapability: Capability>(
+    fn admit_pointer(
         self,
-        module: ModuleRef<'ctx, B, ModuleCapability>,
-    ) -> IrResult<PointerValue<'ctx, A, B, ModuleCapability>> {
-        self.ptr.into_pointer_value(module)
+        owner: ModuleRef<'ctx, B>,
+        _: CrateOnly,
+    ) -> IrResult<AccessPointerInput<'ctx, A, B>> {
+        Ok(AccessPointerInput {
+            ptr: self.ptr.into_pointer_value(owner)?,
+            access: Some(Type::new(self.access, owner)),
+        })
     }
 }
 
-impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx, C: Capability> PointerValue<'ctx, A, B, C> {
-    /// Attach a pointee schema, keeping the address space. This is an
-    /// *assertion*, not a checked conversion -- opaque pointers carry nothing
-    /// to check against. A mis-assertion is exactly as unchecked as passing
-    /// the wrong type to `load(ty, ptr, ..)` today: the emitted IR reads a
-    /// different type than the slot was written with, which is *legal*
-    /// IR under opaque pointers -- neither llvmkit's verifier nor
-    /// upstream's can see through a `ptr`, so nothing downstream flags
-    /// it. What the assertion can never do is make the Rust side
-    /// memory-unsafe (D10): the cost of a wrong pointee is wrong IR
-    /// semantics, observable in the printed module, not UB in your
-    /// compiler.
+impl<T: IrField, A: AddrSpace, B: ModuleBrand> sealed::AccessInput
+    for TypedPointerValueId<T, A, B>
+{
+}
+impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand> IntoAccessPointer<'ctx, T, B>
+    for TypedPointerValueId<T, A, B>
+{
+    type Space = A;
+
     #[inline]
-    pub fn with_pointee<T: IrField>(self) -> TypedPointerValue<'ctx, T, A, B, C> {
-        TypedPointerValue::from_pointer(self)
+    fn admit_pointer(
+        self,
+        owner: ModuleRef<'ctx, B>,
+        _: CrateOnly,
+    ) -> IrResult<AccessPointerInput<'ctx, A, B>> {
+        let address = self.resolve_checked(owner)?;
+        Ok(AccessPointerInput {
+            ptr: address.ptr,
+            access: Some(address.access_type()),
+        })
+    }
+}
+
+impl<T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> sealed::AccessInput
+    for PointeeAssertion<'_, T, A, B, C>
+{
+}
+impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability> IntoAccessPointer<'ctx, T, B>
+    for PointeeAssertion<'ctx, T, A, B, C>
+{
+    type Space = A;
+
+    #[inline]
+    fn admit_pointer(
+        self,
+        owner: ModuleRef<'ctx, B>,
+        _: CrateOnly,
+    ) -> IrResult<AccessPointerInput<'ctx, A, B>> {
+        Ok(AccessPointerInput {
+            ptr: self.ptr.into_pointer_value(owner)?,
+            access: None,
+        })
     }
 }

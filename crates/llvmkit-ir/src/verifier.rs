@@ -3509,8 +3509,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // The index sequence must index into the source element type
         // (`Verifier::visitGetElementPtrInst` checks
         // `GetElementPtrInst::getIndexedType(SourceTy, Idxs)` is non-null).
-        let idx_ids: Vec<_> = g.indices.iter().map(|c| c.get()).collect();
-        if crate::constants::gep_indexed_type(self.module, g.source_ty, &idx_ids).is_none() {
+        let idx_ids = g.indices.iter().map(|cell| cell.get());
+        if crate::constants::gep_indexed_type(self.module, g.source_ty, idx_ids).is_none() {
             return Err(self.fail(
                 f,
                 bb,

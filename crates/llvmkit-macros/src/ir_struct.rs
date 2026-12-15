@@ -66,6 +66,7 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
 
     let value_ident = format_ident!("{}Value", ident);
     let build_trait = format_ident!("{}Build", ident);
+    let fields_ident = format_ident!("{}Fields", ident);
     let ir = config.crate_path;
     let llvm_name = config.llvm_name;
     let packed = config.packed;
@@ -77,6 +78,31 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
         )
     })?)
         .collect();
+    let uppercase_names: Vec<_> = field_idents
+        .iter()
+        .map(|field| field.unraw().to_string().to_ascii_uppercase())
+        .collect();
+    let selectors = field_idents.iter().zip(&uppercase_names).zip(&indices).map(
+        |((field, uppercase), index)| {
+            // If uppercasing would conflate two fields, retain the original
+            // spelling for those fields.
+            let name = if uppercase_names
+                .iter()
+                .filter(|name| *name == uppercase)
+                .count()
+                == 1
+            {
+                format_ident!("{uppercase}", span = field.span())
+            } else {
+                field.clone()
+            };
+            let doc = format!("Select the `{}` field.", field.unraw());
+            quote! {
+                #[doc = #doc]
+                #vis const #name: #ir::FieldSelector<#ident, #index> = #ir::FieldSelector::at();
+            }
+        },
+    );
     // The generated items' generic parameters, and the capability one below.
     // `mixed_site` is hygienic for locals, not for type parameters, so the
     // reserved names do the work: a field whose type is spelled `B` or `Name` is
@@ -231,6 +257,16 @@ fn expand(input: DeriveInput) -> Result<TokenStream2> {
         .collect();
 
     Ok(quote! {
+        /// Structural field selectors for this schema. Constants use
+        /// uppercase field names, retaining the original Rust names if
+        /// uppercasing would cause a collision.
+        #vis enum #fields_ident {}
+
+        #[allow(non_upper_case_globals)]
+        impl #fields_ident {
+            #(#selectors)*
+        }
+
         /// The value of a struct of this schema, at the capability of the
         /// struct value it wraps (D8). It holds an llvmkit-checked
         /// `SchemaValue`, so it is valid for the schema by construction.

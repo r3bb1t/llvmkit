@@ -124,14 +124,14 @@ use super::pass_context::Globals;
 use super::phi_check::valid_phi_result_type;
 use super::struct_body_state::StructBodyDyn;
 use super::struct_schema::{
-    FieldArg, FieldLayout, FieldOf, IntoIrField, IrField, SchemaValue, StructFieldAt, StructOf,
-    StructSchema,
+    FieldArg, FieldLayout, FieldOf, FieldSelector, IntoIrField, IrField, SchemaValue,
+    StructFieldAt, StructOf, StructSchema,
 };
 use super::sync_scope::SyncScope;
 use super::term_open_state::Closed;
 use super::r#type::TypeSlotAccess;
 use super::r#type::{ElementCount, IrType, MAX_INT_BITS, MIN_INT_BITS, Type, TypeData, TypeSlot};
-use super::typed_pointer_value::TypedPointerValue;
+use super::typed_pointer_value::{IntoAccessPointer, TypedPointerValue};
 use super::value::{
     ArrayValue, FloatValue, IntValue, IntoErasedValue, IntoPointerValue, IsValue, PointerValue,
     StructValue, Value, ValueKindData, ValueSlot, ValueSlotAccess, ValueUse, VectorValue,
@@ -143,6 +143,7 @@ use super::value_id::{
 };
 use super::value_symbol_table::PreparedLocalName;
 use super::vec_len::{LenDyn, StaticVecLen, VecLen};
+use super::{DynamicAccessValue, DynamicPointerValue};
 use crate::support::alignment::{Align, MaybeAlign};
 use crate::support::atomic_ordering::AtomicOrdering;
 
@@ -2089,13 +2090,17 @@ where
     /// IRBuilderBase::CreateGEP asks its folder before inserting. When
     /// emission is certain, even a reentrant name conversion must finish
     /// before the source type and instruction share a preflight. Otherwise
-    /// source registration is a separate completed edit. A custom folder
-    /// can decline or fail after observing that type.
+    /// source registration is a separate completed edit. A possible fold
+    /// defers name conversion until the folder requests an instruction.
     fn gep_source_type<'name, T: IrField, Name: AsRef<str>>(
         &self,
+        admitted: Option<Type<'ctx, B>>,
         operands: &[Value<'ctx, B>],
         name: &'name Name,
     ) -> IrResult<(Type<'ctx, B>, GepResultName<'name, Name>)> {
+        if let Some(ty) = admitted {
+            return Ok((ty, GepResultName::Deferred(name)));
+        }
         if F::requires_gep_instruction(operands, CrateOnly(()))
             || !self.fold_operands_resolved(operands.iter().copied())
         {
@@ -6064,6 +6069,7 @@ where
             AllocaFlags::none(),
             name,
         )
+        .map(PointerValue::id)
     }
 
     /// Produce `alloca <ty>`. Mirrors `IRBuilder::CreateAlloca`.
@@ -6086,6 +6092,7 @@ where
             AllocaFlags::none(),
             name,
         )
+        .map(PointerValue::id)
     }
 
     /// Produce `alloca <ty>, <size-ty> <num_elements>`. Mirrors
@@ -6111,6 +6118,7 @@ where
             AllocaFlags::none(),
             name,
         )
+        .map(PointerValue::id)
     }
 
     /// Produce `alloca <ty>, <size-ty> <num_elements>, align <N>`. The
@@ -6137,6 +6145,7 @@ where
             AllocaFlags::none(),
             name,
         )
+        .map(PointerValue::id)
     }
 
     /// Produce `alloca <ty>, align <N>`. Mirrors
@@ -6160,6 +6169,7 @@ where
             AllocaFlags::none(),
             name,
         )
+        .map(PointerValue::id)
     }
 
     /// The alloca's result pointer type `ptr_ty` names its address space; the
@@ -6173,7 +6183,7 @@ where
         ptr_ty: PointerType<'ctx, A, B>,
         flags: AllocaFlags,
         name: N,
-    ) -> IrResult<PointerValueId<A, B>>
+    ) -> IrResult<PointerValue<'ctx, A, B>>
     where
         N: AsRef<str>,
     {
@@ -6188,9 +6198,7 @@ where
         };
         let payload =
             AllocaInstData::new_with_flags(allocated_ty, num_elements, align, addr_space, flags);
-        Ok(self
-            .append_ptr(ptr_ty, InstructionKindData::Alloca(payload), name)?
-            .id())
+        self.append_ptr(ptr_ty, InstructionKindData::Alloca(payload), name)
     }
 
     /// Builder-pattern `alloca` construction: array size, alignment,
@@ -6244,9 +6252,8 @@ where
         }
     }
 
-    /// `alloca` for schema `T`, returning a pointee-typed pointer. The
-    /// pointee schema `T` is Rust-side bookkeeping only -- the emitted
-    /// IR is identical to [`Self::alloca`] with `T::ir_type`.
+    /// `alloca` for schema `T`, preserving the admitted access type. The
+    /// emitted IR is identical to [`Self::alloca`] with the layout of `T`.
     /// Mirrors `IRBuilder::CreateAlloca` + the Rust-side
     /// [`TypedPointerValue`] overlay. The pointer is [`SpaceDyn`](crate::SpaceDyn),
     /// as [`Self::alloca`]'s is: the DataLayout's alloca address space is
@@ -6261,8 +6268,15 @@ where
     {
         let name = name.as_ref();
         let ty = self.memory_instruction_type::<T>(name)?;
-        let ptr = self.resolve(self.alloca(ty, name)?)?;
-        Ok(ptr.with_pointee::<T>())
+        let ptr = self.alloca_inner(
+            ty.slot_trusting_same_module(),
+            None,
+            MaybeAlign::NONE,
+            self.mutable_ref().ptr_type(self.alloca_addr_space()),
+            AllocaFlags::none(),
+            name,
+        )?;
+        Ok(TypedPointerValue::new_admitted(ptr, ty))
     }
 
     /// Erased load: `load <ty>, ptr <ptr>`. Result type is whatever
@@ -6487,7 +6501,7 @@ where
     /// [`TypedPointerValue`] overlay.
     pub fn typed_load<T, A, Name>(
         &self,
-        ptr: TypedPointerValue<'ctx, T, A, B>,
+        ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>,
         name: Name,
     ) -> IrResult<T::Value<'ctx, B, Mutable>>
     where
@@ -6495,22 +6509,13 @@ where
         A: crate::AddrSpace,
         Name: AsRef<str>,
     {
-        // Lifted first: a refused pointer mints no part of `T`.
-        let ptr = ptr.into_pointer_value(self.mutable_ref())?;
-        let name = name.as_ref();
-        let ty = self.memory_instruction_type::<T>(name)?;
-        let raw = self.resolve(self.load(ty, ptr, name)?)?;
-        // A load's result has the type it loads: the layout's.
-        Ok(T::wrap(<T::Layout as FieldLayout>::value_of(
-            raw,
-            CrateOnly(()),
-        )))
+        self.load_field(ptr, MaybeAlign::NONE, name)
     }
 
     /// Same as [`Self::typed_load`] plus an explicit alignment.
     pub fn typed_load_with_align<T, A, Name>(
         &self,
-        ptr: TypedPointerValue<'ctx, T, A, B>,
+        ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>,
         align: Align,
         name: Name,
     ) -> IrResult<T::Value<'ctx, B, Mutable>>
@@ -6519,16 +6524,77 @@ where
         A: crate::AddrSpace,
         Name: AsRef<str>,
     {
-        // Lifted first: a refused pointer mints no part of `T`.
-        let ptr = ptr.into_pointer_value(self.mutable_ref())?;
+        self.load_field(ptr, MaybeAlign::new(align), name)
+    }
+
+    fn load_field<T: IrField, A: crate::AddrSpace>(
+        &self,
+        ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>,
+        align: MaybeAlign,
+        name: impl AsRef<str>,
+    ) -> IrResult<T::Value<'ctx, B, Mutable>> {
+        let address = ptr.admit_pointer(self.mutable_ref(), CrateOnly(()))?;
         let name = name.as_ref();
-        let ty = self.memory_instruction_type::<T>(name)?;
-        let raw = self.resolve(self.load_with_align(ty, ptr, align, name)?)?;
-        // A load's result has the type it loads: the layout's.
+        let ty = match address.access {
+            Some(ty) => ty,
+            None => self.memory_instruction_type::<T>(name)?,
+        };
+        let raw = self
+            .plain_load(
+                ty.slot_trusting_same_module(),
+                address.ptr.slot_trusting_same_module(),
+                align,
+                name,
+            )?
+            .to_erased();
         Ok(T::wrap(<T::Layout as FieldLayout>::value_of(
             raw,
             CrateOnly(()),
         )))
+    }
+
+    /// Load from a scalar address with an admitted exact dynamic schema.
+    /// The access type and any nominal interpretation survive on the result.
+    pub fn load_dynamic_access<A: crate::AddrSpace>(
+        &self,
+        address: DynamicPointerValue<'ctx, A, B, impl Capability>,
+        name: impl AsRef<str>,
+    ) -> IrResult<DynamicAccessValue<'ctx, B>> {
+        let ptr = address
+            .erase_schema()
+            .into_pointer_value(self.mutable_ref())?;
+        let raw = self
+            .plain_load(
+                address.access_type().slot_trusting_same_module(),
+                ptr.slot_trusting_same_module(),
+                MaybeAlign::NONE,
+                name,
+            )?
+            .to_erased();
+        Ok(DynamicAccessValue::new_admitted(
+            raw,
+            address.nominal_schema(),
+        ))
+    }
+
+    fn plain_load(
+        &self,
+        ty: TypeSlot,
+        ptr: ValueSlot,
+        align: MaybeAlign,
+        name: impl AsRef<str>,
+    ) -> IrResult<Instruction<'ctx, Attached, B>> {
+        self.load_inner(
+            LoadInstData::new(
+                ty,
+                ptr,
+                align,
+                false,
+                AtomicOrdering::NotAtomic,
+                SyncScope::System,
+            ),
+            name,
+        )
     }
 
     /// Append a load of a type the caller has not proven sized. An omitted
@@ -6694,7 +6760,7 @@ where
     pub fn typed_store<T, A, V>(
         &self,
         value: V,
-        ptr: TypedPointerValue<'ctx, T, A, B>,
+        ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>,
     ) -> IrResult<StoreInst<'ctx, B>>
     where
         T: IrField,
@@ -6708,7 +6774,7 @@ where
     pub fn typed_store_with_align<T, A, V>(
         &self,
         value: V,
-        ptr: TypedPointerValue<'ctx, T, A, B>,
+        ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>,
         align: Align,
     ) -> IrResult<StoreInst<'ctx, B>>
     where
@@ -6722,16 +6788,61 @@ where
     fn store_field<T: IrField, A: crate::AddrSpace>(
         &self,
         value: impl IntoIrField<'ctx, T, B>,
-        ptr: TypedPointerValue<'ctx, T, A, B>,
+        ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>,
         align: MaybeAlign,
     ) -> IrResult<StoreInst<'ctx, B>> {
+        let address = ptr.admit_pointer(self.mutable_ref(), CrateOnly(()))?;
         let value = value.into_ir_field(self.mutable_ref())?;
-        let ptr = ptr.as_pointer_value().slot_in(self.module.id())?;
-        let value = self.admit_field_operand::<T::Layout>(value)?;
+        let value = if let Some(expected) = address.access {
+            self.admit_access_value(value, expected)?
+        } else {
+            self.admit_field_operand::<T::Layout>(value)?
+        };
         let payload = self.store_payload_lifted(
             value,
-            ptr,
+            address.ptr.slot_trusting_same_module(),
             align,
+            false,
+            AtomicOrdering::NotAtomic,
+            SyncScope::System,
+        )?;
+        self.store_inner(payload)
+    }
+
+    fn admit_access_value(
+        &self,
+        value: Value<'ctx, B, impl Capability>,
+        expected: Type<'ctx, B>,
+    ) -> IrResult<Value<'ctx, B>> {
+        let admitted = value.admitted_at(self.mutable_ref())?;
+        let got = admitted.ty();
+        if got != expected {
+            return Err(IrError::TypeIdentityMismatch {
+                expected: expected.rendered(),
+                got: got.rendered(),
+            });
+        }
+        Ok(admitted)
+    }
+
+    /// Store a dynamic value through an admitted scalar address. The exact
+    /// LLVM type and preserved nominal interpretation must agree.
+    pub fn store_dynamic_access<A: crate::AddrSpace>(
+        &self,
+        value: DynamicAccessValue<'ctx, B, impl Capability>,
+        address: DynamicPointerValue<'ctx, A, B, impl Capability>,
+    ) -> IrResult<StoreInst<'ctx, B>> {
+        let owner = self.mutable_ref();
+        let ptr = address.erase_schema().into_pointer_value(owner)?;
+        let expected = Type::new(address.access_type().slot_trusting_same_module(), owner);
+        let stored = self.admit_access_value(value.as_erased(), expected)?;
+        if value.nominal_schema() != address.nominal_schema() {
+            return Err(BuilderError::AccessSchemaMismatch.into());
+        }
+        let payload = self.store_payload_lifted(
+            stored,
+            ptr.slot_trusting_same_module(),
+            MaybeAlign::NONE,
             false,
             AtomicOrdering::NotAtomic,
             SyncScope::System,
@@ -7643,14 +7754,14 @@ where
         )
     }
 
-    /// `getelementptr inbounds %S, ptr %p, i32 0, i32 I` with the field
-    /// type projected at compile time from the [`StructSchema`]. An
-    /// out-of-range `I` fails to compile (no [`StructFieldAt<I>`] impl).
-    /// Mirrors `IRBuilder::CreateStructGEP` + the Rust-side
-    /// [`TypedPointerValue`] overlay.
+    /// Emit a GEP for a selected field. The selector establishes the
+    /// ordinal and field schema. The emitted GEP has no no-wrap flags.
+    /// Schema-preserving folds use llvmkit's sealed [`TrustedFolder`]
+    /// contract. Use [`Self::gep_with_flags`] for a custom raw-pointer fold.
     pub fn field_gep<Schema, A, const I: u32, Name>(
         &self,
-        ptr: TypedPointerValue<'ctx, Schema, A, B>,
+        ptr: impl IntoAccessPointer<'ctx, Schema, B, Space = A>,
+        field: FieldSelector<Schema, I>,
         name: Name,
     ) -> IrResult<TypedPointerValue<'ctx, FieldOf<Schema, I>, A, B>>
     where
@@ -7658,22 +7769,52 @@ where
         A: crate::AddrSpace,
         Schema::Fields: StructFieldAt<I>,
         Name: AsRef<str>,
+        F: TrustedFolder<'ctx, B>,
     {
-        // Lifted first: a refused pointer mints no part of `Schema`.
-        let ptr = ptr.into_pointer_value(self.mutable_ref())?;
-        let (source, name) = self.gep_source_type::<Schema, _>(&[ptr.as_erased()], &name)?;
-        let struct_ty = StructType::new(source.slot_trusting_same_module(), self.mutable_ref());
-        let raw = self.resolve(self.struct_gep(struct_ty, ptr, I, name)?)?;
-        Ok(raw.with_pointee::<FieldOf<Schema, I>>())
+        self.field_gep_with_flags(ptr, field, GepNoWrapFlags::empty(), name)
     }
 
-    /// `getelementptr T, ptr %p, <idx>` -- element-stride arithmetic;
-    /// the pointee schema is preserved. Mirrors the 1-index
-    /// `IRBuilder::CreateGEP` + the Rust-side [`TypedPointerValue`]
-    /// overlay.
+    /// Emit a GEP for a selected field with the caller's no-wrap promises.
+    pub fn field_gep_with_flags<Schema, A, const I: u32, Name>(
+        &self,
+        ptr: impl IntoAccessPointer<'ctx, Schema, B, Space = A>,
+        field: FieldSelector<Schema, I>,
+        flags: GepNoWrapFlags,
+        name: Name,
+    ) -> IrResult<TypedPointerValue<'ctx, FieldOf<Schema, I>, A, B>>
+    where
+        Schema: StructSchema,
+        A: crate::AddrSpace,
+        Schema::Fields: StructFieldAt<I>,
+        Name: AsRef<str>,
+        F: TrustedFolder<'ctx, B>,
+    {
+        let address = ptr.admit_pointer(self.mutable_ref(), CrateOnly(()))?;
+        let (source, name) =
+            self.gep_source_type::<Schema, _>(address.access, &[address.ptr.as_erased()], &name)?;
+        let structure = StructType::<crate::BodySet, B>::new(
+            source.slot_trusting_same_module(),
+            self.mutable_ref(),
+        );
+        // Schema registration fixed this body and the selector proves its
+        // ordinal is present. Neither depends on the base pointer's bits.
+        let index = field.index();
+        let access = structure
+            .field_type(index as usize)
+            .expect("an admitted schema contains its selected field");
+        let i32_ty = self.mutable_ref().i32_type();
+        let indices = [
+            i32_ty.const_zero().as_erased(),
+            i32_ty.const_int(index.cast_signed()).as_erased(),
+        ];
+        let ptr = self.emit_scalar_gep(source, address.ptr, &indices, flags, name)?;
+        Ok(TypedPointerValue::new_admitted(ptr, access))
+    }
+
+    /// Emit a sequential GEP that preserves the access schema.
     pub fn element_gep<T, A, W, Idx, Name>(
         &self,
-        ptr: TypedPointerValue<'ctx, T, A, B>,
+        ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>,
         index: Idx,
         name: Name,
     ) -> IrResult<TypedPointerValue<'ctx, T, A, B>>
@@ -7683,23 +7824,15 @@ where
         W: IntWidth,
         Idx: IntoIntValue<'ctx, W, B>,
         Name: AsRef<str>,
+        F: TrustedFolder<'ctx, B>,
     {
-        // Lifted first: a refused operand mints no part of `T`.
-        let ptr = ptr.into_pointer_value(self.mutable_ref())?;
-        let idx_value = index.into_int_value(self.mutable_ref())?;
-        let (elem_ty, name) =
-            self.gep_source_type::<T, _>(&[ptr.as_erased(), idx_value.as_erased()], &name)?;
-        let raw =
-            self.resolve(self.gep(elem_ty, ptr, core::iter::once(idx_value.as_dyn()), name)?)?;
-        Ok(raw.with_pointee::<T>())
+        self.schema_element_gep(ptr, index, GepNoWrapFlags::empty(), name)
     }
 
-    /// `getelementptr inbounds T, ptr %p, <idx>`. Mirrors the 1-index
-    /// `IRBuilder::CreateInBoundsGEP` + the Rust-side
-    /// [`TypedPointerValue`] overlay.
+    /// Emit an `inbounds` sequential GEP that preserves the access schema.
     pub fn inbounds_element_gep<T, A, W, Idx, Name>(
         &self,
-        ptr: TypedPointerValue<'ctx, T, A, B>,
+        ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>,
         index: Idx,
         name: Name,
     ) -> IrResult<TypedPointerValue<'ctx, T, A, B>>
@@ -7709,19 +7842,27 @@ where
         W: IntWidth,
         Idx: IntoIntValue<'ctx, W, B>,
         Name: AsRef<str>,
+        F: TrustedFolder<'ctx, B>,
     {
-        // Lifted first: a refused operand mints no part of `T`.
-        let ptr = ptr.into_pointer_value(self.mutable_ref())?;
-        let idx_value = index.into_int_value(self.mutable_ref())?;
-        let (elem_ty, name) =
-            self.gep_source_type::<T, _>(&[ptr.as_erased(), idx_value.as_erased()], &name)?;
-        let raw = self.resolve(self.inbounds_gep(
-            elem_ty,
-            ptr,
-            core::iter::once(idx_value.as_dyn()),
-            name,
-        )?)?;
-        Ok(raw.with_pointee::<T>())
+        self.schema_element_gep(ptr, index, GepNoWrapFlags::inbounds(), name)
+    }
+
+    fn schema_element_gep<T: IrField, A: crate::AddrSpace, W: IntWidth>(
+        &self,
+        ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>,
+        index: impl IntoIntValue<'ctx, W, B>,
+        flags: GepNoWrapFlags,
+        name: impl AsRef<str>,
+    ) -> IrResult<TypedPointerValue<'ctx, T, A, B>>
+    where
+        F: TrustedFolder<'ctx, B>,
+    {
+        let address = ptr.admit_pointer(self.mutable_ref(), CrateOnly(()))?;
+        let index = index.into_int_value(self.mutable_ref())?.as_erased();
+        let (source, name) =
+            self.gep_source_type::<T, _>(address.access, &[address.ptr.as_erased(), index], &name)?;
+        let ptr = self.emit_scalar_gep(source, address.ptr, &[index], flags, name)?;
+        Ok(TypedPointerValue::new_admitted(ptr, source))
     }
 
     /// `getelementptr` with explicit [`crate::GepNoWrapFlags`]. Use this
@@ -7847,7 +7988,9 @@ where
         // `Check(ElTy, "Invalid indices for GEP pointer type!")` report it;
         // llvmkit has no null type to store, so the null is spelled as a
         // rejection here -- the same substitution `Self::gep_inner` makes.
-        if crate::constants::gep_indexed_type(self.module, source_ty_id, &index_ids).is_none() {
+        if crate::constants::gep_indexed_type(self.module, source_ty_id, index_ids.iter().copied())
+            .is_none()
+        {
             return Err(IrError::GepInvalidIndices);
         }
         // `Instruction(getGEPReturnType(Ptr, IdxList), GetElementPtr, ...)`.
@@ -7900,20 +8043,38 @@ where
         let source_ty = self.admit_type(source_ty)?;
         let source_ty_id = source_ty.slot_trusting_same_module();
         let p = ptr.into_pointer_value(self.mutable_ref())?;
-        let ptr_value = IsValue::as_erased(p);
-        let mut idx_ids = Vec::new();
         let mut idx_values = Vec::new();
         for index in indices {
             let iv = index.into_int_value(self.mutable_ref())?;
             idx_values.push(iv.as_erased());
-            idx_ids.push(iv.slot_trusting_same_module());
         }
         // Reject index sequences that do not index into the source element
         // type (`GetElementPtrInst::getIndexedType`) — the parser's
         // build-time gate mirroring upstream's parse-time rejection (D10).
-        if crate::constants::gep_indexed_type(self.module, source_ty_id, &idx_ids).is_none() {
+        if crate::constants::gep_indexed_type(
+            self.module,
+            source_ty_id,
+            idx_values
+                .iter()
+                .map(|index| index.slot_trusting_same_module()),
+        )
+        .is_none()
+        {
             return Err(IrError::GepInvalidIndices);
         }
+        self.emit_scalar_gep(source_ty, p, &idx_values, flags, name)
+            .map(PointerValue::id)
+    }
+
+    /// Publish or fold a structurally admitted scalar indexing operation.
+    fn emit_scalar_gep<A: crate::AddrSpace>(
+        &self,
+        source_ty: Type<'ctx, B>,
+        ptr: PointerValue<'ctx, A, B>,
+        indices: &[Value<'ctx, B>],
+        flags: GepNoWrapFlags,
+        name: impl AsRef<str>,
+    ) -> IrResult<PointerValue<'ctx, A, B>> {
         // `GetElementPtrInst::getGEPReturnType`'s scalar branch, `return Ty` --
         // the result type is exactly the base pointer's type, so it lives in
         // the SAME address space as `ptr`, not always address space 0. The
@@ -7921,30 +8082,30 @@ where
         // `IntoPointerValue` admits no `<N x ptr>` base and
         // `IntoIntValue<IntDyn>` no `<N x iM>` index. All three branches are
         // ported in `Self::gep_return_type`, which `Self::gep_erased` uses.
-        let result_ptr_ty = p.ty();
+        let ptr_value = ptr.as_erased();
+        let result_ptr_ty = ptr.ty();
         let result_ty = result_ptr_ty.as_type().slot_trusting_same_module();
-        if self
-            .fold_operands_resolved(core::iter::once(ptr_value).chain(idx_values.iter().copied()))
+        if self.fold_operands_resolved(core::iter::once(ptr_value).chain(indices.iter().copied()))
             && let Some(folded) = self.folder.fold_gep_dyn(
                 self.fold_writer(),
                 source_ty,
                 ptr_value,
-                &idx_values,
+                indices,
                 flags,
             )?
         {
             let folded = self.checked_folded_value(folded, result_ty)?;
-            return Ok(PointerValue::from_value_unchecked(folded).id());
+            return Ok(PointerValue::from_value_unchecked(folded));
         }
         let payload = GepInstData::new(
-            source_ty_id,
+            source_ty.slot_trusting_same_module(),
             ptr_value.slot_trusting_same_module(),
-            idx_ids.into_boxed_slice(),
+            indices
+                .iter()
+                .map(|index| index.slot_trusting_same_module()),
             flags,
         );
-        Ok(self
-            .append_ptr(result_ptr_ty, InstructionKindData::Gep(payload), name)?
-            .id())
+        self.append_ptr(result_ptr_ty, InstructionKindData::Gep(payload), name)
     }
 
     // ---- Floating-point casts ----
@@ -13257,14 +13418,16 @@ where
     pub fn build(self) -> IrResult<PointerValueId<crate::SpaceDyn, B>> {
         let allocated_ty = self.allocated_ty?;
         let num_elements = self.num_elements?;
-        self.parent.alloca_inner(
-            allocated_ty,
-            num_elements,
-            self.align,
-            self.parent.mutable_ref().ptr_type(self.addr_space),
-            self.flags,
-            &self.name,
-        )
+        self.parent
+            .alloca_inner(
+                allocated_ty,
+                num_elements,
+                self.align,
+                self.parent.mutable_ref().ptr_type(self.addr_space),
+                self.flags,
+                &self.name,
+            )
+            .map(PointerValue::id)
     }
 }
 

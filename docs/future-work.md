@@ -2436,14 +2436,10 @@ deferred it.
   element by a vector-element marker (`VecElem`), and they have none.
 - **Typed vector-GEP handles** -- `IrBuilder::gep_erased` builds a `<N x ptr>`
   base and `<N x iM>` indices, and returns the erased `ValueId` because a
-  vector GEP's result is no `PointerValue`. The typed tier (`gep`,
-  `gep_with_flags`, `field_gep`) still takes a scalar `IntoPointerValue` base
-  and `IntoIntValue<IntDyn>` indices; a `VectorValue`-shaped typed door on top
-  of `gep_erased` is mechanical follow-up.
-- **Derive-generated field-index consts** -- `field_gep::<S, _, I, _>` takes
-  the field index as a bare `const I: u32`; the derive macro could emit named
-  constants (e.g. `Point::X_INDEX`) so call sites read `field_gep::<Point, _,
-  { Point::X_INDEX }, _>` instead of a magic number.
+  vector GEP's result is no `PointerValue`. `gep` and `gep_with_flags` take
+  scalar bases and indices. The typed field helper takes a scalar schema
+  address and a generated selector such as `PointFields::X`. A typed
+  vector-result path remains part of the semantic instruction rollout.
 - **`TypedInvokeInst<Ret>` schema wrapper** -- `invoke` returns
   `InvokeInst<Ret::Marker>` today; a `TypedCallInst`-style wrapper carrying
   the full `Ret: FunctionReturn` schema (not just the derived marker) is

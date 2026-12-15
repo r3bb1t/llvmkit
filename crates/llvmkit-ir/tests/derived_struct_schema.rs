@@ -1,8 +1,9 @@
 use llvmkit_ir::{
     AddressSpace, Analyses, ArrLen, ArrayValue, BodyEditor, Capability, ConstantFolder, DynBrand,
-    FloatValue, FunctionView, IntValue, IrBuilder, IrError, IrField, IrResult, IrStruct,
-    LayoutValue, Linkage, Module, ModuleBrand, NoFolder, PointerValue, PointerValueId, Ptr, Space,
-    StructFields, address_space, inspect_then_patch, module_new, run_function_pass,
+    FieldSelector, FloatValue, FunctionView, IntValue, IrBuilder, IrError, IrField, IrResult,
+    IrStruct, LayoutValue, Linkage, Module, ModuleBrand, NoFolder, PointerValue, PointerValueId,
+    Ptr, Space, StructFieldAt, StructFields, StructSchema, address_space, inspect_then_patch,
+    module_new, run_function_pass,
 };
 
 #[derive(IrStruct)]
@@ -44,6 +45,42 @@ impl IrField for Meters {
 #[derive(IrStruct)]
 struct Run {
     distance: Meters,
+}
+
+/// llvmkit-specific selector types for external Rust schema declarations.
+#[test]
+#[allow(non_snake_case)]
+fn derived_field_selectors_preserve_declared_schema() {
+    #[derive(IrStruct)]
+    #[allow(dead_code)]
+    struct Record {
+        count: i32,
+        offset: i64,
+    }
+
+    #[derive(IrStruct)]
+    #[allow(dead_code)]
+    struct CaseCollision {
+        field: i32,
+        FIELD: i64,
+    }
+
+    fn distance_field<S: StructSchema, const I: u32>(_: FieldSelector<S, I>)
+    where
+        S::Fields: StructFieldAt<I, Field = Meters>,
+    {
+    }
+
+    const COUNT: FieldSelector<Record, 0> = RecordFields::COUNT;
+    const OFFSET: FieldSelector<Record, 1> = RecordFields::OFFSET;
+    const OFFSET_INDEX: u32 = OFFSET.index();
+    assert_eq!(COUNT.index(), 0);
+    assert_eq!(OFFSET_INDEX, 1);
+    assert_eq!(size_of_val(&OFFSET), 0);
+    distance_field(RunFields::DISTANCE);
+    assert_eq!(CaseCollisionFields::field.index(), 0);
+    assert_eq!(CaseCollisionFields::FIELD.index(), 1);
+    assert_eq!(RawFields::TYPE.index(), 0);
 }
 
 #[derive(IrStruct)]

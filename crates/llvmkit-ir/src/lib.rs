@@ -75,6 +75,7 @@ pub mod debug_loc;
 pub mod derived_types;
 mod di_expression_optimizer;
 pub mod dominators;
+mod dynamic_pointer_value;
 pub mod eh_personalities;
 pub mod element;
 pub mod error;
@@ -420,6 +421,9 @@ pub use passes::pass_pipeline::{
 // without notice. The parser runs the verifier's phi-coherence algorithm
 // via this shared helper so the two cannot drift.
 pub use analysis::target_library_info::{LibFunc, TargetLibraryInfo};
+pub use dynamic_pointer_value::{
+    DynamicAccessValue, DynamicAccessValueId, DynamicPointerValue, DynamicPointerValueId,
+};
 #[doc(hidden)]
 pub use phi_check::{PhiCoherenceError, check_function_phi_coherence};
 pub use phi_insertion::{PhiBatchIndex, PhiIncoming, PhiIncomingValue, PhiInsertion};
@@ -430,9 +434,9 @@ pub use ssa_builder::{
 pub use ssa_repair::{SsaDefinition, SsaPosition, SsaRepairError, SsaRepairResult};
 pub use struct_body_state::{BodySet, Opaque, StructBodyDyn, StructBodyState};
 pub use struct_schema::{
-    ArrayElementLayout, FieldArg, FieldLayout, FieldList, FieldOf, IntoIrField, IntoLayoutValue,
-    IrField, LayoutValue, LoweredField, SchemaValue, StructFieldAt, StructFields, StructOf,
-    StructSchema, StructSchemaValue,
+    ArrayElementLayout, FieldArg, FieldLayout, FieldList, FieldOf, FieldSelector, IntoIrField,
+    IntoLayoutValue, IrField, LayoutValue, LoweredField, SchemaValue, StructFieldAt, StructFields,
+    StructOf, StructSchema, StructSchemaValue,
 };
 pub use support::type_size::{BitSize, ByteSize};
 pub use sync_scope::SyncScope;
@@ -440,7 +444,9 @@ pub use transforms::utils::instruction_worklist::Worklist;
 pub use r#type::{ElementCount, IrType, MAX_INT_BITS, MIN_INT_BITS, Type, TypeKind};
 pub use type_components::{ArrayElement, VectorElement, lanes};
 pub use typed_pointer_type::{TypedPointee, TypedPointerElement, TypedPointerType};
-pub use typed_pointer_value::TypedPointerValue;
+pub use typed_pointer_value::{
+    IntoAccessPointer, PointeeAssertion, TypedPointerValue, TypedPointerValueId,
+};
 pub use unnamed_addr::UnnamedAddr;
 pub use r#use::{OperandRole, Use};
 pub use value::{
