@@ -9,7 +9,7 @@ fn mix<'context>(
     builder.with_position(|position| {
         let integer = position.available_value(integer)?;
         let flag = position.available_value(flag)?;
-        position.int_add(integer, flag, "width-mismatch")?;
+        position.int_add(integer, flag)?;
         Ok(())
     })
 }

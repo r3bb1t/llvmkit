@@ -20,6 +20,7 @@
 //! check is the only one on its path.
 
 use crate::layout_token::ConstantPublication;
+use core::convert::Infallible;
 use core::num::NonZeroU32;
 
 use super::array_len::ArrLenDyn;
@@ -535,6 +536,11 @@ pub(crate) fn constant_fold_binary_instruction_trusting_same_module<
     if lhs.ty() != rhs.ty() {
         return Ok(None);
     }
+    if let Some(opcode) = ScalarAddOrXor::from_binary(opcode)
+        && matches!(lhs.ty().data(), TypeData::Integer { .. })
+    {
+        return Ok(fold_scalar_add_or_xor(publication, opcode, lhs, rhs));
+    }
 
     if let Some(folded) = binop_identity(opcode, lhs, rhs) {
         return Ok(Some(folded));
@@ -570,7 +576,20 @@ pub(crate) fn constant_fold_binary_instruction_trusting_same_module<
         return Ok(Some(folded));
     }
 
-    if let Some(folded) = fold_constant_expr_associative_binary(publication, opcode, lhs, rhs)? {
+    if let Some(folded) = fold_constant_expr_associative_binary(
+        opcode,
+        lhs,
+        rhs,
+        Constant::try_from_admitted,
+        |lhs, rhs, step| match step {
+            AssociativeBinaryStep::Build => {
+                build_binary_constant_or_expr(publication, opcode, lhs, rhs)
+            }
+            AssociativeBinaryStep::Fold => {
+                constant_fold_binary_instruction_trusting_same_module(publication, opcode, lhs, rhs)
+            }
+        },
+    )? {
         return Ok(Some(folded));
     }
 
@@ -593,7 +612,7 @@ pub(crate) fn constant_fold_binary_instruction_trusting_same_module<
         | BinaryOpcode::Ashr
         | BinaryOpcode::And
         | BinaryOpcode::Or
-        | BinaryOpcode::Xor => fold_int_binary(opcode, lhs, rhs)?,
+        | BinaryOpcode::Xor => fold_int_binary(opcode, lhs, rhs),
         BinaryOpcode::Fadd
         | BinaryOpcode::Fsub
         | BinaryOpcode::Fmul
@@ -610,6 +629,128 @@ pub(crate) fn constant_fold_binary_instruction_trusting_same_module<
         return Ok(Some(folded));
     }
     Ok(None)
+}
+
+/// The scalar operations reachable from an unflagged Add, including the
+/// i1 lowering to Xor. Both accept and return the same integer type.
+#[derive(Clone, Copy)]
+enum ScalarAddOrXor {
+    Add,
+    Xor,
+}
+
+impl ScalarAddOrXor {
+    fn from_binary(opcode: BinaryOpcode) -> Option<Self> {
+        match opcode {
+            BinaryOpcode::Add => Some(Self::Add),
+            BinaryOpcode::Xor => Some(Self::Xor),
+            _ => None,
+        }
+    }
+
+    fn binary(self) -> BinaryOpcode {
+        match self {
+            Self::Add => BinaryOpcode::Add,
+            Self::Xor => BinaryOpcode::Xor,
+        }
+    }
+
+    fn expression(self) -> ConstantExprOpcode {
+        match self {
+            Self::Add => ConstantExprOpcode::Add,
+            Self::Xor => ConstantExprOpcode::Xor,
+        }
+    }
+}
+
+/// The all-constant branch of an unflagged scalar add. Both operands have
+/// already been admitted at the same owner, with the same scalar integer
+/// type, and neither contains a pending forward reference.
+pub(crate) fn constant_add_admitted<'ctx, B: ModuleBrand, C: Capability>(
+    publication: ConstantPublication<'_>,
+    lhs: Constant<'ctx, B, C>,
+    rhs: Constant<'ctx, B, C>,
+) -> Constant<'ctx, B, C> {
+    build_scalar_add_or_xor(publication, ScalarAddOrXor::Add, lhs, rhs)
+}
+
+fn build_scalar_add_or_xor<'ctx, B: ModuleBrand, C: Capability>(
+    publication: ConstantPublication<'_>,
+    opcode: ScalarAddOrXor,
+    lhs: Constant<'ctx, B, C>,
+    rhs: Constant<'ctx, B, C>,
+) -> Constant<'ctx, B, C> {
+    if let Some(folded) = fold_scalar_add_or_xor(publication, opcode, lhs, rhs) {
+        return folded;
+    }
+    let ty = lhs.ty().slot_trusting_same_module();
+    let slot = publication.intern_constant_expr(ConstantExprData {
+        opcode: opcode.expression(),
+        result_ty: ty,
+        source_ty: None,
+        operands: Box::new([
+            lhs.slot_trusting_same_module(),
+            rhs.slot_trusting_same_module(),
+        ]),
+        indices: Box::new([]),
+        mask: Box::new([]),
+        flags: ConstantExprFlags::none(),
+    });
+    Constant::from_parts(Value::from_parts(slot, lhs.module, ty))
+}
+
+fn fold_scalar_add_or_xor<'ctx, B: ModuleBrand, C: Capability>(
+    publication: ConstantPublication<'_>,
+    opcode: ScalarAddOrXor,
+    lhs: Constant<'ctx, B, C>,
+    rhs: Constant<'ctx, B, C>,
+) -> Option<Constant<'ctx, B, C>> {
+    let binary = opcode.binary();
+    if let Some(identity) = binop_identity(binary, lhs, rhs) {
+        return Some(identity);
+    }
+    if is_poison(lhs) || is_poison(rhs) {
+        return Some(poison_for(lhs.ty()));
+    }
+    if let Some(undef) = fold_undef_int_binary(publication, binary, lhs, rhs) {
+        return Some(undef);
+    }
+    let reassociated = fold_constant_expr_associative_binary(
+        binary,
+        lhs,
+        rhs,
+        // A stored binary ConstantExpr admits constant operands of its exact
+        // integer type. Raw global slots have pointer type.
+        |operand| Ok::<_, Infallible>(Constant::from_parts(operand)),
+        |lhs, rhs, step| {
+            Ok(match step {
+                AssociativeBinaryStep::Build => {
+                    Some(build_scalar_add_or_xor(publication, opcode, lhs, rhs))
+                }
+                AssociativeBinaryStep::Fold => {
+                    fold_scalar_add_or_xor(publication, opcode, lhs, rhs)
+                }
+            })
+        },
+    )
+    .unwrap_or_else(|never| match never {});
+    if reassociated.is_some() {
+        return reassociated;
+    }
+    if let Some(folded) = fold_int_binary(binary, lhs, rhs) {
+        return Some(folded);
+    }
+    if matches!(opcode, ScalarAddOrXor::Add)
+        && matches!(lhs.ty().data(), TypeData::Integer { bits: 1 })
+    {
+        return Some(build_scalar_add_or_xor(
+            publication,
+            ScalarAddOrXor::Xor,
+            lhs,
+            rhs,
+        ));
+    }
+    None
 }
 
 fn fold_vector_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
@@ -659,12 +800,22 @@ fn fold_vector_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     walk.finish(publication, lhs.ty(), folded)
 }
 
-fn fold_constant_expr_associative_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
-    publication: ConstantPublication<'_>,
+enum AssociativeBinaryStep {
+    Build,
+    Fold,
+}
+
+fn fold_constant_expr_associative_binary<'ctx, B: ModuleBrand, C: Capability, E>(
     opcode: BinaryOpcode,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
-) -> IrResult<Option<Constant<'ctx, B, C>>> {
+    operand: impl Fn(Value<'ctx, B, C>) -> Result<Constant<'ctx, B, C>, E>,
+    combine: impl Fn(
+        Constant<'ctx, B, C>,
+        Constant<'ctx, B, C>,
+        AssociativeBinaryStep,
+    ) -> Result<Option<Constant<'ctx, B, C>>, E>,
+) -> Result<Option<Constant<'ctx, B, C>>, E> {
     let ValueKindData::Constant(ConstantData::Expr(expr)) = &lhs.as_erased().data().kind else {
         if opcode.is_commutative()
             && matches!(
@@ -672,17 +823,14 @@ fn fold_constant_expr_associative_binary<'ctx, B: ModuleBrand + 'ctx, C: Capabil
                 ValueKindData::Constant(ConstantData::Expr(_))
             )
         {
-            if ConstantIntValue::<IntDyn, B, C>::try_from_admitted(lhs).is_ok()
+            let step = if ConstantIntValue::<IntDyn, B, C>::try_from_admitted(lhs).is_ok()
                 && opcode.is_desirable_constant_expr()
             {
-                return build_binary_constant_or_expr(publication, opcode, rhs, lhs);
-            }
-            return constant_fold_binary_instruction_trusting_same_module(
-                publication,
-                opcode,
-                rhs,
-                lhs,
-            );
+                AssociativeBinaryStep::Build
+            } else {
+                AssociativeBinaryStep::Fold
+            };
+            return combine(rhs, lhs, step);
         }
         return Ok(None);
     };
@@ -695,17 +843,15 @@ fn fold_constant_expr_associative_binary<'ctx, B: ModuleBrand + 'ctx, C: Capabil
     let module = lhs.module;
     let operand0_data = module.context().value_data(*operand0);
     let operand1_data = module.context().value_data(*operand1);
-    let operand0 =
-        Constant::try_from_admitted(Value::from_parts(*operand0, module, operand0_data.ty))?;
-    let operand1 =
-        Constant::try_from_admitted(Value::from_parts(*operand1, module, operand1_data.ty))?;
-    let Some(nested) = build_binary_constant_or_expr(publication, opcode, operand1, rhs)? else {
+    let operand0 = operand(Value::from_parts(*operand0, module, operand0_data.ty))?;
+    let operand1 = operand(Value::from_parts(*operand1, module, operand1_data.ty))?;
+    let Some(nested) = combine(operand1, rhs, AssociativeBinaryStep::Build)? else {
         return Ok(None);
     };
     if constant_expr_binary_opcode_of(nested) == Some(opcode) {
         return Ok(None);
     }
-    build_binary_constant_or_expr(publication, opcode, operand0, nested)
+    combine(operand0, nested, AssociativeBinaryStep::Build)
 }
 
 fn build_binary_constant_or_expr<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
@@ -2691,17 +2837,9 @@ fn fold_int_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
     opcode: BinaryOpcode,
     lhs: Constant<'ctx, B, C>,
     rhs: Constant<'ctx, B, C>,
-) -> IrResult<Option<Constant<'ctx, B, C>>> {
-    let Ok(lhs) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(lhs) else {
-        return Ok(None);
-    };
-    let Ok(rhs) = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(rhs) else {
-        return Ok(None);
-    };
-    if lhs.bit_width() != rhs.bit_width() {
-        return Ok(None);
-    }
-
+) -> Option<Constant<'ctx, B, C>> {
+    let lhs = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(lhs).ok()?;
+    let rhs = ConstantIntValue::<IntDyn, B, C>::try_from_admitted(rhs).ok()?;
     let lhs_ap = lhs.ap_int();
     let rhs_ap = rhs.ap_int();
     let result = match opcode {
@@ -2728,13 +2866,13 @@ fn fold_int_binary<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         | BinaryOpcode::Fsub
         | BinaryOpcode::Fmul
         | BinaryOpcode::Fdiv
-        | BinaryOpcode::Frem => return Ok(None),
+        | BinaryOpcode::Frem => return None,
     };
 
     let Some(result) = result else {
-        return Ok(Some(poison_for(lhs.ty().as_type())));
+        return Some(poison_for(lhs.ty().as_type()));
     };
-    Ok(Some(lhs.ty().const_ap_int(&result)?.as_constant()))
+    Some(lhs.ty().const_ap_int_admitted(&result).as_constant())
 }
 
 fn fold_shift<F>(lhs: &ApInt, rhs: &ApInt, f: F) -> Option<ApInt>

@@ -1331,24 +1331,25 @@ and scalar access schemas. The checks below describe the full milestone.
   literals without conversion callbacks. Run the
   [protected Record loop](ownership-implementation/record-protected.rs)
   with normal folding and immediate publication.
+- [x] Use the unnamed protected addition path for admitted exact static
+  widths. Preserve constant-user publication separately from body
+  revisions and keep a narrow `PublicationError` on addition.
 - [ ] Use ordinary admitted methods first. Finalize each signature from the
   M5 audit. Keep narrow errors for any remaining effect, including opt-in
-  naming and fallible folders. Defer emit_sequence!. Exercise this **target**
-  with normal folding and immediate publication, retaining a fallible call
-  wherever the audit requires one.
+  naming and fallible folders. Defer `emit_sequence!`. The Record slice
+  uses normal folding and immediate publication with these signatures.
 
   ```rust,ignore
   #[derive(IrStruct)]
   struct Record { count: i32, offset: i64 }
-  let result = builder.with_position(|position| {
-      let mut emit = position.admit_body_writes()?;
+  let result = builder.with_position(|emit| {
       let schema = emit.admit_alloca::<Record>()?;
-      let record = emit.typed_alloca(schema);
-      let offset = emit.field_gep(record, RecordFields::OFFSET);
-      emit.store(0i64, offset);
-      let old = emit.load(offset);
-      let next = emit.int_add(old, 4i64);
-      emit.store(next, offset);
+      let record = emit.alloca(schema)?;
+      let offset = emit.field_gep(record, RecordFields::OFFSET)?;
+      emit.store(0i64, offset)?;
+      let old = emit.load(offset)?;
+      let next = emit.int_add(old, 4i64)?;
+      emit.store(next, offset)?;
       Ok(next.id())
   })?;
   ```

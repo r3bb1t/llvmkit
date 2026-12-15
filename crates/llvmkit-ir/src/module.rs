@@ -1453,26 +1453,29 @@ mod emission_tests {
         core.edit_revision.set(u64::MAX - 1);
         let result = builder.with_position(|position| {
             let input = position.available_value(param.id())?;
-            let _folded = position.int_add(1i32, 2i32, "folded")?;
+            let _folded =
+                position.int_add_with_flags(1i32, 2i32, crate::AddFlags::new(), "folded")?;
             assert_eq!(core.edit_revision.get(), u64::MAX - 1);
-            let first = position.int_add(input, 1i32, "first")?;
-            let second = position.int_add(first, 1i32, "second")?;
+            let first =
+                position.int_add_with_flags(input, 1i32, crate::AddFlags::new(), "first")?;
+            let second =
+                position.int_add_with_flags(first, 1i32, crate::AddFlags::new(), "second")?;
             assert_eq!(core.edit_revision.get(), u64::MAX);
             // A cache key sampled after either write must remain distinct
             // from the key after any subsequent successful publication.
             let observed = ir.as_view().analysis_revision();
             assert!(matches!(
-                position.int_add(second, 1i32, "refused"),
+                position.int_add_with_flags(second, 1i32, crate::AddFlags::new(), "refused"),
                 Err(IrError::EditRevisionExhausted)
             ));
             assert!(observed == ir.as_view().analysis_revision());
             assert!(position.try_view(second.id()).is_some());
-            position.int_add(1i32, 2i32, "folded-again")?;
+            position.int_add_with_flags(1i32, 2i32, crate::AddFlags::new(), "folded-again")?;
             Ok(second.id())
         })?;
         assert!(matches!(
             builder.with_position(|position| position
-                .int_add(result, 1i32, "another-scope")
+                .int_add_with_flags(result, 1i32, crate::AddFlags::new(), "another-scope")
                 .map(|_| ())),
             Err(IrError::EditRevisionExhausted)
         ));

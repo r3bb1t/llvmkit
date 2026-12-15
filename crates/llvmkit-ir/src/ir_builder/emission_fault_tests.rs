@@ -136,7 +136,7 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
     let mut builder = IrBuilder::at_end(&mut layout, entry)?;
     let result = builder.with_position(|position| {
         let input = position.available_value(param.id())?;
-        let first = position.int_add(input, 1i32, "first")?;
+        let first = position.int_add_with_flags(input, 1i32, crate::AddFlags::new(), "first")?;
         let first_value = position.resolve(first.id())?.as_erased();
         let first_view = crate::InstructionView::try_from(first_value)?;
         assert_eq!(first_view.parent()?, Some(block_view.id()));
@@ -147,7 +147,7 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
         assert_eq!(block_view.instruction_count()?, 1);
         INTERRUPT_MODULE.with(|armed| armed.set(Some(id)));
         let interrupted = catch_unwind(AssertUnwindSafe(|| {
-            position.int_add(first, 1i32, "partial")
+            position.int_add_with_flags(first, 1i32, crate::AddFlags::new(), "partial")
         }));
         assert!(interrupted.is_err());
         assert!(INTERRUPT_MODULE.with(|armed| armed.replace(None).is_none()));
@@ -241,13 +241,13 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
         ));
         assert_eq!(membership.len(), 1);
         assert!(matches!(
-            position.int_add(input, 1i32, "retry"),
-            Err(IrError::MutationInterrupted)
+            position.int_add(input, 1i32),
+            Err(crate::PublicationError::Interrupted)
         ));
         // A folded result would not visit the instruction insertion path.
         assert!(matches!(
-            position.int_add(1i32, 2i32, "folded-retry"),
-            Err(IrError::MutationInterrupted)
+            position.int_add(1i32, 2i32),
+            Err(crate::PublicationError::Interrupted)
         ));
         assert!(matches!(
             position.available_value(first.id()),

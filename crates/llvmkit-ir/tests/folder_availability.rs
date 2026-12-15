@@ -1,6 +1,6 @@
 use llvmkit_ir::{
-    BinaryOpcode, BuilderError, DynBrand, InlineAsmOptions, IntValue, IrBuilder, IrBuilderFolder,
-    IrError, IrResult, Linkage, Module, NoFolder, OverflowFlags, Value,
+    AddFlags, BinaryOpcode, BuilderError, DynBrand, InlineAsmOptions, IntValue, IrBuilder,
+    IrBuilderFolder, IrError, IrResult, Linkage, Module, NoFolder, OverflowFlags, Value,
 };
 
 struct Reuse<'context>(Value<'context, DynBrand>);
@@ -54,7 +54,7 @@ fn check_substitute(cfg: Cfg) -> IrResult<()> {
         let mut builder = IrBuilder::with_folder(&mut layout, folder).try_position_at_end(merge)?;
         builder.with_position(|position| {
             assert!(matches!(
-                position.int_add(argument, 0i32, "scoped"),
+                position.int_add_with_flags(argument, 0i32, AddFlags::new(), "scoped"),
                 Err(IrError::Builder(BuilderError::OperandUnavailable))
             ));
             Ok(())

@@ -1,5 +1,31 @@
 # M6 implementation checkpoints
 
+## Unnamed protected addition
+
+The [Record loop](ownership-implementation/record-protected.rs) uses
+`emit.int_add(old, 4i64)`. The operand seal carries exact static integer
+width and point availability from a load. An immediate insertion
+reserves its body publication before interning either literal. The
+default folder shares scalar integer folding with the ordinary builder,
+including symbolic expressions and nested reassociation. `NoFolder`
+still emits a literal pair.
+
+The two-argument method returns `PublicationError`. A caught
+interruption or active assembly reader can refuse either arm.
+Only instruction insertion can exhaust the body revision.
+Folding can publish a constant user and its reverse uses in the
+constant domain after body revisions are exhausted. The exhaustion
+regression exercises both effects in the same writer. Named and custom
+folder operations retain the checked `int_add_with_flags` path.
+
+The `crates` tree `17de737eadd1ee02c22b08abd24282b54c12add6` passed
+169 focused IR tests, 92 parser and pass tests, the publication and
+caught-unwind tests, and all four downstream compiler suites on Rust
+1.96.0. LLVM 22.1.4 assembled and verified the four Record loop
+outputs and the reassociated symbolic addition, including use lists.
+Each Record output matched the ordinary typed builder byte for byte.
+Workspace Clippy passed for all targets and features with `-D warnings`.
+
 ## Fence and compare-exchange ordering domains
 
 `FenceOrdering`, `CmpXchgSuccessOrdering` and
@@ -85,11 +111,10 @@ rustc +1.96.0 --edition=2024 -L "dependency=$target/debug/deps" \
 /tmp/llvmkit-record 3
 ```
 
-The add still uses the checked, optionally named arithmetic path, with an
-empty spelling in the example. Folder substitutions take the existing
-owner, type and availability checks. The final unnamed add contract and
-its folding effects remain open. The memory emissions retain the narrow
-`PublicationError` contract.
+This checkpoint used the checked arithmetic path with an empty name.
+The [unnamed addition checkpoint](#unnamed-protected-addition) supplies
+the current method and preserves the checked path for named and custom
+folder calls.
 
 The `crates` tree `ea04435d24671a3b8d35a383b4b8c64eadb9979d` passed
 24 focused integration tests, the literal-store exhaustion test, seven

@@ -19,7 +19,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for NoFolder {
     }
 }
 
-impl trusted_folder_sealed::Sealed for NoFolder {}
+impl trusted_folder_sealed::Sealed for NoFolder {
+    const FOLD_STATIC_INT_ADD: bool = false;
+}
 
 impl<'ctx, B: ModuleBrand + 'ctx> TrustedFolder<'ctx, B> for NoFolder {
     /// Mirrors `NoFolder::FoldExtractValue`, which answers null.

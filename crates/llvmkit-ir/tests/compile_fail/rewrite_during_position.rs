@@ -21,7 +21,7 @@ fn main() -> llvmkit_ir::IrResult<()> {
     writer.with_position(|position| {
         let local = position.available_value(id)?;
         inst.replace_all_uses_with(&mut key, param)?;
-        position.int_add(local, 1i32, "next")?;
+        position.int_add(local, 1i32)?;
         Ok(())
     })
 }

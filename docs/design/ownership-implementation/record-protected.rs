@@ -28,7 +28,7 @@ fn main() -> IrResult<()> {
         emit.store(sample.offset, offset)?;
         for _ in 0..sample.count {
             let old = emit.load(offset)?;
-            let next = emit.int_add(old, 4i64, "")?;
+            let next = emit.int_add(old, 4i64)?;
             emit.store(next, offset)?;
         }
         Ok(emit.load(offset)?.id())

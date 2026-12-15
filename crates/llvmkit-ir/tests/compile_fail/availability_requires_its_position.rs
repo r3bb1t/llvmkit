@@ -9,7 +9,7 @@ fn cross<'context>(
     first.with_position(|first| {
         let value = first.available_value(id)?;
         second.with_position(|second| {
-            second.int_add(value, value, "wrong-position")?;
+            second.int_add(value, value)?;
             Ok(())
         })
     })

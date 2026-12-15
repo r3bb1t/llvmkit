@@ -18,6 +18,95 @@ struct Container {
 #[llvmkit(crate = crate)]
 struct Other {}
 
+/// LLVM's `ConstantFoldBinaryInstruction` reassociates scalar additions and
+/// lowers symbolic i1 addition to Xor. The protected builder must publish
+/// those constant users even with no remaining body revision.
+#[test]
+fn protected_add_folds_symbolic_operands_at_body_revision_exhaustion() -> IrResult<()> {
+    use crate::{ConstantExprFlags, ConstantExprOpcode, ConstantKind, IntValue, PublicationError};
+
+    let mut module = Module::dynamic("protected-add-revisions")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let global = layout.globals().add_global("symbol", 0i64)?;
+    let pointer = ir.resolve(global)?.as_global_constant_ptr();
+    let symbol = layout.constants().constant_expr(
+        ir.i64_type().as_type(),
+        ConstantExprOpcode::PtrToInt,
+        [pointer.as_erased()],
+        [],
+        [],
+        ConstantExprFlags::none(),
+    )?;
+    let flag = layout.constants().constant_expr(
+        ir.bool_type().as_type(),
+        ConstantExprOpcode::PtrToInt,
+        [pointer.as_erased()],
+        [],
+        [],
+        ConstantExprFlags::none(),
+    )?;
+    let symbol_id = IntValue::<i64, _>::try_from(symbol)?.id();
+    let flag_id = IntValue::<bool, _>::try_from(flag)?.id();
+    let f = layout
+        .globals()
+        .add_typed_function::<(), (i64,), _>("f", Linkage::External)?;
+    let f = ir.resolve(f)?;
+    let (param,) = f.params();
+    let entry = f.append_basic_block(&mut layout, "entry")?;
+    let mut builder = crate::IrBuilder::at_end(&mut layout, entry)?;
+    let core = ir.core_ref();
+    core.edit_revision.set(u64::MAX);
+    let before = ir.as_view().analysis_revision();
+    let symbol_uses = symbol.as_erased().num_uses()?;
+    let (sum, parity) = builder.with_position(|emit| {
+        let param = emit.available_value(param.id())?;
+        let symbol = emit.available_value(symbol_id)?;
+        let flag = emit.available_value(flag_id)?;
+        let count = core.context().value_count();
+        core.with_assembly_observation(|| {
+            assert!(matches!(
+                emit.int_add(param, 21i64),
+                Err(PublicationError::PrintingAssembly)
+            ));
+            assert!(matches!(
+                emit.int_add(symbol, 22i64),
+                Err(PublicationError::PrintingAssembly)
+            ));
+            Ok(())
+        })
+        .expect("assertions write no assembly");
+        assert!(matches!(
+            emit.int_add(param, 23i64),
+            Err(PublicationError::RevisionExhausted)
+        ));
+        assert_eq!(core.context().value_count(), count);
+        assert!(before == ir.as_view().analysis_revision());
+
+        let wrapping = emit.int_add(i64::MAX, 1u64)?;
+        assert_eq!(
+            emit.resolve(wrapping.id())?.as_erased().id(),
+            ir.i64_type().const_int(i64::MIN).as_erased().id()
+        );
+        assert!(before == ir.as_view().analysis_revision());
+        let first = emit.int_add(symbol, 3i64)?;
+        let sum = emit.int_add(first, 5u64)?;
+        let parity = emit.int_add(flag, true)?;
+        Ok((sum.id(), parity.id()))
+    })?;
+    assert_eq!(core.edit_revision.get(), u64::MAX);
+    assert!(before != ir.as_view().analysis_revision());
+    assert_eq!(symbol.as_erased().num_uses()?, symbol_uses + 2);
+    assert_eq!(sum, builder.int_add(symbol_id, 8i64, "folded")?);
+    let parity = crate::Constant::try_from(ir.resolve(parity)?.as_erased())?;
+    assert!(matches!(
+        parity.kind(),
+        ConstantKind::Expr(ConstantExprOpcode::Xor)
+    ));
+    assert_eq!(builder.into_insert_block().instruction_count()?, 0);
+    Ok(())
+}
+
 /// llvmkit-specific. An admitted stack layout can be reused. A published
 /// analysis identity ends first-write revision reuse, even in one writer.
 #[test]

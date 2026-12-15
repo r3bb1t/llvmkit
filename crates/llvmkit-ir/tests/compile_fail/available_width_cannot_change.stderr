@@ -1,27 +1,30 @@
-error[E0277]: the trait bound `Available<'_, IntValueId<bool, DynBrand>>: IntoPositionedIntValue<'_, i32, DynBrand, llvmkit_ir::ir_builder::At<'_, PositionedAtEnd>>` is not satisfied
+error[E0277]: the trait bound `Available<'_, IntValueId<bool, DynBrand>>: ProtectedIntOperand<'_, i32, DynBrand>` is not satisfied
   --> tests/compile_fail/available_width_cannot_change.rs:12:35
    |
-12 |         position.int_add(integer, flag, "width-mismatch")?;
-   |                  -------          ^^^^ the trait `IntoIntValue<'_, i32, DynBrand>` is not implemented for `Available<'_, IntValueId<bool, DynBrand>>`
+12 |         position.int_add(integer, flag)?;
+   |                  -------          ^^^^ unsatisfied trait bound
    |                  |
    |                  required by a bound introduced by this call
    |
-   = help: the following other types implement trait `IntoIntValue<'ctx, W, B>`:
-             `ConstantIntValue<'ctx, W, B, C>` implements `IntoIntValue<'ctx, W, B>`
-             `IntValue<'ctx, W, B, C>` implements `IntoIntValue<'ctx, W, B>`
-             `IntValueId<W, B>` implements `IntoIntValue<'ctx, W, B>`
-             `SymbolDeltaValue<'ctx, B, C>` implements `IntoIntValue<'ctx, i64, B>`
-             `bool` implements `IntoIntValue<'ctx, bool, B>`
-             `i128` implements `IntoIntValue<'ctx, i128, B>`
-             `i16` implements `IntoIntValue<'ctx, i16, B>`
-             `i32` implements `IntoIntValue<'ctx, i32, B>`
-           and $N others
-   = note: required for `Available<'_, IntValueId<bool, DynBrand>>` to implement `IntoPositionedIntValue<'_, i32, DynBrand, llvmkit_ir::ir_builder::At<'_, PositionedAtEnd>>`
-note: required by a bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::int_add`
-  --> src/ir_builder.rs
+   = help: the trait `ir_builder::position::protected_int::Sealed<'_, i32, DynBrand>` is not implemented for `Available<'_, IntValueId<bool, DynBrand>>`
+help: the following other types implement trait `ir_builder::position::protected_int::Sealed<'point, W, B>`
+  --> src/ir_builder/position.rs
    |
-   |     pub fn int_add<W, Lhs, Rhs, Name>(
+   | /     impl<'point, W: StaticIntWidth, B: ModuleBrand> Sealed<'point, W, B>
+   | |         for Available<'point, IntValueId<W, B>>
+   | |_______________________________________________^ `Available<'_, IntValueId<W, B>>`
+...
+   | /     impl<'point, W, B> Sealed<'point, W, B> for Available<'point, StaticAccessValueId<W, B>>
+   | |     where
+   | |         W: StaticIntWidth + IrField<Layout = W>,
+   | |         B: ModuleBrand,
+   | |_______________________^ `Available<'_, StaticAccessValueId<W, B>>`
+   = note: required for `Available<'_, IntValueId<bool, DynBrand>>` to implement `ProtectedIntOperand<'_, i32, DynBrand>`
+note: required by a bound in `ir_builder::position::<impl IrBuilder<'_, 'context, B, llvmkit_ir::ir_builder::PositionFolder<'_, F>, llvmkit_ir::ir_builder::At<'point, S>, R>>::int_add`
+  --> src/ir_builder/position.rs
+   |
+   |     pub fn int_add<W, Lhs, Rhs>(
    |            ------- required by a bound in this associated function
 ...
-   |         Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
-   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::int_add`
+   |         Rhs: ProtectedIntOperand<'point, W, B>,
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `ir_builder::position::<impl IrBuilder<'_, 'context, B, PositionFolder<'_, F>, At<'point, S>, R>>::int_add`

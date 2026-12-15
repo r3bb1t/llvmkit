@@ -4,14 +4,15 @@ use std::rc::Rc;
 
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
-    AAResults, AliasResult, Analyses, BlockError, BodyEditor, CfgEditor, DominatorTreeAnalysis,
-    Dominators, Dyn, DynBrand, FunctionAnalysisManager, FunctionId, FunctionPhases, FunctionView,
-    Inspect, IrError, IrResult, ModRefInfo, Module, ModuleAnalysis, ModuleAnalysisInput,
-    ModuleAnalysisQueries, ModuleAnalysisResult, ModuleEditor, ModulePhases, ModuleView,
-    PassInstrumentationCallbacks, PatchBody, ValueId, Verified, VerifiedRead, function_pipeline,
-    inspect_function, inspect_module, inspect_module_with_functions, inspect_then_patch,
-    inspect_then_reshape, inspect_then_rewrite, iterative_function, iterative_module,
-    iterative_patch, module_pipeline, require_dominator_tree, run_function_pass, run_module_pass,
+    AAResults, AddFlags, AliasResult, Analyses, BlockError, BodyEditor, CfgEditor,
+    DominatorTreeAnalysis, Dominators, Dyn, DynBrand, FunctionAnalysisManager, FunctionId,
+    FunctionPhases, FunctionView, Inspect, IrError, IrResult, ModRefInfo, Module, ModuleAnalysis,
+    ModuleAnalysisInput, ModuleAnalysisQueries, ModuleAnalysisResult, ModuleEditor, ModulePhases,
+    ModuleView, PassInstrumentationCallbacks, PatchBody, ValueId, Verified, VerifiedRead,
+    function_pipeline, inspect_function, inspect_module, inspect_module_with_functions,
+    inspect_then_patch, inspect_then_reshape, inspect_then_rewrite, iterative_function,
+    iterative_module, iterative_patch, module_pipeline, require_dominator_tree, run_function_pass,
+    run_module_pass,
 };
 use llvmkit_transforms::parse_function_pass_pipeline;
 
@@ -57,14 +58,20 @@ landingpad:
     let mut builder = llvmkit_ir::IrBuilder::<_, _, _, Dyn>::with_folder(&mut key, folder)
         .position_before(landingpad)?;
     assert!(matches!(
-        builder.with_position(|position| position.int_add(1i32, 2i32, "invalid").map(|_| ())),
+        builder.with_position(|position| position
+            .int_add_with_flags(1i32, 2i32, AddFlags::new(), "invalid")
+            .map(|_| ())),
         Err(IrError::Builder(
             llvmkit_ir::BuilderError::IllegalInsertionPosition
         ))
     ));
     let mut builder = llvmkit_ir::IrBuilder::<_, _, _, Dyn>::with_folder(&mut key, folder)
         .position_before(ret)?;
-    builder.with_position(|position| position.int_add(1i32, 2i32, "valid").map(|_| ()))?;
+    builder.with_position(|position| {
+        position
+            .int_add_with_flags(1i32, 2i32, AddFlags::new(), "valid")
+            .map(|_| ())
+    })?;
     let ir = module.verify()?.to_string();
     assert!(ir.contains("%out = call i32 @llvm.callbr.landingpad.i32(i32 %0)\n  %valid = add"));
     Ok(())

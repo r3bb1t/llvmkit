@@ -1,7 +1,7 @@
 use llvmkit_ir::instr_types::Opcode;
 use llvmkit_ir::ir_builder::IntoPositionedIntValue;
 use llvmkit_ir::{
-    Analyses, AttrIndex, AttrKind, Attribute, AttributeStorage, Available, BinaryOpcode,
+    AddFlags, Analyses, AttrIndex, AttrKind, Attribute, AttributeStorage, Available, BinaryOpcode,
     BuilderError, CallingConv, Dominators, Dyn, DynBrand, FloatValue, FloatValueId, FnCx, FnReport,
     FunctionAnalysis, FunctionAnalysisManager, FunctionAnalysisQueries, FunctionAnalysisResult,
     FunctionPass, FunctionView, InFunction, InstructionView, IntValue, IntValueId, IrBuilder,
@@ -323,7 +323,7 @@ fn scoped_emission_publishes_values_before_the_next_operation() -> IrResult<()> 
     let (sum, equal): (IntValueId<i32, _>, IntValueId<bool, _>) =
         builder.with_position(|position| {
             let input = position.available_value(input)?;
-            let sum = position.int_add(input, 1i32, "sum")?;
+            let sum = position.int_add_with_flags(input, 1i32, AddFlags::new(), "sum")?;
             assert_eq!(calls.get(), 1);
             assert_eq!(
                 position
@@ -334,7 +334,7 @@ fn scoped_emission_publishes_values_before_the_next_operation() -> IrResult<()> 
                 Some("sum")
             );
             assert!(matches!(
-                position.int_add(input, sum, "rejected"),
+                position.int_add_with_flags(input, sum, AddFlags::new(), "rejected"),
                 Err(IrError::ForeignValueId)
             ));
             let equal = position.icmp_eq(sum, input, "equal")?;
@@ -450,7 +450,7 @@ fn scoped_admission_checks_where_a_custom_fold_result_is_defined() -> IrResult<(
         ));
         let input = position.available_value(input.id())?;
         assert!(matches!(
-            position.int_add(input, input, "refused"),
+            position.int_add_with_flags(input, input, AddFlags::new(), "refused"),
             Err(IrError::Builder(BuilderError::OperandUnavailable))
         ));
         Ok(())
@@ -523,7 +523,7 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
             let mut builder = editor.builder_before(anchor)?;
             builder.with_position(|position| {
                 let input = position.available_value(self.input)?;
-                let folded = position.int_add(1i32, 2i32, "sum")?;
+                let folded = position.int_add_with_flags(1i32, 2i32, AddFlags::new(), "sum")?;
                 assert!(
                     position
                         .resolve(folded.id())
@@ -531,7 +531,7 @@ fn scoped_pass_builds_before_an_anchor_and_recovers_completed_edits() -> IrResul
                         .name()
                         .is_none()
                 );
-                let sum = position.int_add(input, 1i32, "sum")?;
+                let sum = position.int_add_with_flags(input, 1i32, AddFlags::new(), "sum")?;
                 let _ = emit_comparison(position, sum)?;
                 // Refuse the requested instrumentation after keeping its earlier steps.
                 Err::<(), _>(BuilderError::OperandUnavailable.into())
@@ -904,7 +904,9 @@ fn available_values_keep_their_width_kind_and_address_space() -> IrResult<()> {
             position.available_value(foreign),
             Err(IrError::ForeignValueId)
         ));
-        Ok(position.int_add(integer, 1i32, "next")?.id())
+        Ok(position
+            .int_add_with_flags(integer, 1i32, AddFlags::new(), "next")?
+            .id())
     })?;
     builder.ret(result)?;
     module.verify()?;

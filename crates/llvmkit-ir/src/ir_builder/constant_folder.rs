@@ -672,7 +672,9 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
     }
 }
 
-impl trusted_folder_sealed::Sealed for ConstantFolder {}
+impl trusted_folder_sealed::Sealed for ConstantFolder {
+    const FOLD_STATIC_INT_ADD: bool = true;
+}
 
 impl<'ctx, B: ModuleBrand + 'ctx> TrustedFolder<'ctx, B> for ConstantFolder {
     /// The element read out of a constant aggregate, so of the field's type —

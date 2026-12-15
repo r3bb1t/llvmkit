@@ -8,18 +8,20 @@ use super::{
 };
 use super::{PositionFolder, field_gep_indices};
 use crate::instr_types::{
-    AllocaFlags, AllocaInstData, GepInstData, LoadInstData, Opcode, StoreInstData,
+    AllocaFlags, AllocaInstData, BinaryOpData, GepInstData, LoadInstData, Opcode, StoreInstData,
 };
 use crate::instruction::InstructionKindData;
+use crate::layout_token::ConstantPublication;
 use crate::module::PendingSemanticEdit;
 use crate::support::alignment::MaybeAlign;
+use crate::support::ap_int::ApInt;
 use crate::support::atomic_ordering::AtomicOrdering;
 use crate::r#type::TypeSlot;
 use crate::{
-    AddrSpace, AddressSpace, Branded, Capability, DominatorTree, FieldOf, FieldSelector, FloatKind,
-    FloatValueId, GepNoWrapFlags, InstructionView, IrField, PointerValue, PointerValueId,
-    PublicationError, SizedType, SpaceDyn, StaticAccessValue, StaticAccessValueId, StaticIntWidth,
-    StructFieldAt, StructSchema, SyncScope, TrustedFolder, Type, TypedPointerValue,
+    AddrSpace, AddressSpace, Branded, Capability, Constant, DominatorTree, FieldOf, FieldSelector,
+    FloatKind, FloatValueId, GepNoWrapFlags, InstructionView, IntType, IrField, PointerValue,
+    PointerValueId, PublicationError, SizedType, SpaceDyn, StaticAccessValue, StaticAccessValueId,
+    StaticIntWidth, StructFieldAt, StructSchema, SyncScope, TrustedFolder, Type, TypedPointerValue,
     TypedPointerValueId, ValueId,
 };
 use core::marker::PhantomData;
@@ -188,6 +190,141 @@ pub trait ProtectedStoreOperand<'point, T: IrField, B: ModuleBrand>:
 impl<'point, T: IrField, B: ModuleBrand, V: protected_store::Sealed<'point, T, B>>
     ProtectedStoreOperand<'point, T, B> for V
 {
+}
+
+/// An exact-width integer literal or a value available at this protected
+/// position. Literal interning is deferred until publication is admitted.
+pub trait ProtectedIntOperand<'point, W: StaticIntWidth, B: ModuleBrand>:
+    protected_int::Sealed<'point, W, B>
+{
+}
+
+impl<'point, W, B, V> ProtectedIntOperand<'point, W, B> for V
+where
+    W: StaticIntWidth,
+    B: ModuleBrand,
+    V: protected_int::Sealed<'point, W, B>,
+{
+}
+
+mod protected_int {
+    use super::*;
+
+    pub enum Operand<'point, W: StaticIntWidth, B: ModuleBrand> {
+        Available(Available<'point, IntValueId<W, B>>),
+        Literal(u128),
+    }
+
+    pub trait Sealed<'point, W: StaticIntWidth, B: ModuleBrand> {
+        fn prepare(self, token: CrateOnly) -> Operand<'point, W, B>;
+    }
+
+    impl<'point, W: StaticIntWidth, B: ModuleBrand> Sealed<'point, W, B>
+        for Available<'point, IntValueId<W, B>>
+    {
+        fn prepare(self, _: CrateOnly) -> Operand<'point, W, B> {
+            Operand::Available(self)
+        }
+    }
+
+    impl<'point, W, B> Sealed<'point, W, B> for Available<'point, StaticAccessValueId<W, B>>
+    where
+        W: StaticIntWidth + IrField<Layout = W>,
+        B: ModuleBrand,
+    {
+        fn prepare(self, _: CrateOnly) -> Operand<'point, W, B> {
+            Operand::Available(self.project(IntValueId::from_access_id))
+        }
+    }
+
+    macro_rules! literals {
+        ($($ty:ty => $width:ty),+ $(,)?) => {$(
+            impl<'point, B: ModuleBrand> Sealed<'point, $width, B> for $ty {
+                fn prepare(self, _: CrateOnly) -> Operand<'point, $width, B> {
+                    Operand::Literal(self as u128)
+                }
+            }
+        )+};
+    }
+
+    literals!(
+        bool => bool,
+        i8 => i8, u8 => i8,
+        i16 => i16, u16 => i16,
+        i32 => i32, u32 => i32,
+        i64 => i64, u64 => i64,
+        i128 => i128, u128 => i128,
+    );
+}
+
+/// The all-constant branch is selected without interning a literal or
+/// obtaining a second availability proof.
+enum PlannedIntConstant<'context, B: ModuleBrand> {
+    Existing(Constant<'context, B>),
+    Literal(u128),
+}
+
+impl<'context, B: ModuleBrand> PlannedIntConstant<'context, B> {
+    fn materialize<W: StaticIntWidth>(self, ty: IntType<'context, W, B>) -> Constant<'context, B> {
+        match self {
+            Self::Existing(value) => value,
+            Self::Literal(bits) => materialize_int_literal(ty, bits),
+        }
+    }
+}
+
+fn materialize_int_literal<'context, W: StaticIntWidth, B: ModuleBrand>(
+    ty: IntType<'context, W, B>,
+    bits: u128,
+) -> Constant<'context, B> {
+    // Taking the low W bits works for both signed and unsigned sources.
+    let value = ApInt::from_words(W::STATIC_BITS, &[bits as u64, (bits >> 64) as u64]);
+    ty.const_ap_int_admitted(&value).as_constant()
+}
+
+impl<'point, W: StaticIntWidth, B: ModuleBrand> protected_int::Operand<'point, W, B> {
+    fn planned_constant<'context, F, S, R>(
+        &self,
+        builder: &IrBuilder<'_, 'context, B, F, At<'point, S>, R>,
+    ) -> Option<PlannedIntConstant<'context, B>>
+    where
+        F: IrBuilderFolder<'context, B>,
+        S: Positioning,
+        R: ReturnMarker,
+    {
+        match self {
+            Self::Available(value) => {
+                let slot =
+                    ValueId::slot_of_available(value.project(IntValueId::erase_shape), builder);
+                let owner = builder.mutable_ref();
+                let data = owner.value_data(slot);
+                matches!(data.kind, ValueKindData::Constant(_)).then(|| {
+                    PlannedIntConstant::Existing(Constant::from_parts(Value::from_parts(
+                        slot, owner, data.ty,
+                    )))
+                })
+            }
+            Self::Literal(bits) => Some(PlannedIntConstant::Literal(*bits)),
+        }
+    }
+
+    fn operand_slot<'context, F, S, R>(
+        self,
+        builder: &IrBuilder<'_, 'context, B, F, At<'point, S>, R>,
+        ty: IntType<'context, W, B>,
+    ) -> crate::value::ValueSlot
+    where
+        F: IrBuilderFolder<'context, B>,
+        S: Positioning,
+        R: ReturnMarker,
+    {
+        match self {
+            Self::Available(value) => {
+                ValueId::slot_of_available(value.project(IntValueId::erase_shape), builder)
+            }
+            Self::Literal(bits) => materialize_int_literal(ty, bits).slot_trusting_same_module(),
+        }
+    }
 }
 
 /// The temporary insertion state inside `IrBuilder::with_position`.
@@ -734,6 +871,51 @@ where
     S: Positioning,
     R: ReturnMarker,
 {
+    /// Add exact-width integer operands without requesting a result name.
+    /// A fold can intern a constant expression without advancing the body
+    /// revision. The returned value is immediately available at this point.
+    pub fn int_add<W, Lhs, Rhs>(
+        &self,
+        lhs: Lhs,
+        rhs: Rhs,
+    ) -> Result<Available<'point, IntValueId<W, B>>, PublicationError>
+    where
+        W: StaticIntWidth,
+        Lhs: ProtectedIntOperand<'point, W, B>,
+        Rhs: ProtectedIntOperand<'point, W, B>,
+    {
+        let lhs = lhs.prepare(CrateOnly(()));
+        let rhs = rhs.prepare(CrateOnly(()));
+        let owner = self.mutable_ref();
+        let slot = if F::FOLD_STATIC_INT_ADD
+            && let Some(lhs) = lhs.planned_constant(self)
+            && let Some(rhs) = rhs.planned_constant(self)
+        {
+            self.module.require_publishable()?;
+            let publication = ConstantPublication::from_folder(self.fold_writer());
+            let ty = W::ir_type(owner);
+            crate::constant_fold::constant_add_admitted(
+                publication,
+                lhs.materialize(ty),
+                rhs.materialize(ty),
+            )
+            .slot_trusting_same_module()
+        } else {
+            self.append_unnamed_value_with(|_| {
+                let ty = W::ir_type(owner);
+                let data =
+                    BinaryOpData::new(lhs.operand_slot(self, ty), rhs.operand_slot(self, ty));
+                (
+                    ty.slot_trusting_same_module(),
+                    InstructionKindData::Add(data),
+                )
+            })?
+            .slot_trusting_same_module()
+        };
+        let id = IntValueId::from_raw(owner.id(), slot);
+        Ok(At::<'point, S>::output(id, CrateOnly(())))
+    }
+
     /// Publish an unnamed field address from a stack address in this scope.
     /// The registered schema and selector establish the indexing path. The
     /// default folder declines a nonconstant base. The GEP uses no no-wrap

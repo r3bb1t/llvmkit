@@ -942,7 +942,12 @@ impl<'ctx, W: IntWidth, B: ModuleBrand + 'ctx, Cap: Capability> IntType<'ctx, W,
                 rhs: value.bit_width(),
             });
         }
-        Ok(intern_int_constant(self, value.words().into()))
+        Ok(self.const_ap_int_admitted(value))
+    }
+
+    /// Intern an APInt whose width is established by its construction.
+    pub(crate) fn const_ap_int_admitted(self, value: &ApInt) -> ConstantIntValue<'ctx, W, B, Cap> {
+        intern_int_constant(self, value.words().into())
     }
 
     /// Construct an integer constant from a precomputed

@@ -176,12 +176,12 @@ fn protected_record_arithmetic_retains_schema_and_availability() -> IrResult<()>
         let offset = emit.field_gep(record, CpuStateFields::PC)?;
         emit.store(0i64, offset)?;
         let count = ir.instruction_count()?;
-        let increment = emit.int_add(1i64, 3i64, "")?;
+        let increment = emit.int_add(1i64, 3i64)?;
         assert_eq!(ir.instruction_count()?, count);
         for _ in 0..3 {
             let before = ir.instruction_count()?;
             let old = emit.load(offset)?;
-            let next = emit.int_add(old, increment, "")?;
+            let next = emit.int_add(old, increment)?;
             emit.store(next, offset)?;
             assert_eq!(ir.instruction_count()?, before + 3);
         }

@@ -570,7 +570,7 @@ pub use folder::PositionFolder;
 pub(crate) use position::protected_store::Sealed as ProtectedStoreInput;
 pub use position::{
     At, AvailabilityValueId, Available, AvailableAddress, IntoPositionedIntValue, ProtectedAddress,
-    ProtectedStoreOperand, StackAddress, StackSchema,
+    ProtectedIntOperand, ProtectedStoreOperand, StackAddress, StackSchema,
 };
 
 /// The bound for downstream helpers that use the general instruction
@@ -2214,7 +2214,7 @@ impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
 where
     B: ModuleBrand + 'ctx,
     F: IrBuilderFolder<'ctx, B>,
-    S: Positioning,
+    S: OrdinaryPosition,
     R: ReturnMarker,
 {
     /// Produce `add lhs, rhs`. Mirrors `IRBuilder::CreateAdd`.
@@ -11922,10 +11922,18 @@ where
         ty: TypeSlot,
         kind: impl IntoInstructionKind,
     ) -> Result<Instruction<'ctx, Attached, B>, crate::PublicationError> {
+        self.append_unnamed_value_with(|edit| (ty, kind.into_kind(edit)))
+    }
+
+    fn append_unnamed_value_with(
+        &self,
+        payload: impl FnOnce(&crate::module::PendingSemanticEdit<'_>) -> (TypeSlot, InstructionKindData),
+    ) -> Result<Instruction<'ctx, Attached, B>, crate::PublicationError> {
         let edit = self
             .publication_authority()
             .begin_publication(S::writer_revision(&self.publication))?;
-        let instruction = self.link_instruction(&edit, ty, kind.into_kind(&edit), None);
+        let (ty, kind) = payload(&edit);
+        let instruction = self.link_instruction(&edit, ty, kind, None);
         edit.complete();
         Ok(instruction)
     }

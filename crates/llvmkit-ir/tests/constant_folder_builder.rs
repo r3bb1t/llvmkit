@@ -17,6 +17,37 @@ use llvmkit_ir::{
 use llvmkit_ir::{VectorType, lanes};
 use llvmkit_macros::Branded;
 
+/// `IRBuilderTest::NoFolderNames` exercises `IRBuilder<NoFolder>`. At a
+/// protected position this folder must also emit an unnamed add for literals.
+#[test]
+fn protected_no_folder_add_emits_for_literals() -> IrResult<()> {
+    let mut module = module_new!("protected-no-folder")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let function = key
+        .globals()
+        .add_typed_function::<i32, (), _>("f", Linkage::External)?;
+    let entry = ir
+        .resolve(function)?
+        .append_basic_block(&mut key, "entry")?;
+    let mut builder = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let sum = builder.with_position(|emit| Ok(emit.int_add(i32::MAX, 1u32)?.id()))?;
+    let value = ir.resolve(sum)?.as_erased();
+    assert_eq!(
+        InstructionView::try_from(value)?.opcode(),
+        llvmkit_ir::instr_types::Opcode::Add
+    );
+    assert!(value.name().is_none());
+    builder.ret(sum)?;
+    assert!(
+        module
+            .verify()?
+            .to_string()
+            .contains("add i32 2147483647, 1")
+    );
+    Ok(())
+}
+
 #[derive(Branded)]
 #[branded(Debug, Clone, Copy)]
 enum FolderReturn<'ctx, B: ModuleBrand> {

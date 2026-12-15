@@ -587,7 +587,9 @@ where
 /// Seals [`TrustedFolder`] to llvmkit's own folders. Visible to the sibling
 /// folder modules, which implement it; unnameable outside the crate.
 pub(super) mod trusted_folder_sealed {
-    pub trait Sealed {}
+    pub trait Sealed {
+        const FOLD_STATIC_INT_ADD: bool;
+    }
 }
 
 /// One of llvmkit's own folders — [`NoFolder`](super::no_folder::NoFolder)
@@ -595,7 +597,8 @@ pub(super) mod trusted_folder_sealed {
 /// struct-field folding is type-correct by construction: `ConstantFolder`
 /// hands back the constant aggregate's own element, `NoFolder` folds nothing.
 /// Their GEP folds preserve the indexing operation, so a typed builder
-/// can retain the result's projected access schema.
+/// can retain the result's projected access schema. A protected scalar
+/// add also retains its width and availability through these folders.
 ///
 /// The typed derived reads rely on these folders. A folder of your
 /// own could fold a field read to a value of another type, so its builder reads
