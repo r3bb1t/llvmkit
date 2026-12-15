@@ -14,7 +14,7 @@ use crate::instr_types::{BinaryOpData, CallInstData, CastOpData, CastOpcode, Inv
 use crate::instruction::{Instruction, InstructionData, InstructionKindData, state};
 use crate::int_width::IntDyn;
 use crate::intrinsics::{IntrinsicSemantic, semantic_for_callee};
-use crate::module::{ModuleBrand, ModuleRef, PendingSemanticEdit, PublicationAuthority};
+use crate::module::{ModuleBrand, ModuleId, ModuleRef, PendingSemanticEdit, PublicationAuthority};
 use crate::pass_access::PatchBody;
 use crate::pass_context::FunctionView;
 use crate::pass_handler::{BodyEditor, FunctionPhases, HandlerName, named_iterative_patch};
@@ -25,6 +25,7 @@ use crate::pass_manager::analysis_manager::{
 };
 use crate::publication_cell::PublicationCell;
 use crate::r#type::{Type, TypeKind, TypeSlotAccess};
+use crate::r#use::Use;
 use crate::value::{IntValue, Value, ValueKindData, ValueSlot, ValueSlotAccess, ValueUse};
 use crate::value_id::IntValueId;
 use crate::{ApInt, IrError, IrResult, KnownBits};
@@ -164,6 +165,8 @@ struct ShiftRange {
 /// Cached demanded-bits result for one function.
 #[derive(Debug)]
 pub struct DemandedBits {
+    owner: ModuleId,
+    function: ValueSlot,
     /// Shared with the module, so its struct-layout cache is the module's.
     data_layout: std::sync::Arc<DataLayout>,
     alive_bits: HashMap<ValueSlot, ApInt>,
@@ -174,15 +177,20 @@ pub struct DemandedBits {
 }
 
 impl DemandedBits {
-    fn new(data_layout: std::sync::Arc<DataLayout>) -> Self {
-        Self {
-            data_layout,
+    fn new<B: ModuleBrand>(function: FunctionView<'_, B>) -> IrResult<Self> {
+        let module = function.module();
+        let mut result = Self {
+            owner: module.id(),
+            function: function.as_function().slot_trusting_same_module(),
+            data_layout: module.data_layout(),
             alive_bits: HashMap::new(),
             operand_bits: HashMap::new(),
             dead_uses: HashSet::new(),
             visited_non_integer: HashSet::new(),
             always_live: HashSet::new(),
-        }
+        };
+        result.perform_analysis(function)?;
+        Ok(result)
     }
 
     /// Return the bits demanded from an instruction value. Mirrors
@@ -213,33 +221,30 @@ impl DemandedBits {
         ))
     }
 
-    /// Return the bits demanded from operand `operand_index` of instruction `user`.
+    /// Return the bits demanded from a classified operand occurrence.
+    ///
+    /// Query while the analysis read is live. A changed occurrence or a
+    /// user outside the analyzed function is refused before cache lookup.
     pub fn operand_demanded_bits<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         &self,
-        user: Value<'ctx, B, C>,
-        operand_index: usize,
+        occurrence: Use<'ctx, B, C>,
     ) -> IrResult<ApInt> {
-        let operands = instruction_operands(user)?;
-        let Some(operand_id) = operands.get(operand_index).copied() else {
-            return Err(IrError::InvalidOperation {
-                message: "operand index out of range",
-            });
-        };
-        // boundary (F2): Task 27
+        let user = self.admit_use(occurrence)?;
+        let operand_index = occurrence.index() as usize;
         if let Some(bits) = self
             .operand_bits
             .get(&(user.slot_trusting_same_module(), operand_index))
         {
             return Ok(bits.clone());
         }
-        let operand = value_from_slot(user, operand_id);
+        let operand = occurrence.erased_operand();
         let Some(width) = int_scalar_bit_width(operand.ty()) else {
             return Ok(ApInt::low_bits_set(
                 value_scalar_size_in_bits(operand, &self.data_layout)?,
                 u32::MAX,
             ));
         };
-        if self.is_use_dead(user, operand_index)? {
+        if self.is_current_use_dead(user, operand_index) {
             return Ok(ApInt::zero(width));
         }
         // A `void` user has no bits to demand: upstream's
@@ -262,34 +267,51 @@ impl DemandedBits {
         }
     }
 
-    /// Return true if operand `operand_index` of instruction `user` has no demanded bits.
+    /// Whether a classified operand occurrence has no demanded bits.
+    ///
+    /// Query while the analysis read is live. A changed occurrence or a
+    /// user outside the analyzed function is refused before cache lookup.
     pub fn is_use_dead<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+        &self,
+        occurrence: Use<'ctx, B, C>,
+    ) -> IrResult<bool> {
+        let user = self.admit_use(occurrence)?;
+        if int_scalar_bit_width(occurrence.erased_operand().ty()).is_none() {
+            return Ok(false);
+        }
+        Ok(self.is_current_use_dead(user, occurrence.index() as usize))
+    }
+
+    fn admit_use<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+        &self,
+        occurrence: Use<'ctx, B, C>,
+    ) -> IrResult<Value<'ctx, B, C>> {
+        let user = occurrence.user();
+        if user.module.id() != self.owner {
+            return Err(IrError::ForeignValueId);
+        }
+        occurrence.require_current()?;
+        user.require_operand_owner(self.function)?;
+        Ok(user)
+    }
+
+    // Both entry points admit the occurrence and check its integer domain.
+    fn is_current_use_dead<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         &self,
         user: Value<'ctx, B, C>,
         operand_index: usize,
-    ) -> IrResult<bool> {
-        let operands = instruction_operands(user)?;
-        let Some(operand_id) = operands.get(operand_index).copied() else {
-            return Err(IrError::InvalidOperation {
-                message: "operand index out of range",
-            });
-        };
-        let operand = value_from_slot(user, operand_id);
-        if int_scalar_bit_width(operand.ty()).is_none() {
-            return Ok(false);
-        }
-        // boundary (F2): Task 27
+    ) -> bool {
         let user_slot = user.slot_trusting_same_module();
         if self.always_live.contains(&user_slot) {
-            return Ok(false);
+            return false;
         }
         if self.is_instruction_dead(user) {
-            return Ok(true);
+            return true;
         }
         if self.dead_uses.contains(&(user_slot, operand_index)) {
-            return Ok(true);
+            return true;
         }
-        Ok(self.alive_bits.get(&user_slot).is_some_and(ApInt::is_zero))
+        self.alive_bits.get(&user_slot).is_some_and(ApInt::is_zero)
     }
 
     /// Compute alive bits of one addition operand from alive output and known operands.
@@ -824,9 +846,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> FunctionAnalysis<'ctx, B> for DemandedBitsAnal
     where
         'ctx: 'v,
     {
-        let mut result = DemandedBits::new(function.module().data_layout());
-        result.perform_analysis(function)?;
-        Ok(result)
+        DemandedBits::new(function)
     }
 }
 
@@ -1019,10 +1039,8 @@ fn operand_value<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
 fn simplify_demanded_bits_iteration<B: ModuleBrand>(
     patch: &mut BodyEditor<'_, B>,
 ) -> IrResult<bool> {
-    let data_layout = patch.function().module().data_layout();
-    let mut demanded = DemandedBits::new(std::sync::Arc::clone(&data_layout));
-    demanded.perform_analysis(patch.function())?;
-    let query = ValueTrackingQuery::new(&data_layout);
+    let demanded = DemandedBits::new(patch.function())?;
+    let query = ValueTrackingQuery::new(&demanded.data_layout);
     let module = patch.module_mut();
     let authority = patch.publication_authority();
     let mut dead_to_erase = Vec::new();

@@ -10,8 +10,8 @@
 
 use llvmkit_asmparser::parser;
 use llvmkit_ir::{
-    Dyn, DynBrand, FloatPredicate, FpClassTest, FunctionValue, Module, Unverified, Value,
-    fcmp_implies_class_of_class, fcmp_to_class_test,
+    Dyn, DynBrand, FloatPredicate, FpClassTest, FunctionValue, InstructionKind, Module,
+    ScalarOrVector, Unverified, Value, fcmp_implies_class_of_class, fcmp_to_class_test,
 };
 
 fn parse(source: &str) -> Module<DynBrand, Unverified> {
@@ -58,11 +58,10 @@ fn compare_operands<'m>(
         .flat_map(|block| block.instructions().expect("live fixture block"))
         .find(|candidate| candidate.name().as_deref() == Some(name))
         .unwrap_or_else(|| panic!("fixture defines %{name}"));
-    let compare = compare
-        .kind()
-        .and_then(|kind| kind.as_cmp())
-        .unwrap_or_else(|| panic!("%{name} is a compare"));
-    (compare.lhs(), compare.rhs())
+    let Some(InstructionKind::Fcmp(ScalarOrVector::Scalar(compare))) = compare.kind() else {
+        panic!("%{name} is a scalar floating-point compare");
+    };
+    (compare.lhs().as_erased(), compare.rhs().as_erased())
 }
 
 /// The sole argument of the fixture's function *definition*.

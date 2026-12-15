@@ -7,8 +7,9 @@
 use llvmkit_ir::cmp_predicate::{CmpPredicate, IntPredicate};
 use llvmkit_ir::instr_types::BinaryOpcode;
 use llvmkit_ir::{
-    Callee, Classified, Dyn, InstructionKind, InstructionView, IntValue, IrBuilder, IrError,
-    Linkage, PointerValue, TerminatorKind, Value, module_new,
+    BinaryOperands, Callee, Classified, Cmp, Dyn, IcmpKind, InstructionKind, InstructionView,
+    IntValue, IrBuilder, IrError, Linkage, PointerValue, ProducesValue, TerminatorKind, Value,
+    module_new,
 };
 
 /// A rediscovered `load`'s pointer operand is statically a `PointerValue`.
@@ -138,8 +139,9 @@ fn binop_and_cmp_groupings() -> Result<(), IrError> {
         .expect("add classifies as a binary op");
     assert_eq!(bop.opcode(), BinaryOpcode::Add);
     assert!(bop.is_commutative());
-    assert_eq!(bop.lhs(), x.as_erased());
-    assert_eq!(bop.rhs(), y.as_erased());
+    let operands = bop.erased_operands();
+    assert_eq!(operands.lhs(), x.as_erased());
+    assert_eq!(operands.rhs(), y.as_erased());
 
     let cmp_view = InstructionView::try_from(b.resolve(cmp)?.as_erased())?;
     let cv = cmp_view
@@ -148,7 +150,17 @@ fn binop_and_cmp_groupings() -> Result<(), IrError> {
         .expect("icmp classifies as a cmp");
     assert_eq!(cv.predicate(), CmpPredicate::Int(IntPredicate::Slt));
     assert!(cv.is_integer());
-    assert_eq!(cv.lhs(), x.as_erased());
+    let Cmp::Integer(IcmpKind::ScalarInteger(compare)) = cv else {
+        panic!("icmp has scalar integer operands");
+    };
+    let compare = compare.try_shape::<i32>().expect("icmp has i32 operands");
+    let operands = BinaryOperands::operands(compare);
+    assert_eq!(operands.lhs(), x);
+    assert_eq!(operands.rhs(), y);
+    let id = compare.id();
+    assert_eq!(b.resolve(id)?.predicate(), IntPredicate::Slt);
+    assert_eq!(ProducesValue::result(compare), b.resolve(id.result_id())?);
+    assert_eq!(compare.result(), b.resolve(cmp)?);
     Ok(())
 }
 

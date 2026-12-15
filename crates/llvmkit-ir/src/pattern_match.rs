@@ -364,13 +364,18 @@ where
         if bop.opcode() != self.opcode {
             return None;
         }
-        if let (Some(lb), Some(rb)) = (self.lhs.try_match(bop.lhs()), self.rhs.try_match(bop.rhs()))
-        {
+        let operands = bop.erased_operands();
+        if let (Some(lb), Some(rb)) = (
+            self.lhs.try_match(operands.lhs()),
+            self.rhs.try_match(operands.rhs()),
+        ) {
             return Some(lb.combine(rb));
         }
         if self.commutative
-            && let (Some(lb), Some(rb)) =
-                (self.lhs.try_match(bop.rhs()), self.rhs.try_match(bop.lhs()))
+            && let (Some(lb), Some(rb)) = (
+                self.lhs.try_match(operands.rhs()),
+                self.rhs.try_match(operands.lhs()),
+            )
         {
             return Some(lb.combine(rb));
         }

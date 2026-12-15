@@ -1,12 +1,31 @@
 use llvmkit_ir::{
-    Analyses, ApInt, Constant, ConstantIntValue, DemandedBitsAnalysis, FunctionAnalysisManager,
-    IntDyn, IntValue, IrBuilder, IrError, KnownBits, Linkage, NoFolder, PointerValue, SpaceDyn,
-    TypeKindLabel, ValueTrackingQuery, VectorType, Width, ZextFlags, lanes, module_new,
+    Analyses, ApInt, BlockError, BlockId, CallInst, Constant, ConstantIntValue,
+    DemandedBitsAnalysis, Dyn, DynBrand, FunctionAnalysisManager, FunctionId, InstructionView,
+    IntDyn, IntValue, IrBuilder, IrError, KnownBits, LayoutToken, Linkage, Module, ModuleBrand,
+    NoFolder, OperandEditError, OperandRole, PointerValue, SpaceDyn, TypeKindLabel, Use,
+    ValueTrackingQuery, VectorType, Width, ZextFlags, iter::BlockCursor, lanes, module_new,
     run_function_pass, simplify_demanded_bits, simplify_demanded_bits_pass,
 };
 
 fn bits(value: ApInt) -> String {
     KnownBits::from_ap_int(value).to_string()
+}
+
+fn occurrence<'ctx, B: ModuleBrand>(
+    user: InstructionView<'ctx, B>,
+    role: OperandRole<BlockId<Dyn, B>>,
+) -> Result<Use<'ctx, B>, IrError> {
+    Ok(user
+        .classify()
+        .operand_occurrence(role)?
+        .expect("the fixture instruction has this operand role"))
+}
+
+fn call_argument<'ctx, B: ModuleBrand>(
+    call: CallInst<'ctx, Dyn, B>,
+    argument: usize,
+) -> Result<Use<'ctx, B>, IrError> {
+    occurrence(call.as_view(), OperandRole::CallArgument(argument))
 }
 
 /// Port of `llvm/test/Analysis/DemandedBits/basic.ll::test_mul`.
@@ -60,11 +79,17 @@ fn demanded_bits_basic_trunc_zext_chain() -> Result<(), IrError> {
         "11111111"
     );
     assert_eq!(
-        bits(demanded.operand_demanded_bits(m.resolve(trunc_i1)?.as_erased(), 0)?),
+        bits(demanded.operand_demanded_bits(occurrence(
+            InstructionView::try_from(m.resolve(trunc_i1)?.as_erased())?,
+            OperandRole::Source,
+        )?)?),
         "00000000000000000000000000000001"
     );
     assert_eq!(
-        bits(demanded.operand_demanded_bits(m.resolve(zext)?.as_erased(), 0)?),
+        bits(demanded.operand_demanded_bits(occurrence(
+            InstructionView::try_from(m.resolve(zext)?.as_erased())?,
+            OperandRole::Source,
+        )?)?),
         "1"
     );
     Ok(())
@@ -142,11 +167,15 @@ fn demanded_bits_add_and_or_carry_propagation() -> Result<(), IrError> {
         bits(demanded.demanded_bits(m.resolve(mask)?.as_erased())?),
         "11111111111111111111111111111111"
     );
+    let left = occurrence(
+        InstructionView::try_from(m.resolve(and_d)?.as_erased())?,
+        OperandRole::Left,
+    )?;
     assert_eq!(
-        bits(demanded.operand_demanded_bits(m.resolve(and_d)?.as_erased(), 0)?),
+        bits(demanded.operand_demanded_bits(left)?),
         "00000000000000000000000000000000"
     );
-    assert!(demanded.is_use_dead(m.resolve(and_d)?.as_erased(), 0)?);
+    assert!(demanded.is_use_dead(left)?);
     Ok(())
 }
 
@@ -438,111 +467,120 @@ fn demanded_bits_intrinsic_operand_masks_match_upstream() -> Result<(), IrError>
 
     let rev_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), rev_host)?;
     assert_eq!(
-        bits(rev_demanded.operand_demanded_bits(rev.as_erased(), 1)?),
+        bits(rev_demanded.operand_demanded_bits(call_argument(m.resolve(rev_call)?, 0)?)?),
         "11110000"
     );
 
     let swap_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), swap_host)?;
     assert_eq!(
-        bits(swap_demanded.operand_demanded_bits(swap.as_erased(), 1)?),
+        bits(swap_demanded.operand_demanded_bits(call_argument(m.resolve(swap_call)?, 0)?)?),
         "1111111100000000"
     );
 
     let fshl_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), fshl_host)?;
     assert_eq!(
-        bits(fshl_demanded.operand_demanded_bits(fshl.as_erased(), 1)?),
+        bits(fshl_demanded.operand_demanded_bits(call_argument(m.resolve(fshl_call)?, 0)?)?),
         "00000000"
     );
     assert_eq!(
-        bits(fshl_demanded.operand_demanded_bits(fshl.as_erased(), 2)?),
+        bits(fshl_demanded.operand_demanded_bits(call_argument(m.resolve(fshl_call)?, 1)?)?),
         "11110000"
     );
     assert_eq!(
-        bits(fshl_demanded.operand_demanded_bits(fshl.as_erased(), 3)?),
+        bits(fshl_demanded.operand_demanded_bits(call_argument(m.resolve(fshl_call)?, 2)?)?),
         "00000111"
     );
 
     let fshr_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), fshr_host)?;
     assert_eq!(
-        bits(fshr_demanded.operand_demanded_bits(fshr.as_erased(), 1)?),
+        bits(fshr_demanded.operand_demanded_bits(call_argument(m.resolve(fshr_call)?, 0)?)?),
         "00000000"
     );
     assert_eq!(
-        bits(fshr_demanded.operand_demanded_bits(fshr.as_erased(), 2)?),
+        bits(fshr_demanded.operand_demanded_bits(call_argument(m.resolve(fshr_call)?, 1)?)?),
         "00111100"
     );
     assert_eq!(
-        bits(fshr_demanded.operand_demanded_bits(fshr.as_erased(), 3)?),
+        bits(fshr_demanded.operand_demanded_bits(call_argument(m.resolve(fshr_call)?, 2)?)?),
         "00000111"
     );
 
     let fshr_zero_demanded =
         fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), fshr_zero_host)?;
     assert_eq!(
-        bits(fshr_zero_demanded.operand_demanded_bits(fshr_zero.as_erased(), 1)?),
+        bits(
+            fshr_zero_demanded
+                .operand_demanded_bits(call_argument(m.resolve(fshr_zero_call)?, 0)?)?
+        ),
         "00001111"
     );
     assert_eq!(
-        bits(fshr_zero_demanded.operand_demanded_bits(fshr_zero.as_erased(), 2)?),
+        bits(
+            fshr_zero_demanded
+                .operand_demanded_bits(call_argument(m.resolve(fshr_zero_call)?, 1)?)?
+        ),
         "00000000"
     );
     assert_eq!(
-        bits(fshr_zero_demanded.operand_demanded_bits(fshr_zero.as_erased(), 3)?),
+        bits(
+            fshr_zero_demanded
+                .operand_demanded_bits(call_argument(m.resolve(fshr_zero_call)?, 2)?)?
+        ),
         "00000111"
     );
 
     let wide_fshl_demanded =
         fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), wide_fshl_host)?;
     assert_eq!(
-        wide_fshl_demanded.operand_demanded_bits(wide_fshl.as_erased(), 1)?,
+        wide_fshl_demanded.operand_demanded_bits(call_argument(m.resolve(wide_fshl_call)?, 0)?)?,
         ApInt::from_words(128, &[0x7f])
     );
     assert_eq!(
-        wide_fshl_demanded.operand_demanded_bits(wide_fshl.as_erased(), 2)?,
+        wide_fshl_demanded.operand_demanded_bits(call_argument(m.resolve(wide_fshl_call)?, 1)?)?,
         ApInt::one_bit_set(128, 127)
     );
     assert_eq!(
-        wide_fshl_demanded.operand_demanded_bits(wide_fshl.as_erased(), 3)?,
+        wide_fshl_demanded.operand_demanded_bits(call_argument(m.resolve(wide_fshl_call)?, 2)?)?,
         ApInt::from_words(128, &[127])
     );
 
     let umax_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), umax_host)?;
     assert_eq!(
-        bits(umax_demanded.operand_demanded_bits(umax.as_erased(), 1)?),
+        bits(umax_demanded.operand_demanded_bits(call_argument(m.resolve(umax_call)?, 0)?)?),
         "11110000"
     );
     assert_eq!(
-        bits(umax_demanded.operand_demanded_bits(umax.as_erased(), 2)?),
+        bits(umax_demanded.operand_demanded_bits(call_argument(m.resolve(umax_call)?, 1)?)?),
         "11110000"
     );
 
     let umin_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), umin_host)?;
     assert_eq!(
-        bits(umin_demanded.operand_demanded_bits(umin.as_erased(), 1)?),
+        bits(umin_demanded.operand_demanded_bits(call_argument(m.resolve(umin_call)?, 0)?)?),
         "11110000"
     );
     assert_eq!(
-        bits(umin_demanded.operand_demanded_bits(umin.as_erased(), 2)?),
+        bits(umin_demanded.operand_demanded_bits(call_argument(m.resolve(umin_call)?, 1)?)?),
         "11110000"
     );
 
     let smax_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), smax_host)?;
     assert_eq!(
-        bits(smax_demanded.operand_demanded_bits(smax.as_erased(), 1)?),
+        bits(smax_demanded.operand_demanded_bits(call_argument(m.resolve(smax_call)?, 0)?)?),
         "11110000"
     );
     assert_eq!(
-        bits(smax_demanded.operand_demanded_bits(smax.as_erased(), 2)?),
+        bits(smax_demanded.operand_demanded_bits(call_argument(m.resolve(smax_call)?, 1)?)?),
         "11110000"
     );
 
     let smin_demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), smin_host)?;
     assert_eq!(
-        bits(smin_demanded.operand_demanded_bits(smin.as_erased(), 1)?),
+        bits(smin_demanded.operand_demanded_bits(call_argument(m.resolve(smin_call)?, 0)?)?),
         "11110000"
     );
     assert_eq!(
-        bits(smin_demanded.operand_demanded_bits(smin.as_erased(), 2)?),
+        bits(smin_demanded.operand_demanded_bits(call_argument(m.resolve(smin_call)?, 1)?)?),
         "11110000"
     );
     Ok(())
@@ -586,7 +624,7 @@ fn demanded_bits_ignore_mismatched_intrinsic_declarations() -> Result<(), IrErro
     fam.register_pass(DemandedBitsAnalysis);
     let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), host)?;
     assert_eq!(
-        bits(demanded.operand_demanded_bits(call.as_erased(), 1)?),
+        bits(demanded.operand_demanded_bits(call_argument(m.resolve(call_call)?, 0)?)?),
         "1111111111111111"
     );
     Ok(())
@@ -615,11 +653,121 @@ fn operands_of_dead_integer_instruction_are_dead() -> Result<(), IrError> {
     let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
 
     assert!(demanded.is_instruction_dead(m.resolve(dead)?.as_erased()));
-    assert!(demanded.is_use_dead(m.resolve(dead)?.as_erased(), 0)?);
+    let left = occurrence(
+        InstructionView::try_from(m.resolve(dead)?.as_erased())?,
+        OperandRole::Left,
+    )?;
+    assert!(demanded.is_use_dead(left)?);
     assert_eq!(
-        bits(demanded.operand_demanded_bits(m.resolve(dead)?.as_erased(), 0)?),
+        bits(demanded.operand_demanded_bits(left)?),
         "00000000000000000000000000000000"
     );
+    Ok(())
+}
+
+/// llvmkit-specific check for an observed use retained across an edit.
+/// `llvm/lib/Analysis/DemandedBits.cpp::DemandedBits::getDemandedBits(Use *)`
+/// and `isUseDead` inspect the current operand through LLVM's in-place use.
+#[test]
+fn demanded_bits_refuses_a_changed_occurrence() -> Result<(), IrError> {
+    let mut module = module_new!("demanded-historical-use")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let i32_ty = m.i32_type();
+    let signature = m.function_type(i32_ty, [i32_ty.as_type()])?;
+    let function = key
+        .globals()
+        .add_function_dyn("f", signature, Linkage::External)?;
+    let entry = m.resolve(function)?.append_basic_block(&mut key, "entry")?;
+    let builder = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+    let input: IntValue<'_, i32, _> = m.resolve(function)?.param(0)?.try_into()?;
+    let source = builder.int_add::<i32, _, _, _>(input, i32_ty.const_int(1_u32), "source")?;
+    let masked = builder.int_and::<i32, _, _, _>(source, i32_ty.const_int(15_u32), "masked")?;
+    let masked_view = InstructionView::try_from(m.resolve(masked)?.as_erased())?;
+    let observed = occurrence(masked_view, OperandRole::Left)?;
+
+    let (definition, cursor) = BlockCursor::at_start(builder.into_insert_block())
+        .step()
+        .expect("the source is the first instruction");
+    definition.replace_all_uses_with(&mut key, i32_ty.const_int(16_u32))?;
+    IrBuilder::with_folder(&mut key, NoFolder)
+        .position_at_end(cursor.into_block())?
+        .ret(masked)?;
+
+    let mut manager = FunctionAnalysisManager::new();
+    manager.register_pass(DemandedBitsAnalysis);
+    let demanded = manager.result::<DemandedBitsAnalysis, _>(key.analysis_read(), function)?;
+    assert_eq!(
+        demanded.operand_demanded_bits(observed),
+        Err(IrError::OperandEdit(OperandEditError::StaleUse))
+    );
+    assert_eq!(
+        demanded.is_use_dead(observed),
+        Err(IrError::OperandEdit(OperandEditError::StaleUse))
+    );
+    let current = occurrence(masked_view, OperandRole::Left)?;
+    assert!(!demanded.is_use_dead(current)?);
+    assert_eq!(
+        demanded.operand_demanded_bits(current)?,
+        ApInt::low_bits_set(32, 4)
+    );
+    Ok(())
+}
+
+/// llvmkit-specific subject admission for the per-function analysis in
+/// `llvm/lib/Analysis/DemandedBits.cpp::DemandedBits::performAnalysis`.
+#[test]
+fn demanded_bits_refuses_uses_outside_the_analyzed_function() -> Result<(), IrError> {
+    fn body<'ctx>(
+        layout: &mut LayoutToken<'ctx, DynBrand>,
+        name: &str,
+    ) -> Result<(FunctionId<Dyn, DynBrand>, Use<'ctx, DynBrand>), IrError> {
+        let ir = layout.module();
+        let ty = ir.i32_type();
+        let signature = ir.function_type(ty, [ty.as_type()])?;
+        let function = layout
+            .globals()
+            .add_function_dyn(name, signature, Linkage::External)?;
+        let handle = ir.resolve(function)?;
+        let entry = handle.append_basic_block(layout, "entry")?;
+        let builder = IrBuilder::at_end(layout, entry)?;
+        let input: IntValue<'_, i32, _> = handle.param(0)?.try_into()?;
+        let masked = builder.int_and::<i32, _, _, _>(input, ty.const_int(15_u32), "masked")?;
+        let user = InstructionView::try_from(ir.resolve(masked)?.as_erased())?;
+        builder.ret(masked)?;
+        Ok((function, occurrence(user, OperandRole::Left)?))
+    }
+
+    let mut home = Module::dynamic("home")?;
+    let mut foreign = Module::dynamic("foreign")?;
+    let mut home_layout = home.layout_token();
+    let mut foreign_layout = foreign.layout_token();
+    let (function, local) = body(&mut home_layout, "f")?;
+    let (_, foreign_use) = body(&mut foreign_layout, "f")?;
+    let (_, other_function_use) = body(&mut home_layout, "g")?;
+
+    let mut manager = FunctionAnalysisManager::new();
+    manager.register_pass(DemandedBitsAnalysis);
+    let demanded =
+        manager.result::<DemandedBitsAnalysis, _>(home_layout.analysis_read(), function)?;
+    assert_eq!(
+        demanded.operand_demanded_bits(local)?,
+        ApInt::low_bits_set(32, 4)
+    );
+    assert!(!demanded.is_use_dead(local)?);
+    for (observed, expected) in [
+        (foreign_use, IrError::ForeignValueId),
+        (
+            other_function_use,
+            IrError::Block(BlockError::BlockNotInFunction),
+        ),
+    ] {
+        assert_eq!(
+            demanded.operand_demanded_bits(observed),
+            Err(expected.clone())
+        );
+        assert_eq!(demanded.is_use_dead(observed), Err(expected));
+    }
     Ok(())
 }
 
@@ -968,7 +1116,10 @@ fn variable_lshr_with_known_amount_range_demands_reachable_source_bits() -> Resu
     fam.register_pass(DemandedBitsAnalysis);
     let demanded = fam.result::<DemandedBitsAnalysis, _>(key.analysis_read(), f)?;
     assert_eq!(
-        bits(demanded.operand_demanded_bits(m.resolve(shifted)?.as_erased(), 0)?),
+        bits(demanded.operand_demanded_bits(occurrence(
+            InstructionView::try_from(m.resolve(shifted)?.as_erased())?,
+            OperandRole::Left,
+        )?)?),
         "00000000000000000000000000001111"
     );
     Ok(())
@@ -1045,7 +1196,7 @@ fn a_value_with_no_bit_width_is_refused_with_its_reason() -> Result<(), IrError>
     let x: IntValue<'_, i32, _> = m.resolve(f)?.param(0)?.try_into()?;
     let p: PointerValue<'_, SpaceDyn, _> = m.resolve(f)?.param(1)?.try_into()?;
     let sum = b.int_add::<i32, _, _, _>(x, i32_ty.const_int(1_u32), "sum")?;
-    let store = b.store(sum, p)?.to_erased();
+    let store = b.store(sum, p)?;
     b.ret_void()?;
 
     let mut fam = FunctionAnalysisManager::new();
@@ -1057,13 +1208,13 @@ fn a_value_with_no_bit_width_is_refused_with_its_reason() -> Result<(), IrError>
         "11111111111111111111111111111111"
     );
     assert_eq!(
-        demanded.demanded_bits(store),
+        demanded.demanded_bits(store.to_erased()),
         Err(IrError::UnsizedType {
             kind: TypeKindLabel::Void
         })
     );
     assert_eq!(
-        demanded.operand_demanded_bits(store, 0),
+        demanded.operand_demanded_bits(occurrence(store.as_view(), OperandRole::StoredValue)?),
         Err(IrError::UnsizedType {
             kind: TypeKindLabel::Void
         })

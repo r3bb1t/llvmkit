@@ -1,0 +1,65 @@
+error[E0432]: unresolved imports `llvmkit_ir::User`, `llvmkit_ir::user`
+ --> tests/compile_fail/unclassified_instruction_has_no_operand_route.rs:6:78
+  |
+6 |     DynBrand, Instruction, InstructionView, NonTerminator, OperandRole, Use, User, Value, user,
+  |                                                                              ^^^^         ^^^^ no `user` in the root
+  |                                                                              |
+  |                                                                              no `User` in the root
+  |
+help: a similar name exists in the module
+  |
+6 -     DynBrand, Instruction, InstructionView, NonTerminator, OperandRole, Use, User, Value, user,
+6 +     DynBrand, Instruction, InstructionView, NonTerminator, OperandRole, Use, Use, Value, user,
+  |
+help: a similar name exists in the module
+  |
+6 -     DynBrand, Instruction, InstructionView, NonTerminator, OperandRole, Use, User, Value, user,
+6 +     DynBrand, Instruction, InstructionView, NonTerminator, OperandRole, Use, User, Value, use,
+  |
+
+error[E0599]: no method named `operand` found for struct `InstructionView<'ctx, B, C>` in the current scope
+  --> tests/compile_fail/unclassified_instruction_has_no_operand_route.rs:16:18
+   |
+16 |     let _ = view.operand(0);
+   |                  ^^^^^^^ method not found in `InstructionView<'_, DynBrand>`
+
+error[E0599]: no method named `operand_occurrences` found for struct `InstructionView<'ctx, B, C>` in the current scope
+  --> tests/compile_fail/unclassified_instruction_has_no_operand_route.rs:17:18
+   |
+17 |     let _ = view.operand_occurrences();
+   |                  ^^^^^^^^^^^^^^^^^^^ method not found in `InstructionView<'_, DynBrand>`
+
+error[E0599]: no method named `operand_use` found for struct `llvmkit_ir::Instruction<'ctx, S, B>` in the current scope
+  --> tests/compile_fail/unclassified_instruction_has_no_operand_route.rs:18:22
+   |
+18 |     let _ = attached.operand_use(0);
+   |                      ^^^^^^^^^^^ method not found in `llvmkit_ir::Instruction<'_, Attached, DynBrand>`
+
+error[E0599]: no method named `operand_target` found for struct `NonTerminator<'ctx, B, C>` in the current scope
+  --> tests/compile_fail/unclassified_instruction_has_no_operand_route.rs:19:22
+   |
+19 |     let _ = ordinary.operand_target(OperandRole::Left);
+   |                      ^^^^^^^^^^^^^^ method not found in `NonTerminator<'_, DynBrand>`
+
+error[E0599]: no method named `operand_occurrence` found for struct `llvmkit_ir::Value<'ctx, B, C>` in the current scope
+  --> tests/compile_fail/unclassified_instruction_has_no_operand_route.rs:20:19
+   |
+20 |     let _ = value.operand_occurrence(OperandRole::Left);
+   |                   ^^^^^^^^^^^^^^^^^^ method not found in `llvmkit_ir::Value<'_, DynBrand>`
+
+error[E0599]: no method named `operand` found for struct `InstructionView<'ctx, B, C>` in the current scope
+  --> tests/compile_fail/unclassified_instruction_has_no_operand_route.rs:21:52
+   |
+21 |     let _ = value.users().unwrap().next().unwrap().operand(0);
+   |                                                    ^^^^^^^ method not found in `InstructionView<'_, DynBrand>`
+
+error[E0624]: method `index` is private
+  --> tests/compile_fail/unclassified_instruction_has_no_operand_route.rs:22:24
+   |
+22 |     let _ = occurrence.index();
+   |                        ^^^^^ private method
+   |
+  ::: src/use.rs
+   |
+   |     pub(crate) fn index(self) -> u32 {
+   |     -------------------------------- private method defined here

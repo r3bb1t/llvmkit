@@ -1,8 +1,9 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
     Analyses, CfgBlockPlacement, CfgEdgeTarget, CfgEditPlan, CfgPlanError, CfgSwitchCase,
-    CfgTerminator, DominatorTree, Dominators, DynBrand, FunctionPhases, FunctionView, IntDyn,
-    IntValue, IrError, IrResult, iterative_function, run_function_pass,
+    CfgTerminator, DominatorTree, Dominators, DynBrand, FunctionPhases, FunctionView,
+    InstructionKind, IntDyn, IntValue, IrError, IrResult, OperandRole, ScalarOrVector,
+    iterative_function, run_function_pass,
 };
 
 /// No upstream counterpart for projecting edits. Checks the rule in
@@ -646,13 +647,12 @@ replacement:
                 IrResult::Ok(plan)
             };
 
+            let Some(InstructionKind::Add(ScalarOrVector::Scalar(left_add))) = left.kind() else {
+                panic!("expected a scalar add");
+            };
             editor.replace_operand_erased(
-                &left.as_non_terminator().unwrap().operand_target(0)?,
-                left.kind()
-                    .and_then(|kind| kind.as_binary_op())
-                    .unwrap()
-                    .rhs()
-                    .id(),
+                &left.classify().operand_target(OperandRole::Left)?,
+                left_add.rhs().as_erased().id(),
             )?;
             let before = capture()?;
             editor.replace_all_uses(&left, right.to_erased())?;
@@ -669,14 +669,12 @@ replacement:
             }
 
             let current = capture()?;
+            let Some(InstructionKind::Add(ScalarOrVector::Scalar(right_add))) = right.kind() else {
+                panic!("expected a scalar add");
+            };
             editor.replace_operand_erased(
-                &right.as_non_terminator().unwrap().operand_target(0)?,
-                right
-                    .kind()
-                    .and_then(|kind| kind.as_binary_op())
-                    .unwrap()
-                    .rhs()
-                    .id(),
+                &right.classify().operand_target(OperandRole::Left)?,
+                right_add.rhs().as_erased().id(),
             )?;
             editor.apply_cfg_edit(current)?;
             assert_eq!(left.to_erased().num_uses()?, 2);
@@ -776,10 +774,8 @@ replacement:
             };
             let a = add.lhs().as_erased().id();
             let b = add.rhs().as_erased().id();
-            editor.replace_operand_erased(
-                &other.as_non_terminator().unwrap().operand_target(0)?,
-                b,
-            )?;
+            editor
+                .replace_operand_erased(&other.classify().operand_target(OperandRole::Left)?, b)?;
             for stale in [analyzed, indirect] {
                 assert!(matches!(
                     editor.apply_cfg_edit(stale),
@@ -788,7 +784,7 @@ replacement:
             }
             for replacement in [b, a] {
                 editor.replace_operand_erased(
-                    &sum.as_non_terminator().unwrap().operand_target(0)?,
+                    &sum.classify().operand_target(OperandRole::Left)?,
                     replacement,
                 )?;
             }

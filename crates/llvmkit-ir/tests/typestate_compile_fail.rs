@@ -125,6 +125,7 @@ fn typestate_compile_fail() {
     );
     t.compile_fail("tests/compile_fail/per_opcode_handle_cannot_mint_instruction.rs");
     t.compile_fail("tests/compile_fail/classified_integer_instruction_contract.rs");
+    t.compile_fail("tests/compile_fail/unclassified_instruction_has_no_operand_route.rs");
     t.compile_fail("tests/compile_fail/dynamic_vector_element_cannot_forge_static_layout.rs");
     t.compile_fail("tests/compile_fail/value_cannot_mint_instruction_lifecycle.rs");
     t.compile_fail("tests/compile_fail/block_terminator_view_cannot_erase.rs");

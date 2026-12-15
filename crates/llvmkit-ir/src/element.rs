@@ -16,9 +16,8 @@
 //! include `f32`, `f64`, [`Half`], [`Bfloat`], [`Fp128`], [`X86Fp80`], and
 //! [`PpcFp128`]. [`ElemDyn`] leaves the element category open.
 //!
-//! This slice ships leaf scalar elements only; nested aggregates (arrays of
-//! arrays, vectors of pointers) are future work and deliberately absent
-//! from the marker set.
+//! [`PointerShape`] retains the address space of pointer elements. Nested
+//! aggregate shapes use a separate projection.
 //!
 //! This module replaces two earlier, deleted scaffold modules
 //! (`vector_element.rs` / `sized_element.rs`), whose element-type-as-*type-
@@ -31,8 +30,11 @@
 //! The base trait is **sealed** — the set of leaf element markers is closed,
 //! not an extension point.
 
+use core::marker::PhantomData;
+
+use crate::addr_space::AddrSpace;
 use crate::capability::Capability;
-use crate::float_kind::{Bfloat, Fp128, Half, PpcFp128, StaticFloatKind, X86Fp80};
+use crate::float_kind::{Bfloat, FloatDyn, Fp128, Half, PpcFp128, StaticFloatKind, X86Fp80};
 use crate::int_width::{IntDyn, StaticIntWidth, Width};
 use crate::module::{ModuleBrand, ModuleRef};
 use crate::r#type::Type;
@@ -41,21 +43,28 @@ use crate::value::{FloatValue, IntValue, IntoErasedValue, IsValue, Value};
 /// Base marker trait — the bound a typed vector/array handle's element
 /// parameter carries. The element analog of [`IntWidth`](crate::IntWidth).
 ///
-/// Implemented by the int-width scalar markers, the float-kind markers, and
-/// [`ElemDyn`]. Sealed: the leaf element set is part of the IR shape, not an
-/// extension point.
+/// Implemented by the integer-width and float-kind markers, [`PointerShape`],
+/// and [`ElemDyn`]. The set of element markers is sealed.
 pub trait VecElem: sealed::Sealed + Copy + 'static + core::fmt::Debug {}
 
 /// Element-erased marker. The handle still tracks its element type as
 /// runtime data; this marker only signals "the type system does not know
 /// the element." The default for a typed handle's element parameter, and
-/// the element analog of [`IntDyn`](crate::IntDyn).
+/// the element analog of [`IntDyn`].
 ///
 /// Used by parsed IR and APIs that genuinely cannot be statically typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ElemDyn;
 impl sealed::Sealed for ElemDyn {}
 impl VecElem for ElemDyn {}
+
+/// A pointer shape with a static or runtime address space. It carries no
+/// pointee or memory-access schema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PointerShape<A: AddrSpace>(PhantomData<A>);
+
+impl<A: AddrSpace> sealed::Sealed for PointerShape<A> {}
+impl<A: AddrSpace> VecElem for PointerShape<A> {}
 
 /// Unforgeable in-crate witness gating [`StaticVecElem::wrap_value`] — the raw,
 /// unchecked `Value` → typed scalar-handle wrap. The type is public so it can
@@ -170,6 +179,9 @@ macro_rules! impl_vec_elem_float {
     )+ };
 }
 impl_vec_elem_float!(f32, f64, Half, Bfloat, Fp128, X86Fp80, PpcFp128);
+
+impl sealed::Sealed for FloatDyn {}
+impl VecElem for FloatDyn {}
 
 mod sealed {
     pub trait Sealed {}

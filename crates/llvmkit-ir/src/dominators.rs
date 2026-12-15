@@ -19,7 +19,7 @@ use super::instruction::{InstructionKindData, InstructionView};
 use super::marker::{Dyn, ReturnMarker};
 use super::module::{ModuleBrand, ModuleId};
 use super::pass_context::{BasicBlockView, FunctionView};
-use super::r#use::Use;
+use super::r#use::{OperandRole, Use};
 use super::value::{IsValue, SealedValueSlot, Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use super::value_id::BlockId;
 use crate::{CrateOnly, IrResult};
@@ -340,7 +340,13 @@ impl DominatorTree {
         edge: Use<'_, B, C>,
     ) -> Option<UsePosition<'_>> {
         let user = edge.user().id().snapshot_slot_in(self.owner)?;
-        self.operand_position(user, edge.index())
+        let site = self.operand_position(user, edge.index())?;
+        if let OperandRole::PhiIncoming { predecessor, .. } = edge.role()
+            && predecessor.snapshot_slot_in(self.owner) != Some(site.block)
+        {
+            return None;
+        }
+        Some(site)
     }
 
     fn operand_position(&self, user: ValueSlot, index: u32) -> Option<UsePosition<'_>> {

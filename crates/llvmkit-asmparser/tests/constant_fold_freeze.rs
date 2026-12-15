@@ -22,8 +22,8 @@
 use llvmkit_asmparser::parser;
 use llvmkit_ir::analysis::constant_folding;
 use llvmkit_ir::{
-    Constant, DataLayout, DynBrand, FoldNonDeterminism, InstructionView, Module, Unverified, User,
-    constant_fold_inst_operands,
+    Constant, DataLayout, DynBrand, FoldNonDeterminism, InstructionKind, InstructionView, Module,
+    Unverified, constant_fold_inst_operands,
 };
 
 fn parse(source: &str) -> Module<DynBrand, Unverified> {
@@ -52,16 +52,17 @@ fn named<'m>(
     found.unwrap_or_else(|| panic!("fixture defines %{name}"))
 }
 
-/// The first operand of `%name` in `@function`, as the fixture writes it.
+/// The operand of the `freeze` named `%name` in `@function`, as the fixture writes it.
 fn written_operand<'m>(
     module: &'m Module<DynBrand, Unverified>,
     function: &str,
     name: &str,
 ) -> Constant<'m, DynBrand> {
-    let operand = named(module, function, name)
-        .operand(0)
-        .unwrap_or_else(|| panic!("%{name} has an operand"));
-    Constant::try_from(operand).unwrap_or_else(|_| panic!("%{name}'s operand is a constant"))
+    let Some(InstructionKind::Freeze(freeze)) = named(module, function, name).kind() else {
+        panic!("%{name} is a freeze");
+    };
+    Constant::try_from(freeze.operand())
+        .unwrap_or_else(|_| panic!("%{name}'s operand is a constant"))
 }
 
 /// What `ConstantFoldInstOperands` folds `%name` of `@function` to, handed

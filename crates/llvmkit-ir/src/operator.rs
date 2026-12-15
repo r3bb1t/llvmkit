@@ -192,7 +192,7 @@ pub(crate) fn fp_math_operator_flags<'ctx, B: ModuleBrand + 'ctx, C: Capability>
 ///
 /// Implemented for [`AddInst`], [`SubInst`], [`MulInst`], and [`ShlInst`]
 /// — the four opcodes LLVM's `OverflowingBinaryOperator::classof` accepts.
-pub trait OverflowingBinaryOperator<'ctx> {
+pub trait OverflowingBinaryOperator<'ctx>: sealed::Overflowing {
     /// `nuw` flag.
     fn has_no_unsigned_wrap(self) -> bool;
     /// `nsw` flag.
@@ -202,9 +202,25 @@ pub trait OverflowingBinaryOperator<'ctx> {
 /// Common interface for the binary operators that carry the `exact` flag.
 /// Mirrors `PossiblyExactOperator` — implemented for [`UdivInst`],
 /// [`SdivInst`], [`LshrInst`], and [`AshrInst`].
-pub trait PossiblyExactOperator<'ctx> {
+pub trait PossiblyExactOperator<'ctx>: sealed::Exact {
     /// `exact` flag.
     fn is_exact(&self) -> bool;
+}
+
+mod sealed {
+    use super::*;
+
+    pub trait Overflowing {}
+    pub trait Exact {}
+
+    impl<S: crate::IntegerShape, B: ModuleBrand, C: Capability> Overflowing for AddInst<'_, S, B, C> {}
+    impl<S: crate::IntegerShape, B: ModuleBrand, C: Capability> Overflowing for SubInst<'_, S, B, C> {}
+    impl<B: ModuleBrand, C: Capability> Overflowing for MulInst<'_, B, C> {}
+    impl<B: ModuleBrand, C: Capability> Overflowing for ShlInst<'_, B, C> {}
+    impl<B: ModuleBrand, C: Capability> Exact for UdivInst<'_, B, C> {}
+    impl<B: ModuleBrand, C: Capability> Exact for SdivInst<'_, B, C> {}
+    impl<B: ModuleBrand, C: Capability> Exact for LshrInst<'_, B, C> {}
+    impl<B: ModuleBrand, C: Capability> Exact for AshrInst<'_, B, C> {}
 }
 
 impl<'ctx, S: crate::IntegerShape, B: ModuleBrand, C: Capability> OverflowingBinaryOperator<'ctx>

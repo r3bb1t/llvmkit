@@ -27,6 +27,7 @@ use super::basic_block::BasicBlock;
 use super::block_params::BlockParamsDyn;
 use super::block_state::Unterminated;
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable};
+use super::comparison::{Cmp, FcmpKind, IcmpKind};
 use super::error::{InstructionCloneError, OperandEditError, PhiEditError, ValueCategoryLabel};
 use super::float_kind::FloatDyn;
 use super::function::FunctionValue;
@@ -46,14 +47,13 @@ use super::instr_types::{
 use super::instructions::{
     AddrSpaceCastInst, AllocaInst, AndInst, AshrInst, AtomicCmpXchgInst, AtomicRmwInst, BinaryOp,
     BitCastInst, BranchInst, CallBrInst, CallInst, CatchPadInst, CatchReturnInst, CatchSwitchInst,
-    CleanupPadInst, CleanupReturnInst, Cmp, ExtractElementInst, ExtractValueInst, FaddInst,
-    FcmpInst, FdivInst, FenceInst, FmulInst, FnegInst, FpExtInst, FpPhiInst, FpToSiInst,
-    FpToUiInst, FpTruncInst, FreezeInst, FremInst, FsubInst, GepInst, IcmpInst, IndirectBrInst,
-    InsertElementInst, InsertValueInst, IntToPtrInst, InvokeInst, LandingPadInst, LoadInst,
-    LshrInst, MulInst, OrInst, OtherPhiInst, PhiInst, PointerPhiInst, PtrToAddrInst, PtrToIntInst,
-    ResumeInst, RetInst, SdivInst, SelectInst, SextInst, ShlInst, ShuffleVectorInst, SiToFpInst,
-    SremInst, StoreInst, SwitchInst, TruncInst, UdivInst, UiToFpInst, UnreachableInst, UremInst,
-    VaArgInst, XorInst, ZextInst,
+    CleanupPadInst, CleanupReturnInst, ExtractElementInst, ExtractValueInst, FaddInst, FdivInst,
+    FenceInst, FmulInst, FnegInst, FpExtInst, FpPhiInst, FpToSiInst, FpToUiInst, FpTruncInst,
+    FreezeInst, FremInst, FsubInst, GepInst, IndirectBrInst, InsertElementInst, InsertValueInst,
+    IntToPtrInst, InvokeInst, LandingPadInst, LoadInst, LshrInst, MulInst, OrInst, OtherPhiInst,
+    PhiInst, PointerPhiInst, PtrToAddrInst, PtrToIntInst, ResumeInst, RetInst, SdivInst,
+    SelectInst, SextInst, ShlInst, ShuffleVectorInst, SiToFpInst, SremInst, StoreInst, SwitchInst,
+    TruncInst, UdivInst, UiToFpInst, UnreachableInst, UremInst, VaArgInst, XorInst, ZextInst,
 };
 use super::int_width::IntDyn;
 use super::intrinsics::IntrinsicId;
@@ -71,7 +71,6 @@ use super::publication_cell::{PublicationCell, PublicationStorage};
 use super::term_open_state::Closed as TermClosed;
 use super::r#type::{TypeSlot, TypeSlotAccess};
 use super::r#use::{OperandRole, Use};
-use super::user::User;
 use super::value::{
     HasDebugLoc, HasName, IsValue, SetName, Typed, UseListStorage, Value, ValueData, ValueKindData,
     ValueSlot, ValueSlotAccess, ValueUse, sealed,
@@ -457,42 +456,34 @@ impl InstructionKindData {
         slots
     }
 
-    fn editable_operand<P>(
-        &self,
-        index: u32,
-        predecessor: impl FnMut(ValueSlot) -> P,
-    ) -> IrResult<(ValueSlot, OperandRole<P>)> {
+    fn require_editable_operands(&self) -> IrResult<()> {
         let opcode = self.opcode();
-        if !opcode.is_binary_op()
-            && !matches!(
+        if opcode.is_binary_op()
+            || matches!(
                 opcode,
                 Opcode::Fneg | Opcode::Fcmp | Opcode::Load | Opcode::Store
             )
         {
-            return Err(OperandEditError::UnsupportedOpcode { opcode }.into());
+            Ok(())
+        } else {
+            Err(OperandEditError::UnsupportedOpcode { opcode }.into())
         }
-        let (operand, count) = self.operand_at(index, predecessor);
-        operand.ok_or(IrError::OperandEdit(OperandEditError::OutOfRange {
-            index,
-            count,
-        }))
     }
 
-    fn operand_at<P>(
+    fn find_operand<P: PartialEq>(
         &self,
-        index: u32,
+        wanted: OperandRole<P>,
         predecessor: impl FnMut(ValueSlot) -> P,
-    ) -> (Option<(ValueSlot, OperandRole<P>)>, usize) {
-        let index = usize::try_from(index).ok();
-        let mut count = 0;
+    ) -> Option<(u32, ValueSlot)> {
+        let mut index = 0;
         let mut operand = None;
         self.visit_operand_cells(predecessor, |cell, role| {
-            if index == Some(count) {
-                operand = Some((cell.slot(), role));
+            if role == wanted {
+                operand = Some((index, cell.slot()));
             }
-            count += 1;
+            index += 1;
         });
-        (operand, count)
+        operand
     }
 
     // Registration, lookup and replacement share this order. A visitor runs
@@ -894,14 +885,14 @@ pub struct InstructionView<'ctx, B: ModuleBrand, C: Capability = Mutable> {
 }
 
 /// A retained operand occurrence for [`crate::FnPatch::replace_operand_erased`].
-/// Created by [`NonTerminator::operand_target`]. This owns the identities and
+/// Created by [`Classified::operand_target`]. This owns the identities and
 /// a weak revision marker, so it can leave a pass read without borrowing IR.
 /// The editor checks availability in the current function.
 #[derive(Branded)]
 #[branded(Clone, Debug)]
 pub struct OperandTarget<B: ModuleBrand> {
     observed: ObservedOperand<B>,
-    index: u32,
+    role: OperandRole<BlockId<Dyn, B>>,
 }
 
 /// A predecessor's contribution to a PHI, including all its parallel edges.
@@ -963,27 +954,6 @@ impl<B: ModuleBrand> ObservedOperand<B> {
     }
 }
 
-impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> NonTerminator<'ctx, B, C> {
-    /// Observe one editable occurrence in the current instruction. The index
-    /// follows [`User::operand_use`], including equal operands at distinct
-    /// indices. Binary arithmetic and logic, floating-point negation and
-    /// comparison, loads and stores support this edit. For a PHI, use
-    /// [`PhiKind::incoming_target`].
-    ///
-    /// Changes to this instruction expire the target, even if a later edit
-    /// restores the old operand. Observe again when planning a second edit.
-    pub fn operand_target(&self, index: u32) -> IrResult<OperandTarget<B>> {
-        let user = self.view;
-        user.module.require_live(user.id)?;
-        let (slot, _) = user.data().kind.editable_operand(index, |_| ())?;
-        let expected = ValueId::from_raw(user.module.id(), slot);
-        Ok(OperandTarget {
-            observed: ObservedOperand::capture(user, expected)?,
-            index,
-        })
-    }
-}
-
 impl<B: ModuleBrand> OperandTarget<B> {
     /// Include the matched computation, its placement and its transitive
     /// premises. The editor admits these together with this occurrence.
@@ -1012,16 +982,17 @@ impl<B: ModuleBrand> OperandTarget<B> {
     ) -> IrResult<CurrentOperand<'ctx, B, C>> {
         let user = self.observed.admit(module, OperandEditError::StaleUse)?;
         let old = self.observed.expected.resolve_checked(module)?;
-        let (slot, role) = user
+        let (index, slot) = user
             .data()
             .kind
-            .editable_operand(self.index, |block| BlockId::from_raw(module.id(), block))?;
+            .find_operand(self.role, |block| BlockId::from_raw(module.id(), block))
+            .ok_or(OperandEditError::StaleUse)?;
         if slot != old.slot_trusting_same_module() {
             return Err(OperandEditError::StaleUse.into());
         }
         Ok(CurrentOperand {
             user,
-            edge: Use::new(user, old, role, self.index),
+            edge: Use::new(user, old, self.role, index),
         })
     }
 }
@@ -1916,9 +1887,9 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
             InstructionKindData::Frem(_) => {
                 Some(InstructionKind::Frem(FremInst::from_raw(id, module, ty)))
             }
-            InstructionKindData::Fcmp(_) => {
-                Some(InstructionKind::Fcmp(FcmpInst::from_raw(id, module, ty)))
-            }
+            InstructionKindData::Fcmp(payload) => Some(InstructionKind::Fcmp(FcmpKind::classify(
+                id, module, ty, payload,
+            ))),
             InstructionKindData::Alloca(_) => Some(InstructionKind::Alloca(AllocaInst::from_raw(
                 id, module, ty,
             ))),
@@ -1964,9 +1935,9 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
                 };
                 Some(InstructionKind::Cast(cast))
             }
-            InstructionKindData::Icmp(_) => {
-                Some(InstructionKind::Icmp(IcmpInst::from_raw(id, module, ty)))
-            }
+            InstructionKindData::Icmp(payload) => Some(InstructionKind::Icmp(IcmpKind::classify(
+                id, module, ty, payload,
+            ))),
             InstructionKindData::Phi(_) => {
                 // Choose the handle from the phi's result type so the
                 // narrowing accessor (`as_int_value`/`as_float_value`/
@@ -2699,7 +2670,7 @@ pub(super) fn rewrite_operand_cells(
     rewrite_matching_operand_cells(edit, instruction, from, to, OperandSelection::All);
 }
 
-/// Selection of value operands in llvmkit's `User` operand order.
+/// Internal selection in registration order.
 pub(super) enum OperandSelection {
     All,
     One(u32),
@@ -3077,34 +3048,62 @@ impl<B: ModuleBrand, C: Capability> HasDebugLoc for InstructionView<'_, B, C> {
     }
 }
 
-impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> User<'ctx, B> for InstructionView<'ctx, B, C> {
-    fn operand_count(self) -> u32 {
-        let mut count = 0usize;
-        self.data()
-            .kind
-            .visit_operand_cells(|_| (), |_, _| count += 1);
-        u32::try_from(count)
-            .unwrap_or_else(|_| unreachable!("instruction has more than u32::MAX operands"))
-    }
-
-    fn operand(self, index: u32) -> Option<Value<'ctx, B, C>> {
-        let (operand, _) = self.data().kind.operand_at(index, |_| ());
-        let (slot, _) = operand?;
-        Some(Value::from_parts(
-            slot,
-            self.module,
-            self.module.value_data(slot).ty,
-        ))
-    }
-
-    fn operand_use(self, index: u32) -> Option<Use<'ctx, B, C>> {
-        let (operand, _) = self
+impl<'ctx, B: ModuleBrand, C: Capability> InstructionView<'ctx, B, C> {
+    pub(super) fn require_current_operand(
+        self,
+        role: OperandRole<BlockId<Dyn, B>>,
+        index: u32,
+        slot: ValueSlot,
+    ) -> IrResult<()> {
+        self.module.require_live(self.id)?;
+        let current = self
             .data()
             .kind
-            .operand_at(index, |block| BlockId::from_raw(self.module.id(), block));
-        let (slot, role) = operand?;
+            .find_operand(role, |block| BlockId::from_raw(self.module.id(), block));
+        if current == Some((index, slot)) {
+            Ok(())
+        } else {
+            Err(OperandEditError::StaleUse.into())
+        }
+    }
+
+    fn make_occurrence(
+        self,
+        index: u32,
+        slot: ValueSlot,
+        role: OperandRole<BlockId<Dyn, B>>,
+    ) -> Use<'ctx, B, C> {
         let value = Value::from_parts(slot, self.module, self.module.value_data(slot).ty);
-        Some(Use::new(self, value, role, index))
+        Use::new(self, value, role, index)
+    }
+
+    pub(super) fn stored_operand_occurrences(
+        self,
+    ) -> impl DoubleEndedIterator<Item = Use<'ctx, B, C>> + use<'ctx, B, C> {
+        // Snapshot the edges before lending them. No downstream callback
+        // runs under an operand-list borrow. Inline storage covers the
+        // fixed-role instructions, including cmpxchg and insertelement.
+        let mut inline = [None; 3];
+        let mut spill = Vec::new();
+        let mut next_inline = inline.iter_mut();
+        let mut index = 0;
+        self.data().kind.visit_operand_cells(
+            |block| BlockId::from_raw(self.module.id(), block),
+            |cell, role| {
+                let entry = (index, cell.slot(), role);
+                index += 1;
+                if let Some(place) = next_inline.next() {
+                    *place = Some(entry);
+                } else {
+                    spill.push(entry);
+                }
+            },
+        );
+        inline
+            .into_iter()
+            .flatten()
+            .chain(spill)
+            .map(move |(index, slot, role)| self.make_occurrence(index, slot, role))
     }
 }
 
@@ -3142,20 +3141,6 @@ impl<B: ModuleBrand> HasDebugLoc for Instruction<'_, state::Attached, B> {
     #[inline]
     fn debug_loc(self) -> Option<DebugLoc> {
         self.to_erased().debug_loc()
-    }
-}
-
-impl<'ctx, B: ModuleBrand + 'ctx> User<'ctx, B> for Instruction<'ctx, state::Attached, B> {
-    fn operand_count(self) -> u32 {
-        self.as_view().operand_count()
-    }
-
-    fn operand(self, index: u32) -> Option<Value<'ctx, B>> {
-        self.as_view().operand(index)
-    }
-
-    fn operand_use(self, index: u32) -> Option<Use<'ctx, B>> {
-        self.as_view().operand_use(index)
     }
 }
 
@@ -3453,7 +3438,7 @@ pub enum InstructionKind<'ctx, B: ModuleBrand, C: Capability = Mutable> {
     Fmul(FmulInst<'ctx, B, C>),
     Fdiv(FdivInst<'ctx, B, C>),
     Frem(FremInst<'ctx, B, C>),
-    Fcmp(FcmpInst<'ctx, B, C>),
+    Fcmp(FcmpKind<'ctx, B, C>),
     Alloca(AllocaInst<'ctx, B, C>),
     Load(LoadInst<'ctx, B, C>),
     Store(StoreInst<'ctx, B, C>),
@@ -3461,7 +3446,7 @@ pub enum InstructionKind<'ctx, B: ModuleBrand, C: Capability = Mutable> {
     Call(CallInst<'ctx, Dyn, B, C>),
     Select(SelectInst<'ctx, B, C>),
     Cast(CastKind<'ctx, B, C>),
-    Icmp(IcmpInst<'ctx, B, C>),
+    Icmp(IcmpKind<'ctx, B, C>),
     Fneg(FnegInst<'ctx, B, C>),
     Freeze(FreezeInst<'ctx, B, C>),
     VaArg(VaArgInst<'ctx, B, C>),
@@ -3484,8 +3469,55 @@ impl<B: ModuleBrand, C: Capability> CapabilityOf for InstructionKind<'_, B, C> {
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionKind<'ctx, B, C> {
+    fn as_view(&self) -> InstructionView<'ctx, B, C> {
+        match self {
+            Self::Add(i) => i.as_view(),
+            Self::Sub(i) => i.as_view(),
+            Self::Mul(i) => i.as_view(),
+            Self::Udiv(i) => i.as_view(),
+            Self::Sdiv(i) => i.as_view(),
+            Self::Urem(i) => i.as_view(),
+            Self::Srem(i) => i.as_view(),
+            Self::Shl(i) => i.as_view(),
+            Self::Lshr(i) => i.as_view(),
+            Self::Ashr(i) => i.as_view(),
+            Self::And(i) => i.as_view(),
+            Self::Or(i) => i.as_view(),
+            Self::Xor(i) => i.as_view(),
+            Self::Fadd(i) => i.as_view(),
+            Self::Fsub(i) => i.as_view(),
+            Self::Fmul(i) => i.as_view(),
+            Self::Fdiv(i) => i.as_view(),
+            Self::Frem(i) => i.as_view(),
+            Self::Fcmp(i) => i.as_view(),
+            Self::Alloca(i) => i.as_view(),
+            Self::Load(i) => i.as_view(),
+            Self::Store(i) => i.as_view(),
+            Self::Gep(i) => i.as_view(),
+            Self::Call(i) => i.as_view(),
+            Self::Select(i) => i.as_view(),
+            Self::Cast(i) => i.as_view(),
+            Self::Icmp(i) => i.as_view(),
+            Self::Fneg(i) => i.as_view(),
+            Self::Freeze(i) => i.as_view(),
+            Self::VaArg(i) => i.as_view(),
+            Self::ExtractValue(i) => i.as_view(),
+            Self::InsertValue(i) => i.as_view(),
+            Self::ExtractElement(i) => i.as_view(),
+            Self::InsertElement(i) => i.as_view(),
+            Self::ShuffleVector(i) => i.as_view(),
+            Self::Fence(i) => i.as_view(),
+            Self::AtomicCmpXchg(i) => i.as_view(),
+            Self::LandingPad(i) => i.as_view(),
+            Self::CleanupPad(i) => i.as_view(),
+            Self::CatchPad(i) => i.as_view(),
+            Self::AtomicRmw(i) => i.as_view(),
+            Self::Phi(i) => i.as_view(),
+        }
+    }
+
     /// If this is a binary operator (`add`..`frem`), a grouped [`BinaryOp`]
-    /// view exposing `lhs`/`rhs`/`opcode`/flags uniformly, so generic
+    /// view exposing the operand pair and opcode uniformly, so generic
     /// arithmetic code need not match all eighteen opcodes. Mirrors
     /// `dyn_cast<BinaryOperator>`.
     pub fn as_binary_op(&self) -> Option<BinaryOp<'ctx, B, C>> {
@@ -3513,13 +3545,12 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionKind<'ctx, B, C> {
         Some(BinaryOp::from_value(value, opcode))
     }
 
-    /// If this is a comparison (`icmp`/`fcmp`), a grouped [`Cmp`] view
-    /// exposing `lhs`/`rhs` and a unified `CmpPredicate`. Mirrors
-    /// `dyn_cast<CmpInst>`.
+    /// Group comparisons for predicate inspection while retaining their
+    /// classified shapes. Mirrors `dyn_cast<CmpInst>`.
     pub fn as_cmp(&self) -> Option<Cmp<'ctx, B, C>> {
         match self {
-            Self::Icmp(h) => Some(Cmp::from_value(h.to_erased())),
-            Self::Fcmp(h) => Some(Cmp::from_value(h.to_erased())),
+            Self::Icmp(h) => Some(Cmp::Integer(*h)),
+            Self::Fcmp(h) => Some(Cmp::Floating(*h)),
             _ => None,
         }
     }
@@ -3549,6 +3580,24 @@ impl<B: ModuleBrand, C: Capability> CapabilityOf for TerminatorKind<'_, B, C> {
     type Capability = C;
 }
 
+impl<'ctx, B: ModuleBrand, C: Capability> TerminatorKind<'ctx, B, C> {
+    fn as_view(&self) -> InstructionView<'ctx, B, C> {
+        match self {
+            Self::Ret(i) => i.as_view(),
+            Self::Br(i) => i.as_view(),
+            Self::Switch(i) => i.as_view(),
+            Self::IndirectBr(i) => i.as_view(),
+            Self::Invoke(i) => i.as_view(),
+            Self::Resume(i) => i.as_view(),
+            Self::CatchReturn(i) => i.as_view(),
+            Self::CleanupReturn(i) => i.as_view(),
+            Self::CatchSwitch(i) => i.as_view(),
+            Self::CallBr(i) => i.as_view(),
+            Self::Unreachable(i) => i.as_view(),
+        }
+    }
+}
+
 /// Total classification of an instruction: every instruction is either a
 /// non-terminator ([`InstructionKind`]) or a terminator
 /// ([`TerminatorKind`]). Unlike [`InstructionView::kind`] /
@@ -3567,6 +3616,67 @@ pub enum Classified<'ctx, B: ModuleBrand, C: Capability = Mutable> {
 
 impl<B: ModuleBrand, C: Capability> CapabilityOf for Classified<'_, B, C> {
     type Capability = C;
+}
+
+impl<'ctx, B: ModuleBrand, C: Capability> Classified<'ctx, B, C> {
+    fn view(&self) -> InstructionView<'ctx, B, C> {
+        match self {
+            Self::Inst(kind) => kind.as_view(),
+            Self::Term(kind) => kind.as_view(),
+        }
+    }
+
+    /// Snapshot the instruction's data operand occurrences in registration
+    /// order. Repeated values keep distinct roles. PHI occurrences keep their
+    /// predecessor; successor edges are separate from data operands.
+    ///
+    /// Use the concrete opcode handle for shape-preserving named operands.
+    /// Worklists can retain an occurrence's [`Use::operand_id`] explicitly.
+    pub fn operand_occurrences(
+        &self,
+    ) -> IrResult<impl DoubleEndedIterator<Item = Use<'ctx, B, C>> + use<'ctx, B, C>> {
+        let view = self.view();
+        view.module.require_live(view.id)?;
+        Ok(view.stored_operand_occurrences())
+    }
+
+    /// Observe the data operand with this role, if present. A PHI role
+    /// identifies both its predecessor and its incoming-list occurrence.
+    pub fn operand_occurrence(
+        &self,
+        role: OperandRole<BlockId<Dyn, B>>,
+    ) -> IrResult<Option<Use<'ctx, B, C>>> {
+        let view = self.view();
+        view.module.require_live(view.id)?;
+        Ok(view
+            .data()
+            .kind
+            .find_operand(role, |block| BlockId::from_raw(view.module.id(), block))
+            .map(|(index, slot)| view.make_occurrence(index, slot, role)))
+    }
+
+    /// Retain the current editable occurrence at `role`. Binary arithmetic
+    /// and logic, floating-point negation and comparison, loads and stores
+    /// support this edit. For a PHI, use [`PhiKind::incoming_target`].
+    ///
+    /// A later change to the user expires the target, including when a
+    /// subsequent edit restores the old operand.
+    pub fn operand_target(&self, role: OperandRole<BlockId<Dyn, B>>) -> IrResult<OperandTarget<B>> {
+        let user = self.view();
+        user.module.require_live(user.id)?;
+        let kind = &user.data().kind;
+        kind.require_editable_operands()?;
+        let (_, slot) = kind
+            .find_operand(role, |block| BlockId::from_raw(user.module.id(), block))
+            .ok_or_else(|| OperandEditError::MissingRole {
+                opcode: kind.opcode(),
+            })?;
+        let expected = ValueId::from_raw(user.module.id(), slot);
+        Ok(OperandTarget {
+            observed: ObservedOperand::capture(user, expected)?,
+            role,
+        })
+    }
 }
 
 /// An instruction view statically known **not** to be a terminator. The

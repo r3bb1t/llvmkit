@@ -1,10 +1,10 @@
 //! Module and function boundaries of owned graph snapshots.
 
 use llvmkit_ir::{
-    AssumptionCache, AttrIndex, AttrKind, Attribute, BasicBlockEdge, BlockId, DomConditionCache,
-    DominatorTree, Dyn, DynBrand, FunctionCfg, FunctionValue, InstructionView, IntPredicate,
-    IntValue, IntrinsicId, IrBuilder, IrResult, LayoutToken, Module, OperandRole, User, Value,
-    is_valid_assume_for_context, will_not_free_between,
+    AssumptionCache, AttrIndex, AttrKind, Attribute, BasicBlockEdge, BlockId, Classified,
+    DomConditionCache, DominatorTree, Dyn, DynBrand, FunctionCfg, FunctionValue, InstructionKind,
+    InstructionView, IntPredicate, IntValue, IntrinsicId, IrBuilder, IrResult, LayoutToken, Module,
+    OperandRole, Value, is_valid_assume_for_context, will_not_free_between,
 };
 
 struct Body<'m> {
@@ -67,10 +67,18 @@ fn body<'m>(layout: &mut LayoutToken<'m, DynBrand>, name: &str) -> IrResult<Body
     })
 }
 
-fn check_membership(local: &Body<'_>, other: &Body<'_>) {
-    let tree = DominatorTree::new(local.function).expect("coherent fixture function");
-    let use_edge = local.ret.operand_use(0).unwrap();
-    let other_use = other.ret.operand_use(0).unwrap();
+fn check_membership(local: &Body<'_>, other: &Body<'_>) -> IrResult<()> {
+    let tree = DominatorTree::new(local.function)?;
+    let use_edge = local
+        .ret
+        .classify()
+        .operand_occurrence(OperandRole::ReturnValue)?
+        .expect("local return has a value");
+    let other_use = other
+        .ret
+        .classify()
+        .operand_occurrence(OperandRole::ReturnValue)?
+        .expect("other return has a value");
     assert!(tree.dominates_block(local.entry, local.exit));
     assert!(tree.dominates_instruction(&local.comparison, &local.assume));
     assert!(tree.dominates_instruction_block(&local.assume, local.exit));
@@ -96,6 +104,7 @@ fn check_membership(local: &Body<'_>, other: &Body<'_>) {
     assert!(!tree.dominates_edge(other.edge, local.exit));
     assert!(!tree.dominates_edge_use(local.edge, other_use));
     assert!(!tree.dominates_edge_use(other.edge, use_edge));
+    Ok(())
 }
 
 /// llvmkit-specific. LLVM unittests/IR/DominatorTreeTest.cpp exercises
@@ -107,8 +116,7 @@ fn matching_slots_do_not_prove_snapshot_membership() -> IrResult<()> {
     let mut right = Module::dynamic("right")?;
     let local = body(&mut left.layout_token(), "f")?;
     let other = body(&mut right.layout_token(), "f")?;
-    check_membership(&local, &other);
-    Ok(())
+    check_membership(&local, &other)
 }
 
 /// llvmkit-specific. LLVM unittests/IR/DominatorTreeTest.cpp Unreachable
@@ -119,7 +127,7 @@ fn absent_blocks_and_uses_are_not_unreachable_members() -> IrResult<()> {
     let mut layout = module.layout_token();
     let local = body(&mut layout, "f")?;
     let other = body(&mut layout, "g")?;
-    check_membership(&local, &other);
+    check_membership(&local, &other)?;
 
     let mut tree = DominatorTree::new(local.function)?;
     let late = local.function.append_basic_block(&mut layout, "late")?;
@@ -299,7 +307,11 @@ fn a_new_phi_use_does_not_fall_back_to_the_recorded_parent() -> IrResult<()> {
     IrBuilder::at_end(&mut layout, entry)?.br_with_args(join_id, &[arg])?;
     IrBuilder::at_end(&mut layout, join)?.ret(params[0])?;
     let phi = InstructionView::try_from(params[0])?;
-    let incoming = phi.operand_use(0).unwrap();
+    let incoming = phi
+        .classify()
+        .operand_occurrences()?
+        .next()
+        .expect("the join has one incoming value");
     assert_eq!(
         incoming.role(),
         OperandRole::PhiIncoming {
@@ -317,6 +329,75 @@ fn a_new_phi_use_does_not_fall_back_to_the_recorded_parent() -> IrResult<()> {
     assert!(after.dominates_use(arg, incoming));
     assert!(after.dominates_edge_use(edge, incoming));
     Ok(())
+}
+
+/// llvmkit-specific. `llvm/lib/IR/Instructions.cpp::PHINode::removeIncomingValue`
+/// backfills from the last input. As in `llvm/unittests/IR/DominatorTreeTest.cpp`
+/// PHIs, the predecessor determines where the use occurs.
+#[test]
+fn a_backfilled_phi_input_cannot_reuse_the_removed_occurrence() -> IrResult<()> {
+    let mut module = Module::dynamic("phi-backfill")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let integer = ir.i32_type();
+    let signature = ir.function_type(integer, [integer.as_type()])?;
+    let function = ir.resolve(layout.globals().add_function_dyn(
+        "f",
+        signature,
+        llvmkit_ir::Linkage::External,
+    )?)?;
+    let input = function.param(0)?.as_erased();
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let other = function.append_basic_block(&mut layout, "other")?;
+    let join = function.append_basic_block(&mut layout, "join")?;
+    let entry_id = entry.id();
+    let other_id = other.id();
+    IrBuilder::at_end(&mut layout, entry)?.cond_br(true, join.id(), other_id)?;
+    IrBuilder::at_end(&mut layout, other)?.br(join.id())?;
+    // Both edges supply the same value. Only their predecessors distinguish
+    // the two observations at index zero.
+    let builder = IrBuilder::at_end(&mut layout, join)?;
+    let id = builder.int_phi_dyn(integer.as_dyn(), "incoming")?;
+    builder.phi_add_incoming_from_value(id, input, entry_id)?;
+    builder.phi_add_incoming_from_value(id, input, other_id)?;
+    builder.ret(ir.resolve(id)?.as_int_value())?;
+
+    let classified = ir.resolve(id)?.as_view().classify();
+    let Classified::Inst(InstructionKind::Phi(phi)) = &classified else {
+        panic!("expected the join phi");
+    };
+    let first = OperandRole::PhiIncoming {
+        predecessor: entry_id,
+        index: 0,
+    };
+    let removed = classified.operand_occurrence(first)?.unwrap();
+    let before = DominatorTree::new(function)?;
+    let edge = FunctionCfg::new(function)?
+        .edges()
+        .find(|edge| edge.start() == other_id)
+        .unwrap();
+    assert!(before.dominates_use(input, removed));
+    assert!(!before.dominates_edge_use(edge, removed));
+
+    // Restore the removed input at the end so both snapshots have the same CFG.
+    let value = phi.remove_incoming(&mut layout, 0)?;
+    IrBuilder::new_for::<Dyn>(&mut layout).phi_add_incoming_from_value(id, value, entry_id)?;
+    assert!(classified.operand_occurrence(first)?.is_none());
+    let current = classified
+        .operand_occurrence(OperandRole::PhiIncoming {
+            predecessor: other_id,
+            index: 0,
+        })?
+        .unwrap();
+    assert_eq!(removed.operand_id(), current.operand_id());
+    let after = DominatorTree::new(function)?;
+    assert!(after.dominates_use(input, current));
+    assert!(after.dominates_edge_use(edge, current));
+    assert!(!after.dominates_use(input, removed));
+    assert!(!after.dominates_edge_use(edge, removed));
+    assert!(before.dominates_use(input, removed));
+    assert!(!before.dominates_use(input, current));
+    module.verify().map(|_| ())
 }
 
 /// llvmkit-specific. LLVM ValueTracking.cpp computeKnownBitsFromContext

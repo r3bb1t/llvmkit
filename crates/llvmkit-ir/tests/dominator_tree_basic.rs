@@ -4,7 +4,7 @@
 
 use llvmkit_ir::{
     BasicBlockEdge, DominatorTree, Dyn, FunctionCfg, InstructionView, IntPredicate, IntValue,
-    IrBuilder, IrError, Linkage, ModuleBrand, User, module_new,
+    IrBuilder, IrError, Linkage, ModuleBrand, OperandRole, module_new,
 };
 
 fn inst<'ctx, B: ModuleBrand + 'ctx>(
@@ -165,11 +165,13 @@ fn phi_operands_are_dominated_on_incoming_edges() -> Result<(), IrError> {
         .ret(p)?;
 
     let yi = inst(m.resolve(y)?.as_erased())?;
-    // The phi is the join block's head param; recover its view from
-    // `params[0]`. `operand_use` consumes the view, so recover it twice.
     let phii = inst(params[0])?;
-    let y_use = inst(params[0])?
-        .operand_use(0)
+    let y_use = phii
+        .classify()
+        .operand_occurrence(OperandRole::PhiIncoming {
+            predecessor: then_label,
+            index: 0,
+        })?
         .expect("phi has first incoming use");
     let dt = DominatorTree::new(m.resolve(f)?.as_dyn())?;
 

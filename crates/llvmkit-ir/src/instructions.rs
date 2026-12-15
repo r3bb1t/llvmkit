@@ -22,7 +22,6 @@ use super::atomicrmw_binop::AtomicRmwBinOp;
 use super::basic_block::{BasicBlockLabel, IntoBasicBlockLabel, require_no_block_parameters};
 use super::calling_conv::CallingConv;
 use super::capability::{CanMutate, Capability, CapabilityOf, Mutable};
-use super::cmp_predicate::{CmpPredicate, FloatPredicate, IntPredicate};
 use super::data_layout::DataLayout;
 use super::derived_types::FunctionType;
 use super::float_kind::FloatKind;
@@ -45,14 +44,13 @@ use super::instr_types::TailCallKind;
 use super::instr_types::{
     AllocaInstData, AtomicCmpXchgInstData, AtomicRmwInstData, CallBrInstData, CallInstData,
     CatchPadInstData, CatchReturnInstData, CatchSwitchInstData, CleanupPadInstData,
-    CleanupReturnInstData, ExtractElementInstData, ExtractValueInstData, FcmpInstData,
-    FenceInstData, FnegInstData, FreezeInstData, GepInstData, IndirectBrInstData,
-    InsertElementInstData, InsertValueInstData, InvokeInstData, LandingPadInstData, LoadInstData,
-    ResumeInstData, SelectInstData, ShuffleVectorInstData, StoreInstData, SwitchInstData,
-    VaArgInstData,
+    CleanupReturnInstData, ExtractElementInstData, ExtractValueInstData, FenceInstData,
+    FnegInstData, FreezeInstData, GepInstData, IndirectBrInstData, InsertElementInstData,
+    InsertValueInstData, InvokeInstData, LandingPadInstData, LoadInstData, ResumeInstData,
+    SelectInstData, ShuffleVectorInstData, StoreInstData, SwitchInstData, VaArgInstData,
 };
 use super::instr_types::{
-    BinaryOpData, BinaryOpcode, BranchInstData, BranchKind, CastOpData, CastOpcode, CmpInstData,
+    BinaryOpData, BinaryOpcode, BranchInstData, BranchKind, CastOpData, CastOpcode,
     LandingPadClauseKind, PhiData, ReturnOpData,
 };
 use super::instr_types::{
@@ -85,7 +83,9 @@ use super::value_id::{
     OtherPhiInstId, PhiInstId, PointerPhiInstId, TypedCallInstId, VaArgInstId,
 };
 use crate::analysis::value_tracking::pointer_analysis::gep_has_all_zero_indices;
+use crate::integer_binary::SameOperands;
 
+pub use super::comparison::{Cmp, FcmpInst, IcmpInst};
 pub use crate::integer_binary::{AddInst, SubInst};
 
 macro_rules! decl_binop_handle {
@@ -93,6 +93,7 @@ macro_rules! decl_binop_handle {
         $(#[$attr:meta])*
         $name:ident,
         $variant:ident
+        $(, $(#[$flag_doc:meta])* $flag:ident : $field:ident)*
     ) => {
         $(#[$attr])*
         #[derive(Branded)]
@@ -159,32 +160,34 @@ macro_rules! decl_binop_handle {
                 Value::from_parts(id, self.module, data.ty)
             }
 
-            /// `nuw` flag.
-            #[inline]
-            pub fn has_no_unsigned_wrap(self) -> bool { self.payload().no_unsigned_wrap }
-
-            /// `nsw` flag.
-            #[inline]
-            pub fn has_no_signed_wrap(self) -> bool { self.payload().no_signed_wrap }
-
-            /// `exact` flag.
-            #[inline]
-            pub fn is_exact(self) -> bool { self.payload().is_exact }
+            $(
+                $(#[$flag_doc])*
+                #[inline]
+                pub fn $flag(self) -> bool { self.payload().$field }
+            )*
         }
     };
 }
 
 decl_binop_handle!(
     /// `mul` binary operator.
-    MulInst, Mul
+    MulInst, Mul,
+    /// `nuw` flag.
+    has_no_unsigned_wrap: no_unsigned_wrap,
+    /// `nsw` flag.
+    has_no_signed_wrap: no_signed_wrap
 );
 decl_binop_handle!(
     /// `udiv` integer divide (unsigned).
-    UdivInst, Udiv
+    UdivInst, Udiv,
+    /// `exact` flag.
+    is_exact: is_exact
 );
 decl_binop_handle!(
     /// `sdiv` integer divide (signed).
-    SdivInst, Sdiv
+    SdivInst, Sdiv,
+    /// `exact` flag.
+    is_exact: is_exact
 );
 decl_binop_handle!(
     /// `urem` integer remainder (unsigned).
@@ -196,15 +199,23 @@ decl_binop_handle!(
 );
 decl_binop_handle!(
     /// `shl` logical left shift.
-    ShlInst, Shl
+    ShlInst, Shl,
+    /// `nuw` flag.
+    has_no_unsigned_wrap: no_unsigned_wrap,
+    /// `nsw` flag.
+    has_no_signed_wrap: no_signed_wrap
 );
 decl_binop_handle!(
     /// `lshr` logical right shift.
-    LshrInst, Lshr
+    LshrInst, Lshr,
+    /// `exact` flag.
+    is_exact: is_exact
 );
 decl_binop_handle!(
     /// `ashr` arithmetic right shift.
-    AshrInst, Ashr
+    AshrInst, Ashr,
+    /// `exact` flag.
+    is_exact: is_exact
 );
 decl_binop_handle!(
     /// `and` bitwise and.
@@ -212,7 +223,9 @@ decl_binop_handle!(
 );
 decl_binop_handle!(
     /// `or` bitwise or.
-    OrInst, Or
+    OrInst, Or,
+    /// `disjoint` flag.
+    is_disjoint: disjoint
 );
 decl_binop_handle!(
     /// `xor` bitwise xor.
@@ -240,7 +253,7 @@ decl_binop_handle!(
 );
 
 /// Grouped view over any binary operator (`add`..`frem`). Lets a pass read
-/// `lhs`/`rhs`/`opcode`/flags without matching all eighteen opcodes —
+/// the same-type operand pair and opcode without matching each opcode —
 /// mirrors matching LLVM's `BinaryOperator` base then reading
 /// `getOpcode()`. Obtain one via
 /// [`InstructionKind::as_binary_op`](crate::InstructionKind::as_binary_op).
@@ -297,34 +310,14 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> BinaryOp<'ctx, B, C> {
     pub const fn opcode(self) -> BinaryOpcode {
         self.opcode
     }
-    /// Left-hand operand. Mirrors `getOperand(0)`.
-    pub fn lhs(self) -> Value<'ctx, B, C> {
-        let id = self.payload().lhs.get();
-        let module = self.module.module();
-        let data = module.context().value_data(id);
-        Value::from_parts(id, self.module, data.ty)
-    }
-    /// Right-hand operand. Mirrors `getOperand(1)`.
-    pub fn rhs(self) -> Value<'ctx, B, C> {
-        let id = self.payload().rhs.get();
-        let module = self.module.module();
-        let data = module.context().value_data(id);
-        Value::from_parts(id, self.module, data.ty)
-    }
-    /// `nuw` flag (meaningful only for the overflowing operators).
-    #[inline]
-    pub fn has_no_unsigned_wrap(self) -> bool {
-        self.payload().no_unsigned_wrap
-    }
-    /// `nsw` flag (meaningful only for the overflowing operators).
-    #[inline]
-    pub fn has_no_signed_wrap(self) -> bool {
-        self.payload().no_signed_wrap
-    }
-    /// `exact` flag (meaningful only for the exact-capable operators).
-    #[inline]
-    pub fn is_exact(self) -> bool {
-        self.payload().is_exact
+    /// Explicitly erase the shape markers while retaining the operands'
+    /// exact runtime type relationship.
+    pub fn erased_operands(self) -> SameOperands<Value<'ctx, B, C>> {
+        let payload = self.payload();
+        SameOperands::from_admitted(
+            Value::from_parts(payload.lhs.get(), self.module, self.ty),
+            Value::from_parts(payload.rhs.get(), self.module, self.ty),
+        )
     }
     /// Whether operands may be swapped without changing the result.
     #[inline]
@@ -338,91 +331,6 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> BinaryOp<'ctx, B, C> {
     }
     /// Widen to the erased [`Value`] handle (the result). The handle is
     /// `Copy`, so it stays usable afterwards.
-    #[inline]
-    pub fn to_erased(self) -> Value<'ctx, B, C> {
-        Value::from_parts(self.id, self.module, self.ty)
-    }
-}
-
-/// Grouped view over `icmp`/`fcmp`. Lets a pass read `lhs`/`rhs` and a
-/// unified [`CmpPredicate`] without caring which comparison it is —
-/// mirrors matching LLVM's `CmpInst` base then reading `getPredicate()`.
-/// Obtain one via
-/// [`InstructionKind::as_cmp`](crate::InstructionKind::as_cmp).
-#[derive(Branded)]
-#[branded(Debug, Clone, Copy)]
-pub struct Cmp<'ctx, B: ModuleBrand, C: Capability = Mutable> {
-    id: ValueSlot,
-    pub(super) module: ModuleRef<'ctx, B, C>,
-    ty: TypeSlot,
-}
-
-impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Cmp<'ctx, B, C> {
-    pub(super) fn from_value(v: Value<'ctx, B, C>) -> Self {
-        Self {
-            // Internal: a re-wrap that keeps `v`'s own module.
-            id: v.slot_trusting_same_module(),
-            module: v.module,
-            ty: v.ty().slot_trusting_same_module(),
-        }
-    }
-
-    /// The comparison predicate, tagged integer or float.
-    pub fn predicate(self) -> CmpPredicate {
-        let module = self.module.module();
-        match &module.context().value_data(self.id).kind {
-            ValueKindData::Instruction(i) => match &i.kind {
-                InstructionKindData::Icmp(c) => CmpPredicate::Int(c.predicate),
-                InstructionKindData::Fcmp(c) => CmpPredicate::Float(c.predicate),
-                _ => unreachable!("Cmp invariant: kind is Icmp or Fcmp"),
-            },
-            _ => unreachable!("Cmp invariant: kind is Instruction"),
-        }
-    }
-    /// `true` for `icmp`, `false` for `fcmp`.
-    pub fn is_integer(self) -> bool {
-        matches!(self.predicate(), CmpPredicate::Int(_))
-    }
-    /// Left-hand operand.
-    pub fn lhs(self) -> Value<'ctx, B, C> {
-        self.operand(true)
-    }
-    /// Right-hand operand.
-    pub fn rhs(self) -> Value<'ctx, B, C> {
-        self.operand(false)
-    }
-    fn operand(self, left: bool) -> Value<'ctx, B, C> {
-        let module = self.module.module();
-        let id = match &module.context().value_data(self.id).kind {
-            ValueKindData::Instruction(i) => match &i.kind {
-                InstructionKindData::Icmp(c) => {
-                    if left {
-                        c.lhs.get()
-                    } else {
-                        c.rhs.get()
-                    }
-                }
-                InstructionKindData::Fcmp(c) => {
-                    if left {
-                        c.lhs.get()
-                    } else {
-                        c.rhs.get()
-                    }
-                }
-                _ => unreachable!("Cmp invariant: kind is Icmp or Fcmp"),
-            },
-            _ => unreachable!("Cmp invariant: kind is Instruction"),
-        };
-        let data = module.context().value_data(id);
-        Value::from_parts(id, self.module, data.ty)
-    }
-    /// Read-only erased instruction view.
-    #[inline]
-    pub fn as_view(&self) -> InstructionView<'ctx, B, C> {
-        InstructionView::from_parts(self.id, self.module)
-    }
-    /// Widen to the erased [`Value`] handle (the `i1`/vector result). The
-    /// handle is `Copy`, so it stays usable afterwards.
     #[inline]
     pub fn to_erased(self) -> Value<'ctx, B, C> {
         Value::from_parts(self.id, self.module, self.ty)
@@ -499,9 +407,6 @@ decl_instruction_id_accessors!(
 // The capability of every handle declared outside the two scaffolding macros
 // (each macro implements it for its own), readable at the type level (D8).
 impl<B: ModuleBrand, C: Capability> CapabilityOf for BinaryOp<'_, B, C> {
-    type Capability = C;
-}
-impl<B: ModuleBrand, C: Capability> CapabilityOf for Cmp<'_, B, C> {
     type Capability = C;
 }
 impl<B: ModuleBrand, C: Capability> CapabilityOf for Callee<'_, B, C> {
@@ -1574,91 +1479,6 @@ decl_cast_handle!(
     /// `addrspacecast .. to ..` — address-space change on a pointer.
     AddrSpaceCastInst, AddrSpaceCast, ptr_src
 );
-
-// --------------------------------------------------------------------------
-// Comparison instructions
-// --------------------------------------------------------------------------
-
-/// `icmp` integer comparison. Mirrors `IcmpInst` (`Instructions.h`).
-#[derive(Branded)]
-pub struct IcmpInst<'ctx, B: ModuleBrand, C: Capability = Mutable> {
-    id: ValueSlot,
-    pub(super) module: ModuleRef<'ctx, B, C>,
-    ty: TypeSlot,
-}
-
-decl_handle_scaffold!(IcmpInst);
-
-impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> IcmpInst<'ctx, B, C> {
-    fn payload(self) -> &'ctx CmpInstData {
-        let module = self.module.module();
-        match &module.context().value_data(self.id).kind {
-            ValueKindData::Instruction(i) => match &i.kind {
-                InstructionKindData::Icmp(c) => c,
-                _ => unreachable!("IcmpInst invariant: kind is Icmp"),
-            },
-            _ => unreachable!("IcmpInst invariant: kind is Instruction"),
-        }
-    }
-    /// Integer predicate (`eq`, `slt`, `ult`, ...).
-    #[inline]
-    pub fn predicate(self) -> IntPredicate {
-        self.payload().predicate
-    }
-    pub fn lhs(self) -> Value<'ctx, B, C> {
-        let id = self.payload().lhs.get();
-        let module = self.module.module();
-        let data = module.context().value_data(id);
-        Value::from_parts(id, self.module, data.ty)
-    }
-    pub fn rhs(self) -> Value<'ctx, B, C> {
-        let id = self.payload().rhs.get();
-        let module = self.module.module();
-        let data = module.context().value_data(id);
-        Value::from_parts(id, self.module, data.ty)
-    }
-}
-
-/// `fcmp` floating-point comparison. Mirrors `FcmpInst`
-/// (`Instructions.h`).
-#[derive(Branded)]
-pub struct FcmpInst<'ctx, B: ModuleBrand, C: Capability = Mutable> {
-    id: ValueSlot,
-    pub(super) module: ModuleRef<'ctx, B, C>,
-    ty: TypeSlot,
-}
-
-decl_handle_scaffold!(FcmpInst);
-
-impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> FcmpInst<'ctx, B, C> {
-    fn payload(self) -> &'ctx FcmpInstData {
-        let module = self.module.module();
-        match &module.context().value_data(self.id).kind {
-            ValueKindData::Instruction(i) => match &i.kind {
-                InstructionKindData::Fcmp(c) => c,
-                _ => unreachable!("FcmpInst invariant: kind is Fcmp"),
-            },
-            _ => unreachable!("FcmpInst invariant: kind is Instruction"),
-        }
-    }
-    /// Float predicate (`oeq`, `olt`, `une`, ...).
-    #[inline]
-    pub fn predicate(self) -> FloatPredicate {
-        self.payload().predicate
-    }
-    pub fn lhs(self) -> Value<'ctx, B, C> {
-        let id = self.payload().lhs.get();
-        let module = self.module.module();
-        let data = module.context().value_data(id);
-        Value::from_parts(id, self.module, data.ty)
-    }
-    pub fn rhs(self) -> Value<'ctx, B, C> {
-        let id = self.payload().rhs.get();
-        let module = self.module.module();
-        let data = module.context().value_data(id);
-        Value::from_parts(id, self.module, data.ty)
-    }
-}
 
 // --------------------------------------------------------------------------
 // Branch terminator

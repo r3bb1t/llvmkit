@@ -16,10 +16,11 @@
 use super::instruction::InstructionView;
 use super::marker::Dyn;
 use super::module::ModuleBrand;
-use super::value::Value;
-use super::value_id::BlockId;
+use super::value::{Value, ValueSlotAccess};
+use super::value_id::{BlockId, ValueId};
 use crate::Branded;
 use crate::capability::{Capability, CapabilityOf, Mutable};
+use crate::error::IrResult;
 
 /// A data operand's role in an instruction. Ordinals describe
 /// occurrences within their own list, including repeated uses of one value.
@@ -98,10 +99,16 @@ impl<'ctx, B: ModuleBrand, C: Capability> Use<'ctx, B, C> {
         self.user.to_erased()
     }
 
-    /// The operand value.
+    /// Explicitly erase the operand's static category for heterogeneous use.
     #[inline]
-    pub fn operand(self) -> Value<'ctx, B, C> {
+    pub fn erased_operand(self) -> Value<'ctx, B, C> {
         self.operand
+    }
+
+    /// The operand's persistent identity for a heterogeneous worklist.
+    #[inline]
+    pub fn operand_id(self) -> ValueId<B> {
+        self.operand.id()
     }
 
     /// The role and, where applicable, the ordinal within that role.
@@ -110,9 +117,18 @@ impl<'ctx, B: ModuleBrand, C: Capability> Use<'ctx, B, C> {
         self.role
     }
 
-    /// Structural position in the legacy [`User`](crate::User) interface.
+    /// Admit the current role and endpoint for analysis queries.
+    pub(crate) fn require_current(self) -> IrResult<()> {
+        self.user.require_current_operand(
+            self.role,
+            self.index,
+            self.operand.slot_trusting_same_module(),
+        )
+    }
+
+    /// Structural position in registration order for internal algorithms.
     #[inline]
-    pub fn index(self) -> u32 {
+    pub(crate) fn index(self) -> u32 {
         self.index
     }
 }

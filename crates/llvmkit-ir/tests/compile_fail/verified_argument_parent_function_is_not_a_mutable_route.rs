@@ -6,7 +6,7 @@
 //! The walk below is a verified module's: its instructions are `ReadOnly`, and
 //! so is the operand one erases to and the `Argument` that operand narrows to.
 //! `Argument::parent_function` keeps that capability, so the function's entry
-//! block and its instructions are `ReadOnly` too, and the tokenless
+//! block and its instructions are `ReadOnly` too, and the call to
 //! `set_fast_math_flags` is refused by `CanMutate`'s own message. While
 //! functions carried no capability, `parent_function` handed out a `Mutable`
 //! function and this program compiled.
@@ -17,7 +17,7 @@
 //! No upstream counterpart: `Argument::getParent` returns a plain
 //! `Function *` and LLVM has no verified-module typestate.
 use llvmkit_ir::{
-    Argument, Dyn, FastMathFlags, InstructionKind, IrBuilder, Linkage, Module, PhiKind, User,
+    Argument, Dyn, FastMathFlags, InstructionKind, IrBuilder, Linkage, Module, OperandRole, PhiKind,
 };
 
 fn main() {
@@ -56,10 +56,14 @@ fn main() {
         .instructions()
         .expect("live block")
     {
-        let Some(operand) = instruction.operand(0) else {
+        let Some(returned) = instruction
+            .classify()
+            .operand_occurrence(OperandRole::ReturnValue)
+            .expect("live return")
+        else {
             continue;
         };
-        let Ok(argument) = Argument::try_from(operand) else {
+        let Ok(argument) = Argument::try_from(returned.erased_operand()) else {
             continue;
         };
         let parent = argument.parent_function();

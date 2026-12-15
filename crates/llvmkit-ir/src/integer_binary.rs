@@ -66,6 +66,8 @@ mod sealed {
     pub trait IntegerBinary {}
 }
 
+pub(super) use sealed::{Instruction as InstructionSeal, Shape as IntegerShapeProjection};
+
 impl<W: IntWidth> IntegerShape for W {
     type Id<B: ModuleBrand> = IntValueId<W, B>;
 }
@@ -148,6 +150,12 @@ pub struct SameOperands<V: Copy> {
 }
 
 impl<V: Copy> SameOperands<V> {
+    /// Both values are operands of the same admitted exact-type instruction.
+    #[inline]
+    pub(super) fn from_admitted(left: V, right: V) -> Self {
+        Self { left, right }
+    }
+
     #[inline]
     pub fn lhs(self) -> V {
         self.left
@@ -314,7 +322,7 @@ macro_rules! integer_binary_handle {
 
             #[inline]
             pub fn operands(self) -> SameOperands<S::Value> {
-                SameOperands { left: self.lhs(), right: self.rhs() }
+                SameOperands::from_admitted(self.lhs(), self.rhs())
             }
 
             #[inline]
@@ -338,6 +346,13 @@ macro_rules! integer_binary_handle {
         impl<'ctx, S: IntegerShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> IntegerBinary for $name<'ctx, S, B, C> {}
 
         impl<'ctx, B: ModuleBrand, C: Capability> $kind<'ctx, B, C> {
+            pub(super) fn as_view(&self) -> InstructionView<'ctx, B, C> {
+                match self {
+                    Self::Scalar(instruction) => instruction.as_view(),
+                    Self::Vector(instruction) => instruction.as_view(),
+                }
+            }
+
             // Integer add/sub publication gives both inputs the result's exact
             // type. Type-preserving edits retain it, including parser fixups.
             #[inline]

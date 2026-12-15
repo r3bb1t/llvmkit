@@ -319,8 +319,8 @@ Source `2e7046ef7d940a236d6537a7d588acacc3a22b05`. The current authority and per
   captured. The optional marker pair lives out of line and adds an
   allocation on first capture. Measure that cost for retained edits.
   See `checked_instruction_clone`, `checked_operand_replacement` and
-  `checked_phi_replacement` in the parser crate. The occurrence selector
-  by index remains transitional until M6 supplies semantic roles.
+  `checked_phi_replacement` in the parser crate. M6 replaces the transitional
+  index selector with classified semantic roles.
 - [x] A live worklist exclusively borrows the patch. Edit through this
   scope. The `one_live_worklist` downstream case rejects a second loan.
 - [x] Bind reports to the pass subject and revisions. Restrict dispatch
@@ -1286,14 +1286,19 @@ compiler cost open.
 
 ## M6 — Semantic API and analysis guarantees
 
-**In progress.** The [first checkpoint](m6-in-progress.md) covers typed
-integer add and sub, and the dimensional quantity projections. The checks
-below describe the full milestone.
+**In progress.** The [M6 checkpoints](m6-in-progress.md) record the
+operand boundary, classified add/sub and comparisons, and dimensional
+quantities. The checks below describe the full milestone.
 
-- [ ] Require classification in the existing exhaustive hierarchy. Remove
-  public User and unclassified operand routes. Provide named roles and sealed
-  classified occurrences with multiplicity, PHI edges and successors. Retain
-  one internal visitor. Resolve typed IDs to the classified view directly.
+- [x] Require classification in the existing exhaustive hierarchy before
+  accessing data operands or capturing an operand edit target. Remove
+  public `User` and unclassified positional lookup. Provide role-aware
+  occurrences with multiplicity and PHI predecessors, retain the separate
+  successor relationships and use one internal visitor. See the downstream
+  `unclassified_instruction_has_no_operand_route` compiler fixture.
+- [ ] Complete named typed projections and opcode-specific capabilities
+  across instruction families. Resolve typed IDs to the corresponding
+  classified view directly.
 - [ ] Test generic shape, ID and capability equality via the authoritative
   ViewIn projection. Project precise arithmetic, comparison, cast and memory
   results. Preserve exact dynamic pair evidence through derived operations.

@@ -1,5 +1,80 @@
 # M6 implementation checkpoints
 
+## Mandatory operand classification
+
+Classify an instruction with `kind`, `terminator_kind`, or `classify`
+before reading its operands. Use the concrete opcode handle for typed
+roles. Generic consumers can walk `Classified::operand_occurrences` with
+roles and PHI predecessors intact, then get `Use::operand_id` for a
+heterogeneous worklist. Successors remain separate. The traversal snapshots
+data operands without running caller code under a storage borrow.
+
+```rust,ignore
+let classified = instruction.classify();
+for occurrence in classified.operand_occurrences()? {
+    worklist.push(occurrence.operand_id());
+}
+```
+
+`Classified::operand_target(role)` captures a fresh match for checked
+replacement. A retained occurrence remains a historical observation. The
+dominance tree checks the predecessor before mapping a PHI occurrence to
+an edge. Demanded-bits queries check the analyzed module and function and
+the current role and operand before consulting the result. Floating-point
+sign queries identify the magnitude argument by its call role.
+
+`User`, its numeric accessor methods and the unclassified editor selector
+are removed. Downstream tests cover erased values, reverse-use snapshots,
+attached instructions and non-terminators. The private walk continues to
+serve observation, registration and replacement.
+
+Integer and floating comparisons retain scalar or vector operands and
+project an `i1` or matching boolean vector. Their typed IDs preserve that
+relationship across resolution. Binary wrap and exact flags are restricted
+to the concrete opcodes that support them. `BinaryOp::erased_operands`
+retains exact runtime equality even after explicit marker erasure. Dynamic
+floating arithmetic and comparisons reject distinct types before folding
+or emission. The full rollout to the other instruction families,
+schema-bearing pointers and admitted construction remains in M6.
+
+### Checkpoint verification
+
+With the checkpoint's `crates` tree `72603c602030ec1d9aba954f92c8b189af55cd09`,
+the following command passed 348 runtime tests and four downstream compiler
+test suites. Counts come from the sum of the runtime and compiler harness
+`test result` lines. Workspace Clippy passed with `--all-targets
+--all-features -- -D warnings` on the same tree. The final tree
+`f36a9140f28e7b36ed42e643a143cee20f3033f3` also removes a redundant
+intra-doc link target and passes `cargo +1.96.0 doc --workspace --no-deps
+--all-features` with `RUSTDOCFLAGS=-D warnings`.
+
+```bash
+cargo +1.96.0 test --offline --locked --all-features --no-fail-fast --jobs 2 \
+  -p llvmkit-ir -p llvmkit-asmparser -p llvmkit-transforms \
+  --test assumptions --test capability_typestate --test cfg_edit_plan \
+  --test checked_instruction_clone --test checked_operand_replacement \
+  --test checked_phi_replacement --test comparison_shapes --test constant_fold_freeze \
+  --test constant_folder_builder --test demanded_bits --test dominator_tree_basic \
+  --test fp_predicate --test instruction_typed_operands --test known_fp_class \
+  --test long_splat_folds --test memory_ssa --test phi_batch_insertion \
+  --test snapshot_admission --test speculation --test ssa_repair --test typed_pass_handlers \
+  --test typestate_compile_fail --test builder_wrap_flags --test semantic_integer_instructions \
+  --test parser_use_list --test parser_modifiers --test ordinary_forward_folding \
+  --test upstream_registry_drift --test dead_code_elimination --test matchers \
+  --test folder_hook_dispatch --test boundary_door_drift
+```
+
+LLVM 22.1.4 verified the comparison fixture and llvmkit's printed result
+with `llvm-as`, `opt -passes=verify` and `verify-uselistorder`. Canonical
+`llvm-dis` output matched after filtering module and source-path headers.
+LLVM passed the existing FileCheck directives for `Assembler/flags.ll`
+and `Transforms/InstCombine/copysign.ll`.
+
+Disk pressure required archiving superseded incremental generations under
+`/dev/shm/m6-classification-cache` after verifying the archives. The active
+incremental cache and performance evidence were preserved. Run the paired
+performance protocol at the M6 exit gate.
+
 ## Classified integer add and sub
 
 The M6 branch includes the validated M5 baseline through `8ea00b23`.
@@ -20,9 +95,9 @@ runtime type admission.
 
 The shared operand walk serves registration, lookup and replacement in the
 same order. Occurrence roles preserve repeated uses and PHI predecessors.
-The remaining callers of `User` still use its transitional API. Removal
-of that boundary, role-local availability, broader instruction families,
-and the full [M6 exit gate](ownership-implementation.md#evidence-required-at-each-exit)
+The legacy operand API remained during this first slice. The succeeding
+checkpoint covers its removal. Role-local availability, broader instruction
+families, and the full [M6 exit gate](ownership-implementation.md#evidence-required-at-each-exit)
 remain in scope. M7 requires separate authorization.
 
 The dimensional API now exposes `BitSize` and `ByteSize`. Its compiler
@@ -31,7 +106,7 @@ that fixed and scalable quantities have no total ordering. Shape admission
 also seals static vector elements and brands independently from array
 element declarations. The downstream compiler fixtures pin these boundaries.
 
-### Checkpoint verification
+### Add and sub verification
 
 The focused runtime suite tested the `crates` tree
 `dc01e62be49206a7720cec2c6a2d25972a328e2c` in this checkpoint.

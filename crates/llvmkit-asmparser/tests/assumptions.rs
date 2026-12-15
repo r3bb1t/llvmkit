@@ -19,11 +19,12 @@
 
 use llvmkit_asmparser::parser;
 use llvmkit_ir::{
-    AssumptionCache, CondContext, DomConditionCache, DominatorTree, DynBrand, IntPredicate,
-    KnownBits, Module, PredicateWithSameSign, Unverified, Value, ValueTrackingQuery,
-    adjust_known_bits_for_select_arm, compute_known_bits, find_values_affected_by_condition,
-    is_implied_by_dom_condition, is_implied_by_dom_condition_decomposed, is_implied_condition,
-    is_valid_assume_for_context, will_not_free_between,
+    AssumptionCache, CondContext, DomConditionCache, DominatorTree, DynBrand, IcmpKind,
+    InstructionKind, IntPredicate, KnownBits, Module, PredicateWithSameSign, Unverified, Value,
+    ValueTrackingQuery, adjust_known_bits_for_select_arm, compute_known_bits,
+    find_values_affected_by_condition, is_implied_by_dom_condition,
+    is_implied_by_dom_condition_decomposed, is_implied_condition, is_valid_assume_for_context,
+    will_not_free_between,
 };
 
 fn parse(source: &str) -> Module<DynBrand, Unverified> {
@@ -123,11 +124,12 @@ fn compare_rhs<'m>(
     module: &'m Module<DynBrand, Unverified>,
     name: &str,
 ) -> Value<'m, DynBrand, llvmkit_ir::ReadOnly> {
-    instruction(module, name)
-        .kind()
-        .and_then(|kind| kind.as_cmp())
-        .unwrap_or_else(|| panic!("%{name} is a compare"))
-        .rhs()
+    let Some(InstructionKind::Icmp(IcmpKind::ScalarInteger(compare))) =
+        instruction(module, name).kind()
+    else {
+        panic!("%{name} is a scalar integer compare");
+    };
+    compare.rhs().as_erased()
 }
 
 // --------------------------------------------------------------------------

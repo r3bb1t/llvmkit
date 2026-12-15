@@ -9,10 +9,10 @@ use llvmkit_ir::ShuffleMaskElem;
 use llvmkit_ir::instr_types::CastOpcode;
 use llvmkit_ir::{
     BinaryIntrinsic, BinaryOpcode, CastKind, Constant, ConstantFloatValue, ConstantFolder,
-    ConstantIntValue, Dyn, ExactFlags, GepNoWrapFlags, InstructionKind, InstructionView, IntDyn,
-    IntPredicate, IntValue, IntValueId, IntWidth, IrBuilder, IrBuilderFolder, IrError, IrResult,
-    Linkage, ModuleBrand, MulFlags, NoFolder, OverflowFlags, PointerValue, ShlFlags, Type,
-    UdivFlags, Value, constant_fold_binary_instruction, module_new,
+    ConstantIntValue, Dyn, ExactFlags, GepNoWrapFlags, IcmpKind, InstructionKind, InstructionView,
+    IntDyn, IntPredicate, IntValue, IntValueId, IntWidth, IrBuilder, IrBuilderFolder, IrError,
+    IrResult, Linkage, ModuleBrand, MulFlags, NoFolder, OverflowFlags, PointerValue, ShlFlags,
+    Type, UdivFlags, Value, constant_fold_binary_instruction, module_new,
 };
 use llvmkit_ir::{VectorType, lanes};
 use llvmkit_macros::Branded;
@@ -798,18 +798,70 @@ fn no_folder_emits_pointer_cmp_instruction_for_constant_nulls() -> Result<(), Ir
 
     let result = b.pointer_cmp(IntPredicate::Eq, null, null, "isn")?;
     let instruction = InstructionView::try_from(b.resolve(result)?.as_erased())?;
-    let Some(InstructionKind::Icmp(icmp)) = instruction.kind() else {
-        panic!("expected icmp instruction");
+    let Some(InstructionKind::Icmp(IcmpKind::ScalarPointer(icmp))) = instruction.kind() else {
+        panic!("expected icmp with scalar pointer operands");
     };
 
     assert_eq!(icmp.predicate(), IntPredicate::Eq);
-    assert_eq!(icmp.lhs(), null.as_erased());
-    assert_eq!(icmp.rhs(), null.as_erased());
+    assert_eq!(icmp.lhs().as_erased(), null.as_erased());
+    assert_eq!(icmp.rhs().as_erased(), null.as_erased());
     assert_eq!(
         b.resolve(result)?.as_erased().name().as_deref(),
         Some("isn")
     );
     assert_eq!(b.insert_block().instruction_count()?, 1);
+    Ok(())
+}
+
+/// `Verifier::visitFCmpInst` and `Verifier::visitBinaryOperator` in
+/// `llvm/lib/IR/Verifier.cpp` require the
+/// operands to have the same exact type. A shared dynamic Rust marker
+/// establishes only the floating-point category.
+#[test]
+fn dynamic_float_operations_check_exact_types_before_publication() -> IrResult<()> {
+    use llvmkit_ir::{
+        BuilderError, FastMathFlags, FloatDyn, FloatPredicate, FloatValue, OperandCheck,
+    };
+
+    let mut module = module_new!("float-operand-type")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let fn_ty = m.function_type(
+        m.bool_type(),
+        [m.f32_type().as_type(), m.f64_type().as_type()],
+    )?;
+    let f = key
+        .globals()
+        .add_function_dyn("f", fn_ty, Linkage::External)?;
+    let f = m.resolve(f)?;
+    let entry = f.append_basic_block(&mut key, "entry")?;
+    let lhs: FloatValue<'_, FloatDyn, _> = f.param(0)?.try_into()?;
+    let rhs: FloatValue<'_, FloatDyn, _> = f.param(1)?.try_into()?;
+    let b = IrBuilder::with_folder(&mut key, NoFolder).position_at_end(entry)?;
+
+    for rejected in [
+        b.fp_cmp(FloatPredicate::Oeq, lhs, rhs, ""),
+        b.fp_cmp_fmf(FloatPredicate::Oeq, lhs, rhs, FastMathFlags::empty(), ""),
+    ] {
+        assert!(matches!(
+            rejected,
+            Err(IrError::Builder(BuilderError::OperandTypesDiffer {
+                operation: OperandCheck::FloatingPointCompare,
+            })),
+        ));
+    }
+    for rejected in [
+        b.fp_add(lhs, rhs, ""),
+        b.fp_add_fmf(lhs, rhs, FastMathFlags::empty(), ""),
+    ] {
+        assert!(matches!(
+            rejected,
+            Err(IrError::Builder(BuilderError::OperandTypesDiffer {
+                operation: OperandCheck::FloatingPointBinaryOperator,
+            })),
+        ));
+    }
+    assert_eq!(b.insert_block().instruction_count()?, 0);
     Ok(())
 }
 

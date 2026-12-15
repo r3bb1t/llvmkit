@@ -19,7 +19,7 @@ use crate::metadata::{
 use crate::module::{ModuleBrand, ModuleCore, PendingSemanticEdit};
 use crate::r#type::Type;
 use crate::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess, ValueUse};
-use crate::{Constant, ConstantIntValue, IntDyn, IntPredicate, ValueId};
+use crate::{Constant, ConstantIntValue, IcmpKind, IntDyn, IntPredicate, ValueId};
 
 enum Salvage<'module, B: ModuleBrand, C: Capability> {
     Rewrite {
@@ -159,8 +159,11 @@ fn salvage<'module, B: ModuleBrand, C: Capability>(
             return Salvage::Rewrite { base, operations };
         }
         InstructionKind::Icmp(compare) => {
+            let IcmpKind::ScalarInteger(compare) = compare else {
+                return Salvage::NeedsOtherOperands;
+            };
             let predicate = compare.predicate();
-            let Some(constant) = integer_operand(compare.rhs()) else {
+            let Some(constant) = integer_operand(compare.rhs().as_erased()) else {
                 return Salvage::NeedsOtherOperands;
             };
             let integer = constant.ap_int();
@@ -184,7 +187,7 @@ fn salvage<'module, B: ModuleBrand, C: Capability>(
                 IntPredicate::Ule | IntPredicate::Sle => ExpressionOpcode::LessOrEqual,
             };
             return Salvage::Rewrite {
-                base: compare.lhs(),
+                base: compare.lhs().as_erased(),
                 operations: vec![
                     encoding.operand(),
                     DwarfExpressionOperand::Literal(signed.cast_unsigned()),
@@ -218,7 +221,8 @@ fn salvage<'module, B: ModuleBrand, C: Capability>(
         | BinaryOpcode::Fdiv
         | BinaryOpcode::Frem => return Salvage::Kill,
     };
-    let Some(constant) = integer_operand(binary.rhs()) else {
+    let operands = binary.erased_operands();
+    let Some(constant) = integer_operand(operands.rhs()) else {
         return Salvage::NeedsOtherOperands;
     };
     let integer = constant.ap_int();
@@ -239,7 +243,7 @@ fn salvage<'module, B: ModuleBrand, C: Capability>(
         }
     }
     Salvage::Rewrite {
-        base: binary.lhs(),
+        base: operands.lhs(),
         operations,
     }
 }

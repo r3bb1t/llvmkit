@@ -14,8 +14,8 @@
 use llvmkit_asmparser::parser;
 use llvmkit_ir::{
     DomConditionCache, DominatorTree, DynBrand, FpClassTest, FunctionView, InstructionView, Module,
-    Unverified, Value, ValueTrackingQuery, can_ignore_sign_bit_of_nan, can_ignore_sign_bit_of_zero,
-    compute_known_fp_class, compute_known_fp_class_all,
+    OperandRole, Unverified, Value, ValueTrackingQuery, can_ignore_sign_bit_of_nan,
+    can_ignore_sign_bit_of_zero, compute_known_fp_class, compute_known_fp_class_all,
 };
 
 fn parse(source: &str) -> Module<DynBrand, Unverified> {
@@ -652,18 +652,50 @@ define void @test(i1 %cond, float %x, float %y) {
 }
 ",
     );
-    // The `select`'s operand edge from `%x`, its second operand.
+    // The `select`'s operand edge from `%x`, its true value.
     let use_of_x = |name: &str| {
-        <InstructionView<'_, DynBrand, llvmkit_ir::ReadOnly> as llvmkit_ir::User<'_, DynBrand>>::operand_use(
-            instruction(&module, name),
-            1,
-        )
-        .expect("a select has three operands")
+        instruction(&module, name)
+            .classify()
+            .operand_occurrence(OperandRole::TrueValue)
+            .expect("coherent select")
+            .expect("the select has a true-value occurrence")
     };
     assert!(can_ignore_sign_bit_of_zero(use_of_x("nsz")));
     assert!(!can_ignore_sign_bit_of_zero(use_of_x("plain")));
     assert!(can_ignore_sign_bit_of_nan(use_of_x("nnan")));
     assert!(!can_ignore_sign_bit_of_nan(use_of_x("plain")));
+}
+
+/// llvmkit-specific classified uses of `@fneg_mag` from
+/// `llvm/test/Transforms/InstCombine/copysign.ll`. Both sign predicates in
+/// `llvm/lib/Analysis/ValueTracking.cpp` select the magnitude argument.
+#[test]
+fn copysign_sign_queries_select_the_magnitude_occurrence() {
+    let module = parse(
+        r"
+declare float @llvm.copysign.f32(float, float)
+
+define float @fneg_mag(float %x, float %y) {
+  %n = fneg float %x
+  %r = call float @llvm.copysign.f32(float %n, float %y)
+  ret float %r
+}
+",
+    );
+    let call = instruction(&module, "r").classify();
+    let occurrence = |role| {
+        call.operand_occurrence(role)
+            .expect("coherent call")
+            .expect("the occurrence exists")
+    };
+    let magnitude = occurrence(OperandRole::CallArgument(0));
+    assert!(can_ignore_sign_bit_of_zero(magnitude));
+    assert!(can_ignore_sign_bit_of_nan(magnitude));
+    for role in [OperandRole::CallArgument(1), OperandRole::Callee] {
+        let other = occurrence(role);
+        assert!(!can_ignore_sign_bit_of_zero(other));
+        assert!(!can_ignore_sign_bit_of_nan(other));
+    }
 }
 
 /// The select arm's *condition* refinement: the true arm is reached only when
@@ -1054,10 +1086,11 @@ define float @ret_plain(float %x) {
             .flat_map(|block| block.instructions().expect("live fixture block"))
             .next_back()
             .expect("the function has a terminator");
-        <InstructionView<'_, DynBrand, llvmkit_ir::ReadOnly> as llvmkit_ir::User<'_, DynBrand>>::operand_use(
-            terminator, 0,
-        )
-        .expect("`ret` has one operand")
+        terminator
+            .classify()
+            .operand_occurrence(OperandRole::ReturnValue)
+            .expect("coherent return")
+            .expect("`ret` has one operand")
     };
 
     assert!(

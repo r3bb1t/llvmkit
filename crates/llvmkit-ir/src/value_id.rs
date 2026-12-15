@@ -58,6 +58,7 @@ use crate::addr_space::{AddrSpace, SpaceDyn};
 use crate::basic_block::BasicBlockLabel;
 use crate::block_params::{BlockParams, BlockParamsDyn};
 use crate::capability::Capability;
+use crate::comparison::{FcmpInst, FloatingComparisonShape, IcmpInst, IntegerComparisonShape};
 use crate::element::VecElem;
 use crate::error::{IrError, IrResult};
 use crate::float_kind::{FloatDyn, FloatKind, IntoFloatValue, into_float_value_sealed};
@@ -482,6 +483,16 @@ decl_value_id! {
 }
 
 decl_value_id! {
+    /// An admitted `icmp` instruction identity with its operand shape.
+    IcmpId [S: IntegerComparisonShape => _shape]
+}
+
+decl_value_id! {
+    /// An admitted `fcmp` instruction identity with its operand shape.
+    FcmpId [S: FloatingComparisonShape => _shape]
+}
+
+decl_value_id! {
     /// Persistent vector value identity retaining its element and count markers.
     VectorValueId [E: VecElem => _element, L: VecLen => _lanes]
 }
@@ -756,20 +767,23 @@ impl<'ctx, E: VecElem, L: VecLen, B: ModuleBrand> ViewIn<'ctx, B> for VectorValu
     }
 }
 
-macro_rules! shaped_binary_id {
-    ($id:ident, $view:ident) => {
-        impl<S: IntegerShape, B: ModuleBrand> sealed::Sealed<B> for $id<S, B> {}
+macro_rules! shaped_instruction_id {
+    ($id:ident, $view:ident, $shape:ident, $marker:ident => $result:ty) => {
+        impl<$marker: $shape, B: ModuleBrand> sealed::Sealed<B> for $id<$marker, B> {}
 
-        impl<S: IntegerShape, B: ModuleBrand> $id<S, B> {
-            /// Preserve the operand/result shape when viewing the SSA result.
+        impl<$marker: $shape, B: ModuleBrand> $id<$marker, B> {
+            /// Preserve the projected shape of the SSA result.
             #[inline]
-            pub fn result_id(self) -> S::Id<B> {
-                <S::Id<B> as ViewIn<'static, B>>::id_from_raw(self.tag, SealedValueSlot(self.slot))
+            pub fn result_id(self) -> <$result as IntegerShape>::Id<B> {
+                <<$result as IntegerShape>::Id<B> as ViewIn<'static, B>>::id_from_raw(
+                    self.tag,
+                    SealedValueSlot(self.slot),
+                )
             }
         }
 
-        impl<'ctx, S: IntegerShape, B: ModuleBrand> ViewIn<'ctx, B> for $id<S, B> {
-            type View<C: Capability> = $view<'ctx, S, B, C>;
+        impl<'ctx, $marker: $shape, B: ModuleBrand> ViewIn<'ctx, B> for $id<$marker, B> {
+            type View<C: Capability> = $view<'ctx, $marker, B, C>;
 
             #[inline]
             fn id_from_raw(tag: ModuleId, slot: SealedValueSlot) -> Self {
@@ -788,8 +802,10 @@ macro_rules! shaped_binary_id {
     };
 }
 
-shaped_binary_id!(AddId, AddInst);
-shaped_binary_id!(SubId, SubInst);
+shaped_instruction_id!(AddId, AddInst, IntegerShape, S => S);
+shaped_instruction_id!(SubId, SubInst, IntegerShape, S => S);
+shaped_instruction_id!(IcmpId, IcmpInst, IntegerComparisonShape, S => S::Mask);
+shaped_instruction_id!(FcmpId, FcmpInst, FloatingComparisonShape, S => S::Mask);
 
 impl<W: IntWidth, B: ModuleBrand> sealed::Sealed<B> for IntValueId<W, B> {}
 impl<W: IntWidth, B: ModuleBrand> IntValueId<W, B> {

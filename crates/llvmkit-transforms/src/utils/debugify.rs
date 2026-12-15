@@ -20,7 +20,7 @@ use llvmkit_ir::{
     NamedMetadataName, RewriteModule, SizedType, SpecializedMetadataKind, SpecializedMetadataNode,
     TailCallKind, TerminatorKind, Type, Unverified,
 };
-use llvmkit_ir::{Dyn, ModuleEditor, ModuleView, User};
+use llvmkit_ir::{Dyn, ModuleEditor, ModuleView};
 
 struct DebugifyName;
 
@@ -329,13 +329,11 @@ fn terminating_instruction<B: ModuleBrand>(
         let musttail = match ret.return_value() {
             None => Some(previous),
             Some(value) if value == before_return.to_erased() => {
-                if matches!(
-                    before_return.classify(),
-                    Classified::Inst(InstructionKind::Cast(CastKind::BitCast(_)))
-                ) {
+                if let Classified::Inst(InstructionKind::Cast(CastKind::BitCast(cast))) =
+                    before_return.classify()
+                {
                     previous.checked_sub(1).filter(|&candidate| {
-                        before_return.operand(0)
-                            == Some(locations[candidate].instruction.to_erased())
+                        cast.src() == locations[candidate].instruction.to_erased()
                     })
                 } else {
                     Some(previous)

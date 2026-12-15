@@ -10,11 +10,11 @@ use llvmkit_ir::{
     AtomicRmwConfig, AtomicRmwInstId, BlockId, CallInstId, Callee, CapabilityOf, Dyn, DynBrand,
     FloatDyn, FpPhiInstId, FreezeInstId, FunctionId, FunctionValue, InstructionKind,
     InstructionView, IntDyn, IntValue, IntrinsicDescriptor, IntrinsicId, IntrinsicInstId,
-    IrBuilder, IrError, Linkage, Module, ModuleState, Mutable, NoFolder, OtherPhiInstId,
-    OverflowingBinaryOperator, PhiInstId, PhiKind, PointerPhiInstId, PointerValue,
+    IrBuilder, IrError, Linkage, Module, ModuleState, Mutable, NoFolder, OperandRole,
+    OtherPhiInstId, OverflowingBinaryOperator, PhiInstId, PhiKind, PointerPhiInstId, PointerValue,
     PossiblyExactOperator, ReadOnly, ShuffleMaskElem, ShuffleVectorInst, SyncScope, TerminatorKind,
-    TypedCallInstId, UdivFlags, Unverified, User, VaArgInstId, Value, ValueId, VectorType,
-    Verified, is_supported_floating_point_type, lanes,
+    TypedCallInstId, UdivFlags, Unverified, VaArgInstId, Value, ValueId, VectorType, Verified,
+    is_supported_floating_point_type, lanes,
 };
 
 fn capability_of<S: ModuleState>() -> TypeId {
@@ -597,8 +597,14 @@ fn instruction_routes<S: ModuleState>(
         panic!("the freeze classifies as a freeze");
     };
     routes.push(("InstructionView::kind payload", capability(freeze)));
-    let operand = User::operand(frozen, 0).expect("a freeze has an operand");
-    routes.push(("User::operand", capability(operand)));
+    routes.push(("FreezeInst::operand", capability(freeze.operand())));
+    let source = frozen
+        .classify()
+        .operand_occurrence(OperandRole::Source)?
+        .expect("a freeze has a source");
+    routes.push(("Classified::operand_occurrence", capability(source)));
+    routes.push(("Use::user", capability(source.user())));
+    routes.push(("Use::erased_operand", capability(source.erased_operand())));
     let branch = m
         .resolve(ids.block)
         .expect("live ID")

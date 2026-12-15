@@ -1,8 +1,18 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
-    Analyses, DynBrand, FunctionPhases, InstructionCloneError, InstructionView, IrError, IrResult,
-    PatchBody, User, iterative_patch, run_function_pass,
+    AddInst, Analyses, Capability, DynBrand, FunctionPhases, InstructionCloneError,
+    InstructionKind, InstructionView, IntDyn, IrError, IrResult, OperandRole, PatchBody,
+    ScalarOrVector, iterative_patch, run_function_pass,
 };
+
+fn scalar_add<C: Capability>(
+    view: InstructionView<'_, DynBrand, C>,
+) -> AddInst<'_, IntDyn, DynBrand, C> {
+    let Some(InstructionKind::Add(ScalarOrVector::Scalar(add))) = view.kind() else {
+        panic!("expected a scalar add");
+    };
+    add
+}
 
 /// No upstream counterpart for checked placement. The payload copy follows
 /// `Instruction::clone` (`llvm/lib/IR/Instruction.cpp`), and the flags
@@ -51,12 +61,12 @@ entry:
                     InstructionView::try_from(editor.module().resolve(cloned).expect("live ID"))?;
                 let zero = editor.module().i32_type().const_zero().as_erased().id();
                 editor.replace_operand_erased(
-                    &view.as_non_terminator().unwrap().operand_target(1)?,
+                    &view.classify().operand_target(OperandRole::Right)?,
                     zero,
                 )?;
                 assert_eq!(base_value.users()?.count(), 3);
-                assert_eq!(original.operand(1).unwrap().id(), base_value.id());
-                assert_eq!(view.operand(1).unwrap().id(), zero);
+                assert_eq!(scalar_add(original).rhs().as_erased().id(), base_value.id());
+                assert_eq!(scalar_add(view).rhs().as_erased().id(), zero);
                 Ok(())
             })
         },
@@ -140,24 +150,24 @@ entry:
                 let sum = instructions.next().unwrap();
                 let other = instructions.next().unwrap();
                 let ret = instructions.next().unwrap().placed().unwrap();
-                let a = sum.operand(0).unwrap().id();
-                let b = sum.operand(1).unwrap().id();
+                let a = scalar_add(sum).lhs().as_erased().id();
+                let b = scalar_add(sum).rhs().as_erased().id();
                 editor.replace_operand_erased(
-                    &sum.as_non_terminator().unwrap().operand_target(0)?,
+                    &sum.classify().operand_target(OperandRole::Left)?,
                     b,
                 )?;
                 let matched = sum.as_computation().unwrap().edit_target()?;
                 editor.replace_operand_erased(
-                    &other.as_non_terminator().unwrap().operand_target(0)?,
+                    &other.classify().operand_target(OperandRole::Left)?,
                     b,
                 )?;
                 editor.clone_target_before(&matched, ret, "unrelated")?;
                 editor.replace_operand_erased(
-                    &sum.as_non_terminator().unwrap().operand_target(0)?,
+                    &sum.classify().operand_target(OperandRole::Left)?,
                     a,
                 )?;
                 editor.replace_operand_erased(
-                    &sum.as_non_terminator().unwrap().operand_target(0)?,
+                    &sum.classify().operand_target(OperandRole::Left)?,
                     b,
                 )?;
                 assert!(matches!(
@@ -433,9 +443,8 @@ fn targets_track_reachable_metadata_contents() -> IrResult<()> {
     let before = computation.edit_target()?;
     let operand = computation
         .instruction()
-        .as_non_terminator()
-        .unwrap()
-        .operand_target(0)?;
+        .classify()
+        .operand_target(OperandRole::Left)?;
     layout.metadata_set(leaf, MetadataKind::Null)?;
     let changed = computation.edit_target()?;
     layout.metadata_set(leaf, original)?;
@@ -513,10 +522,10 @@ entry:
                 let sum = instructions.next().unwrap();
                 let other = instructions.next().unwrap();
                 let ret = instructions.next().unwrap().placed().unwrap();
-                let a = other.operand(0).unwrap().id();
-                let b = other.operand(1).unwrap().id();
+                let a = scalar_add(other).lhs().as_erased().id();
+                let b = scalar_add(other).rhs().as_erased().id();
                 editor.replace_operand_erased(
-                    &other.as_non_terminator().unwrap().operand_target(0)?,
+                    &other.classify().operand_target(OperandRole::Left)?,
                     b,
                 )?;
                 let condition = comparison.as_computation().unwrap().edit_target()?;
@@ -528,12 +537,11 @@ entry:
                 let direct = sum.as_computation().unwrap().edit_target()?;
                 let dependent = direct.clone().depending_on(chosen);
                 let use_target = sum
-                    .as_non_terminator()
-                    .unwrap()
-                    .operand_target(0)?
+                    .classify()
+                    .operand_target(OperandRole::Left)?
                     .depending_on(dependent.clone());
                 editor.replace_operand_erased(
-                    &other.as_non_terminator().unwrap().operand_target(0)?,
+                    &other.classify().operand_target(OperandRole::Left)?,
                     a,
                 )?;
                 editor.clone_target_before(&dependent, ret, "current")?;
@@ -567,14 +575,19 @@ entry:
                         .edit_target()?
                         .depending_on(condition),
                 );
-                let x = comparison.operand(0).unwrap().id();
-                let y = comparison.operand(1).unwrap().id();
+                let Some(InstructionKind::Fcmp(ScalarOrVector::Scalar(compare))) =
+                    comparison.kind()
+                else {
+                    panic!("expected a scalar fcmp");
+                };
+                let x = compare.lhs().as_erased().id();
+                let y = compare.rhs().as_erased().id();
                 editor.replace_operand_erased(
-                    &comparison.as_non_terminator().unwrap().operand_target(0)?,
+                    &comparison.classify().operand_target(OperandRole::Left)?,
                     y,
                 )?;
                 editor.replace_operand_erased(
-                    &comparison.as_non_terminator().unwrap().operand_target(0)?,
+                    &comparison.classify().operand_target(OperandRole::Left)?,
                     x,
                 )?;
                 assert!(matches!(
@@ -621,8 +634,8 @@ entry:
                     .instructions()?;
                 let other = instructions.nth(1).unwrap();
                 editor.replace_operand_erased(
-                    &other.as_non_terminator().unwrap().operand_target(0)?,
-                    other.operand(1).unwrap().id(),
+                    &other.classify().operand_target(OperandRole::Left)?,
+                    scalar_add(other).rhs().as_erased().id(),
                 )
             })?;
             let (direct, dependent, occurrence) = phases.read(
@@ -650,9 +663,8 @@ entry:
                         .instructions()?
                         .nth(1)
                         .unwrap()
-                        .as_non_terminator()
-                        .unwrap()
-                        .operand_target(0)?;
+                        .classify()
+                        .operand_target(OperandRole::Left)?;
                     assert!(matches!(
                         occurrence.clone().with_analysis(foreign.verified_read()),
                         Err(IrError::ForeignValueId)
@@ -668,12 +680,9 @@ entry:
                     .unwrap();
                 let ret = entry.instructions()?.last().unwrap().placed().unwrap();
                 editor.clone_target_before(&dependent, ret, "verified")?;
-                let replacement = entry
-                    .instructions()?
-                    .nth(1)
-                    .unwrap()
-                    .operand(0)
-                    .unwrap()
+                let replacement = scalar_add(entry.instructions()?.nth(1).unwrap())
+                    .lhs()
+                    .as_erased()
                     .id();
                 assert!(matches!(
                     editor.replace_operand_erased(&occurrence, replacement),
@@ -735,8 +744,8 @@ entry:
                 let sum = instructions.next().unwrap().as_computation().unwrap();
                 let ret = instructions.next().unwrap().placed().unwrap();
                 editor.replace_operand_erased(
-                    &left.as_non_terminator().unwrap().operand_target(0)?,
-                    left.operand(1).unwrap().id(),
+                    &left.classify().operand_target(OperandRole::Left)?,
+                    scalar_add(left).rhs().as_erased().id(),
                 )?;
                 let before = sum.edit_target()?;
                 assert_eq!(left.to_erased().num_uses()?, 2);

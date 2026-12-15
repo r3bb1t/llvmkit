@@ -9,7 +9,7 @@ use std::iter::from_fn;
 use llvmkit_ir::pass_handler::{BodyEditor, FunctionPhases, HandlerName, named_iterative_patch};
 use llvmkit_ir::passes::pass_pipeline::DCE;
 use llvmkit_ir::{
-    FunctionPass, InstructionView, IrResult, ModuleBrand, PatchBody, User,
+    FunctionPass, InstructionView, IrResult, ModuleBrand, PatchBody,
     is_trivially_dead_after_debug_salvage,
 };
 
@@ -53,12 +53,11 @@ fn erase_dead<B: ModuleBrand>(patch: &mut BodyEditor<'_, B>) -> IrResult<()> {
             continue;
         }
         let mut previously_seen = HashSet::new();
-        let operands: Vec<_> = (0..view.operand_count())
+        let operands: Vec<_> = view
+            .classify()
+            .operand_occurrences()?
             .rev()
-            .filter_map(|index| {
-                view.operand(index)
-                    .map(|operand| operand.resolve_global_reference().id())
-            })
+            .map(|occurrence| occurrence.erased_operand().resolve_global_reference().id())
             .filter(|operand| previously_seen.insert(*operand))
             .collect();
         if !patch.erase_trivially_dead(&instruction)? {

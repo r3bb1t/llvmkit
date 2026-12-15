@@ -64,6 +64,7 @@ pub mod cfg;
 mod cfg_edit_plan;
 pub mod cmp_predicate;
 pub mod comdat;
+mod comparison;
 pub mod constant;
 pub mod constant_fold;
 pub mod constant_range;
@@ -149,7 +150,6 @@ pub mod typed_pointer_type;
 pub mod typed_pointer_value;
 pub mod r#use;
 pub(crate) mod use_list;
-pub mod user;
 pub mod value;
 pub mod value_id;
 pub mod value_symbol_table;
@@ -205,6 +205,10 @@ pub use cfg_edit_plan::{
 };
 pub use cmp_predicate::{CmpPredicate, FloatPredicate, IntPredicate, PredicateWithSameSign};
 pub use comdat::{ComdatRef, SelectionKind};
+pub use comparison::{
+    ComparisonShape, ComparisonShapeAt, FcmpKind, FloatingComparisonShape, IcmpKind,
+    IntegerComparisonShape,
+};
 pub use constant::{
     Constant, ConstantAggregateKind, ConstantDataKind, ConstantExprFlags, ConstantExprInRange,
     ConstantExprOpcode, ConstantGepFlags, ConstantKind, ConstantSequentialKind, ForwardRefValue,
@@ -439,18 +443,17 @@ pub use typed_pointer_type::{TypedPointee, TypedPointerElement, TypedPointerType
 pub use typed_pointer_value::TypedPointerValue;
 pub use unnamed_addr::UnnamedAddr;
 pub use r#use::{OperandRole, Use};
-pub use user::User;
 pub use value::{
     ArrayValue, FloatValue, FunctionTypedValue, HasDebugLoc, HasName, IntValue, IntoErasedValue,
     IntoPointerValue, IsValue, PointerValue, SetName, StructValue, Typed, UseListEditError,
     UseListOrderError, Value, ValueCategory, VectorValue,
 };
 pub use value_id::{
-    AddId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FloatValueId, FpPhiInstId,
-    FreezeInstId, FunctionId, GlobalAliasId, GlobalId, GlobalIfuncId, IntValueId, IntrinsicInstId,
-    OtherPhiInstId, PhiInstId, PhiValueId, PointerPhiInstId, PointerValueId, SubId,
-    TypedCallInstId, TypedFunctionId, TypedVarArgsFunctionId, VaArgInstId, ValueId, VectorValueId,
-    ViewIn,
+    AddId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FcmpId, FloatValueId,
+    FpPhiInstId, FreezeInstId, FunctionId, GlobalAliasId, GlobalId, GlobalIfuncId, IcmpId,
+    IntValueId, IntrinsicInstId, OtherPhiInstId, PhiInstId, PhiValueId, PointerPhiInstId,
+    PointerValueId, SubId, TypedCallInstId, TypedFunctionId, TypedVarArgsFunctionId, VaArgInstId,
+    ValueId, VectorValueId, ViewIn,
 };
 
 pub use analysis::alias_analysis::{AAConfiguration, AAManager, AAResults, AliasResult};
@@ -540,7 +543,7 @@ pub use analysis::vector_utils::{
     widen_shuffle_mask_elements, widen_shuffle_mask_elements_in_pairs,
 };
 pub use array_len::{ArrLen, ArrLenDyn, ArrayLen, StaticArrayLen};
-pub use element::{ElemDyn, StaticVecElem, VecElem, WrapWitness};
+pub use element::{ElemDyn, PointerShape, StaticVecElem, VecElem, WrapWitness};
 pub use int_width::{
     IntDyn, IntWidth, IntoConstantInt, IntoIntValue, StaticIntWidth, WiderThan, Width,
 };

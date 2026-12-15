@@ -1,8 +1,18 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
-    Analyses, DynBrand, FunctionPhases, IrError, IrResult, OperandEditError, OperandRole,
-    PatchBody, User, iterative_patch, run_function_pass,
+    AddInst, Analyses, Capability, DynBrand, FunctionPhases, InstructionKind, InstructionView,
+    IntDyn, IrError, IrResult, OperandEditError, OperandRole, PatchBody, ScalarOrVector,
+    iterative_patch, run_function_pass,
 };
+
+fn scalar_add<C: Capability>(
+    view: InstructionView<'_, DynBrand, C>,
+) -> AddInst<'_, IntDyn, DynBrand, C> {
+    let Some(InstructionKind::Add(ScalarOrVector::Scalar(add))) = view.kind() else {
+        panic!("expected a scalar add");
+    };
+    add
+}
 
 /// No upstream counterpart for a checked observed use. Uses `Use::set`
 /// (`llvm/include/llvm/IR/Use.h`) as the operand update contract and
@@ -40,13 +50,16 @@ entry:
                 let mut instructions = entry.instructions()?;
                 let sum = instructions.next().unwrap();
                 let late = instructions.next().unwrap().to_erased();
-                let left = sum.operand_use(0).unwrap();
-                let right = sum.operand_use(1).unwrap();
+                let classified = sum.classify();
+                let mut operands = classified.operand_occurrences()?;
+                let left = operands.next().expect("left occurrence");
+                let right = operands.next_back().expect("right occurrence");
+                assert!(operands.next().is_none());
                 assert_eq!(left.role(), OperandRole::Left);
                 assert_eq!(right.role(), OperandRole::Right);
-                assert_eq!(left.operand().id(), right.operand().id());
-                let observed = sum.as_non_terminator().unwrap().operand_target(1)?;
-                let old = sum.operand(1).unwrap();
+                assert_eq!(left.operand_id(), right.operand_id());
+                let observed = classified.operand_target(OperandRole::Right)?;
+                let old = right.erased_operand();
                 let new = editor
                     .module()
                     .resolve(editor.function().id())
@@ -69,8 +82,9 @@ entry:
                 assert_eq!(old.users()?.count(), 2);
 
                 editor.replace_operand_erased(&observed, new.id())?;
-                assert_eq!(sum.operand(0).unwrap().id(), old.id());
-                assert_eq!(sum.operand(1).unwrap().id(), new.id());
+                let add = scalar_add(sum);
+                assert_eq!(add.lhs().as_erased().id(), old.id());
+                assert_eq!(add.rhs().as_erased().id(), new.id());
                 assert_eq!(old.users()?.count(), 1);
                 assert_eq!(new.users()?.count(), 1);
                 assert!(matches!(
@@ -123,15 +137,15 @@ entry:
                 let load = instructions.next().unwrap();
                 let store = instructions.next().unwrap();
                 editor.replace_operand_erased(
-                    &load.as_non_terminator().unwrap().operand_target(0)?,
+                    &load.classify().operand_target(OperandRole::Address)?,
                     address.id(),
                 )?;
                 editor.replace_operand_erased(
-                    &store.as_non_terminator().unwrap().operand_target(0)?,
+                    &store.classify().operand_target(OperandRole::StoredValue)?,
                     input.id(),
                 )?;
                 editor.replace_operand_erased(
-                    &store.as_non_terminator().unwrap().operand_target(1)?,
+                    &store.classify().operand_target(OperandRole::Address)?,
                     address.id(),
                 )?;
                 assert_eq!(old.num_uses()?, 0);
@@ -185,7 +199,7 @@ entry:
                 for swift in [argument, allocated] {
                     assert!(matches!(
                         editor.replace_operand_erased(
-                            &store.as_non_terminator().unwrap().operand_target(0)?,
+                            &store.classify().operand_target(OperandRole::StoredValue)?,
                             swift.id()
                         ),
                         Err(IrError::OperandEdit(
@@ -195,7 +209,9 @@ entry:
                 }
                 assert!(matches!(
                     editor.replace_operand_erased(
-                        &swift_store.as_non_terminator().unwrap().operand_target(1)?,
+                        &swift_store
+                            .classify()
+                            .operand_target(OperandRole::Address)?,
                         ordinary.id()
                     ),
                     Err(IrError::OperandEdit(
@@ -207,7 +223,7 @@ entry:
                 assert_eq!(ordinary.num_uses()?, 2);
                 assert!(!editor.is_dirty());
                 editor.replace_operand_erased(
-                    &store.as_non_terminator().unwrap().operand_target(1)?,
+                    &store.classify().operand_target(OperandRole::Address)?,
                     argument.id(),
                 )
             })
@@ -248,7 +264,7 @@ entry:
             .instructions()?
             .next()
             .unwrap();
-        sum.as_non_terminator().unwrap().operand_target(0)?
+        sum.classify().operand_target(OperandRole::Left)?
     };
     let module = parse_dynamic(source).unwrap().verify()?;
     let function = module.function_dyn("f").unwrap();
@@ -263,25 +279,25 @@ entry:
                         .instructions()?;
                     let sum = body.next().unwrap();
                     let other = body.next().unwrap();
-                    let cmp = body.next().unwrap().as_non_terminator().unwrap();
+                    let cmp = body.next().unwrap();
                     assert!(matches!(
-                        cmp.operand_target(0),
+                        cmp.classify().operand_target(OperandRole::Left),
                         Err(IrError::OperandEdit(OperandEditError::UnsupportedOpcode {
                             opcode: Opcode::Icmp
                         }))
                     ));
                     assert!(matches!(
-                        sum.as_non_terminator().unwrap().operand_target(2),
-                        Err(IrError::OperandEdit(OperandEditError::OutOfRange {
-                            index: 2,
-                            count: 2
+                        sum.classify().operand_target(OperandRole::Source),
+                        Err(IrError::OperandEdit(OperandEditError::MissingRole {
+                            opcode: Opcode::Add
                         }))
                     ));
+                    let add = scalar_add(sum);
                     IrResult::Ok((
-                        sum.as_non_terminator().unwrap().operand_target(0)?,
-                        other.as_non_terminator().unwrap().operand_target(0)?,
-                        sum.operand(0).unwrap().id(),
-                        sum.operand(1).unwrap().id(),
+                        sum.classify().operand_target(OperandRole::Left)?,
+                        other.classify().operand_target(OperandRole::Left)?,
+                        add.lhs().as_erased().id(),
+                        add.rhs().as_erased().id(),
                     ))
                 })??;
             phases.edit(|editor| {
@@ -303,21 +319,30 @@ entry:
                 // Observing a neighbour-sensitive computation must not change
                 // the invalidation policy for a payload-only occurrence.
                 let _placement = sum.as_computation().unwrap().edit_target()?;
-                let retired = other.operand_target(0)?;
+                let retired = other
+                    .as_view()
+                    .classify()
+                    .operand_target(OperandRole::Left)?;
                 editor.erase(&other)?;
                 assert!(matches!(
                     editor.replace_operand_erased(&retired, a),
                     Err(IrError::ErasedValueId)
                 ));
                 assert!(matches!(
-                    other.operand_target(0),
+                    other.as_view().classify().operand_target(OperandRole::Left),
                     Err(IrError::ErasedValueId)
                 ));
-                let historical = sum.operand_use(0).unwrap();
+                let historical = sum
+                    .classify()
+                    .operand_occurrence(OperandRole::Left)?
+                    .unwrap();
                 editor.replace_operand_erased(&target, b)?;
-                let restore = sum.as_non_terminator().unwrap().operand_target(0)?;
+                let restore = sum.classify().operand_target(OperandRole::Left)?;
                 editor.replace_operand_erased(&restore, a)?;
-                assert_eq!(historical.operand().id(), sum.operand(0).unwrap().id());
+                assert_eq!(
+                    historical.erased_operand().id(),
+                    scalar_add(sum).lhs().as_erased().id()
+                );
                 Ok(())
             })?;
             phases.edit(|editor| {
@@ -359,8 +384,11 @@ entry:
                 let sum = worklist.step()?.unwrap();
                 let def = worklist.step()?.unwrap();
                 assert!(worklist.step()?.is_none());
-                let x = def.as_view().operand(0).unwrap().id();
-                let target = sum.operand_target(1)?;
+                let x = scalar_add(def.as_view()).lhs().as_erased().id();
+                let target = sum
+                    .as_view()
+                    .classify()
+                    .operand_target(OperandRole::Right)?;
                 worklist.replace_operand_erased(&target, x)?;
                 assert_eq!(
                     worklist.step()?.unwrap().to_erased().id(),

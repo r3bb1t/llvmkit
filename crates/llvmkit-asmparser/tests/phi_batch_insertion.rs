@@ -1,9 +1,9 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
     Analyses, BodyEditor, Dominators, DynBrand, FunctionPhases, FunctionView, InlineAsmOptions,
-    InstructionView, IrError, IrResult, PatchBody, PhiBatchIndex, PhiCoherenceViolation,
-    PhiIncoming, PhiIncomingValue, PhiInsertion, PhiInsertionError, User, iterative_patch,
-    run_function_pass,
+    InstructionView, IrError, IrResult, OperandRole, PatchBody, PhiBatchIndex,
+    PhiCoherenceViolation, PhiIncoming, PhiIncomingValue, PhiInsertion, PhiInsertionError,
+    iterative_patch, run_function_pass,
 };
 
 const CYCLIC_PHIS: &str =
@@ -100,7 +100,18 @@ fn inserts_mutually_recursive_phis() -> IrResult<()> {
                     let definition = module.resolve(results[1]).expect("live ID");
                     let user =
                         InstructionView::try_from(module.resolve(results[0]).expect("live ID"))?;
-                    let backedge = user.operand_use(1).unwrap();
+                    let predecessor = function
+                        .basic_blocks()?
+                        .find(|block| block.name().as_deref() == Some("BB11"))
+                        .expect("incoming predecessor")
+                        .id();
+                    let backedge = user
+                        .classify()
+                        .operand_occurrence(OperandRole::PhiIncoming {
+                            predecessor,
+                            index: 1,
+                        })?
+                        .expect("incoming value from BB11");
                     assert!(dominators.result().dominates_use(definition, backedge));
                     Ok(())
                 },

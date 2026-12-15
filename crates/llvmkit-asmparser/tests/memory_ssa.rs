@@ -377,7 +377,10 @@ fn eliminates_only_across_the_disjoint_array_slot() -> IrResult<()> {
 /// edit even after its original addresses are restored.
 #[test]
 fn stale_load_replacements_are_refused_before_any_rewrite() -> IrResult<()> {
-    use llvmkit_ir::{FunctionPhases, IrError, PatchBody, User, iterative_patch};
+    use llvmkit_ir::{
+        FunctionPhases, InstructionKind, IrError, OperandRole, PatchBody, ScalarOrVector,
+        iterative_patch,
+    };
     let module = parse_dynamic(
         r"
 define i32 @f(i32 %a, i32 %b) {
@@ -406,9 +409,12 @@ entry:
                     .expect("coherent function body")
                     .unwrap();
                 let other = entry.instructions()?.nth(6).unwrap();
+                let Some(InstructionKind::Add(ScalarOrVector::Scalar(add))) = other.kind() else {
+                    panic!("expected a scalar add");
+                };
                 editor.replace_operand_erased(
-                    &other.as_non_terminator().unwrap().operand_target(0)?,
-                    other.operand(1).unwrap().id(),
+                    &other.classify().operand_target(OperandRole::Left)?,
+                    add.rhs().as_erased().id(),
                 )
             })?;
             let stale = phases
@@ -425,11 +431,11 @@ entry:
                 let second = entry.instructions()?.nth(4).unwrap();
                 let third = entry.instructions()?.nth(5).unwrap();
                 editor.replace_operand_erased(
-                    &third.as_non_terminator().unwrap().operand_target(0)?,
+                    &third.classify().operand_target(OperandRole::Address)?,
                     q,
                 )?;
                 editor.replace_operand_erased(
-                    &third.as_non_terminator().unwrap().operand_target(0)?,
+                    &third.classify().operand_target(OperandRole::Address)?,
                     p,
                 )?;
                 assert!(matches!(

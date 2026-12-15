@@ -22,9 +22,9 @@
 
 use llvmkit_asmparser::parser;
 use llvmkit_ir::{
-    Capability, DominatorTree, Dyn, DynBrand, InstructionView, IrBuilder, LayoutToken, Module,
-    NoFolder, TerminatorKind, Unpositioned, Unverified, User, Value, ValueTrackingQuery,
-    VectorType, can_create_poison, can_create_undef_or_poison,
+    Capability, DominatorTree, Dyn, DynBrand, InstructionKind, InstructionView, IrBuilder,
+    LayoutToken, Module, NoFolder, TerminatorKind, Unpositioned, Unverified, Value,
+    ValueTrackingQuery, VectorType, can_create_poison, can_create_undef_or_poison,
     is_guaranteed_to_transfer_execution_to_successor, is_known_not_poison,
     is_known_not_undef_or_poison, lanes, program_undefined_if_poison,
     program_undefined_if_undef_or_poison,
@@ -57,6 +57,13 @@ fn named_value<'m>(
     name: &str,
 ) -> Value<'m, DynBrand, llvmkit_ir::ReadOnly> {
     named_instruction(module, name).to_erased()
+}
+
+fn freeze_operand<C: Capability>(view: InstructionView<'_, DynBrand, C>) -> Value<'_, DynBrand, C> {
+    let Some(InstructionKind::Freeze(freeze)) = view.kind() else {
+        panic!("expected a freeze");
+    };
+    freeze.operand()
 }
 
 /// A dominator tree for the module's first *definition*, which is what
@@ -678,9 +685,7 @@ fn can_create_poison_of_a_constant_expression() {
     ];
     let module = frozen_operands(&rows);
     for (index, ((poison, undef), written)) in rows.iter().enumerate() {
-        let operand = named_instruction(&module, &format!("r{index}"))
-            .operand(0)
-            .expect("a freeze has an operand");
+        let operand = freeze_operand(named_instruction(&module, &format!("r{index}")));
         assert_eq!(
             &operand.to_string(),
             written,
@@ -701,9 +706,7 @@ fn can_create_poison_of_a_constant_expression() {
     // `ConsiderFlagsAndMetadata` gates the flags: without it, the `add nuw`
     // and the `inbounds` getelementptr answer as their opcodes do.
     for index in [1, 5] {
-        let operand = named_instruction(&module, &format!("r{index}"))
-            .operand(0)
-            .expect("a freeze has an operand");
+        let operand = freeze_operand(named_instruction(&module, &format!("r{index}")));
         assert!(!can_create_poison(operand, false), "row {index}");
     }
 }
@@ -727,9 +730,7 @@ fn a_scalable_splat_is_read_as_the_shuffle_it_prints_as() {
         "<vscale x 4 x i32> shufflevector (<vscale x 4 x i32> insertelement (<vscale x 4 x i32> poison, i32 ptrtoint (ptr @g to i32), i64 0), <vscale x 4 x i32> poison, <vscale x 4 x i32> zeroinitializer)",
     )];
     let module = frozen_operands(&rows);
-    let splat = named_instruction(&module, "r0")
-        .operand(0)
-        .expect("a freeze has an operand");
+    let splat = freeze_operand(named_instruction(&module, "r0"));
     assert_eq!(&splat.to_string(), rows[0].1);
     assert!(!can_create_poison(splat, true));
     assert!(!can_create_undef_or_poison(splat, true));
@@ -1761,7 +1762,7 @@ fn freeze_simplifies_to_its_operand(
         .expect("coherent fixture function");
     let data_layout = module.data_layout();
     let freeze = instruction_in(module, function, freeze);
-    let operand = freeze.operand(0).expect("a freeze has an operand");
+    let operand = freeze_operand(freeze);
     let query = ValueTrackingQuery::<DynBrand>::new(&data_layout)
         .with_dominator_tree(&dominator_tree)
         .with_context_instruction(&freeze);

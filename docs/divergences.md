@@ -85,14 +85,12 @@ registered, so `uselistorder label %bb` and `uselistorder_bb` work. But the
 two lists stay **separate**: `operand_ids()` is what the crate-internal
 consumers walk, and they assume an operand is a first-class SSA value.
 
-**Consequence:** `User::operand_count` on a conditional `br` answers 1 where
-upstream answers 3, and `User::operand(i)` indices do not match
-`Use::getOperandNo()`. Nothing in the tree reads those indices for a
-terminator today.
-
-**Fix:** merge the two, and re-check the index-keyed consumers plus every
-site that assumes `operand(i)` is first-class. Upstream's true order is
-`br` = `[cond, else, then]`, `switch` = `[cond, default, (val, dest)*]`,
+**Consequence:** the classified conditional `br` exposes its condition as
+a data occurrence. Successors are a separate relationship reached through
+the classified terminator or CFG. The serializer continues to account for
+LLVM's interleaving when reconstructing use-list order. LLVM's operand
+order is `br` = `[cond, else, then]`,
+`switch` = `[cond, default, (val, dest)*]`, and
 `invoke` = `[args…, normal, unwind, callee]`.
 
 ### D3 — `GlobalValueRef` is an interned wrapper LLVM does not have

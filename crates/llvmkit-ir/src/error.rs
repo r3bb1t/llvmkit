@@ -2714,13 +2714,11 @@ pub enum PhiEditError {
 /// A checked replacement for one instruction operand was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum OperandEditError {
-    /// The selected role is outside this instruction's operand list.
-    #[error("operand index {index} out of range (have {count})")]
-    OutOfRange {
-        /// The requested operand slot.
-        index: u32,
-        /// The number of operands on this instruction.
-        count: usize,
+    /// The selected semantic role is absent from the instruction.
+    #[error("the selected operand role is absent from {opcode:?}")]
+    MissingRole {
+        /// Opcode of the user.
+        opcode: Opcode,
     },
     /// The observed occurrence is no longer current.
     #[error("the observed instruction operand changed")]
@@ -2754,7 +2752,7 @@ pub enum InstructionCloneError {
     /// A cloned operand is unavailable at the requested position.
     #[error("operand {index} does not dominate the clone position")]
     OperandNotDominating {
-        /// Operand occurrence in llvmkit's `User` order.
+        /// Operand occurrence in the internal registration order.
         index: u32,
     },
 }

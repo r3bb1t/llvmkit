@@ -1,7 +1,7 @@
 error[E0277]: the trait bound `GlobalId<LocalBrand>: value_id::sealed::PhiValue<LocalBrand>` is not satisfied
-  --> tests/compile_fail/classified_integer_instruction_contract.rs:25:57
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:28:57
    |
-25 | impl<'ctx> llvmkit_ir::PhiValueId<'ctx, LocalBrand> for llvmkit_ir::GlobalId<LocalBrand> {}
+28 | impl<'ctx> llvmkit_ir::PhiValueId<'ctx, LocalBrand> for llvmkit_ir::GlobalId<LocalBrand> {}
    |                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `value_id::sealed::PhiValue<LocalBrand>` is not implemented for `GlobalId<LocalBrand>`
    |
 help: the following other types implement trait `value_id::sealed::PhiValue<B>`
@@ -27,9 +27,9 @@ note: required by a bound in `PhiValueId`
              llvmkit_ir::PointerValueId<A, B>
 
 error[E0308]: mismatched types
-  --> tests/compile_fail/classified_integer_instruction_contract.rs:14:14
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:15:14
    |
-14 |     only_add(sub);
+15 |     only_add(sub);
    |     -------- ^^^ expected `AddInst<'_, i32, DynBrand>`, found `SubInst<'_, i32, DynBrand>`
    |     |
    |     arguments to this function are incorrect
@@ -43,9 +43,9 @@ note: function defined here
    |    ^^^^^^^^ -----------------------------
 
 error[E0308]: mismatched types
-  --> tests/compile_fail/classified_integer_instruction_contract.rs:15:14
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:16:14
    |
-15 |     only_add(view);
+16 |     only_add(view);
    |     -------- ^^^^ expected `AddInst<'_, i32, DynBrand>`, found `InstructionView<'_, DynBrand>`
    |     |
    |     arguments to this function are incorrect
@@ -59,9 +59,9 @@ note: function defined here
    |    ^^^^^^^^ -----------------------------
 
 error[E0277]: the trait bound `FaddInst<'_, DynBrand>: IntegerBinary` is not satisfied
-  --> tests/compile_fail/classified_integer_instruction_contract.rs:16:20
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:17:20
    |
-16 |     integer_binary(float);
+17 |     integer_binary(float);
    |     -------------- ^^^^^ the trait `IntegerBinary` is not implemented for `FaddInst<'_, DynBrand>`
    |     |
    |     required by a bound introduced by this call
@@ -93,7 +93,19 @@ note: required by a bound in `integer_binary`
    = note: this error originates in the macro `integer_binary_handle` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: no method named `is_exact` found for struct `AddInst<'ctx, S, B, C>` in the current scope
-  --> tests/compile_fail/classified_integer_instruction_contract.rs:17:17
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:18:17
    |
-17 |     let _ = add.is_exact();
+18 |     let _ = add.is_exact();
    |                 ^^^^^^^^ method not found in `AddInst<'_, i32, DynBrand>`
+
+error[E0599]: no method named `has_no_unsigned_wrap` found for struct `FaddInst<'ctx, B, C>` in the current scope
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:19:19
+   |
+19 |     let _ = float.has_no_unsigned_wrap();
+   |                   ^^^^^^^^^^^^^^^^^^^^ method not found in `FaddInst<'_, DynBrand>`
+
+error[E0599]: no method named `is_exact` found for struct `BinaryOp<'ctx, B, C>` in the current scope
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:20:21
+   |
+20 |     let _ = grouped.is_exact();
+   |                     ^^^^^^^^ method not found in `BinaryOp<'_, DynBrand>`

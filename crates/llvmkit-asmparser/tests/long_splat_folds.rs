@@ -13,8 +13,8 @@
 
 use llvmkit_asmparser::parser;
 use llvmkit_ir::{
-    CastOpcode, Constant, DataLayout, DynBrand, InstructionView, Module, NswRequirement,
-    PoisonPolicy, ReadOnly, Unverified, User, Value, ValueTrackingQuery,
+    CastOpcode, Constant, DataLayout, DynBrand, InstructionKind, InstructionView, Module,
+    NswRequirement, PoisonPolicy, ReadOnly, ScalarOrVector, Unverified, Value, ValueTrackingQuery,
     can_create_undef_or_poison, constant_fold_cast_operand, constant_fold_insert_value_instruction,
     constant_fold_select_instruction, is_known_negation, is_known_not_undef_or_poison,
     mask_is_all_one_or_undefined, mask_is_all_zero_or_undefined,
@@ -183,9 +183,12 @@ fn lane_tests_ask_a_long_splat_once() {
         // `m_ZeroInt()` on a long `poison`: every lane is skipped, so no lane
         // is a zero and `sub poison, %x` is no negation of `%x`.
         let negated = named_value(&module, "negated");
-        let x = named_instruction(&module, "negated")
-            .operand(1)
-            .expect("sub has two operands");
+        let Some(InstructionKind::Sub(ScalarOrVector::Vector(sub))) =
+            named_instruction(&module, "negated").kind()
+        else {
+            panic!("expected a vector sub");
+        };
+        let x = sub.rhs().as_erased();
         assert!(!is_known_negation(
             negated,
             x,

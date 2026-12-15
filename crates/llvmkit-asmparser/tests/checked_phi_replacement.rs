@@ -1,6 +1,6 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
-    Analyses, DynBrand, FunctionPhases, InstructionKind, IrError, IrResult, PatchBody,
+    Analyses, DynBrand, FunctionPhases, InstructionKind, IrError, IrResult, OperandRole, PatchBody,
     PhiEditError, iterative_patch, run_function_pass,
 };
 
@@ -242,9 +242,8 @@ exit:
             let operand = join
                 .next()
                 .unwrap()
-                .as_non_terminator()
-                .unwrap()
-                .operand_target(1)?;
+                .classify()
+                .operand_target(OperandRole::Right)?;
             let stale = cmp.edit_target()?.depending_on(analyzed);
             editor.edit_br(right)?.redirect(exit, &[])?;
             assert!(matches!(

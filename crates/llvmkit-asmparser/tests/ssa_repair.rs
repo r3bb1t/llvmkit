@@ -1,7 +1,8 @@
 use llvmkit_asmparser::parse_dynamic;
 use llvmkit_ir::{
     Analyses, DynBrand, FunctionPhases, InstructionKind, IrError, IrResult, OperandEditError,
-    PatchBody, SsaDefinition, SsaPosition, User, iterative_patch, run_function_pass,
+    OperandRole, PatchBody, ScalarOrVector, SsaDefinition, SsaPosition, iterative_patch,
+    run_function_pass,
 };
 
 /// No upstream counterpart for the checked batch interface. The reaching
@@ -50,7 +51,7 @@ join:
                 ];
                 // The PHI changes the predecessor instruction of the sum.
                 // Only the plan which relied on that placement should expire.
-                let occurrence = user.as_non_terminator().unwrap().operand_target(1)?;
+                let occurrence = user.classify().operand_target(OperandRole::Right)?;
                 let placed = occurrence
                     .clone()
                     .depending_on(user.as_computation().unwrap().edit_target()?);
@@ -123,7 +124,10 @@ dead:
                 let mut instructions = loop_block.instructions()?;
                 let first = instructions.next().unwrap();
                 let local = instructions.next().unwrap().to_erased();
-                let initial = first.operand(0).unwrap();
+                let Some(InstructionKind::Add(ScalarOrVector::Scalar(add))) = first.kind() else {
+                    panic!("expected a scalar add");
+                };
+                let initial = add.lhs().as_erased();
                 let definitions = [
                     SsaDefinition::new(entry.id(), initial.id()),
                     SsaDefinition::new(loop_block.id(), local.id()),
@@ -149,7 +153,7 @@ dead:
                         .any(|(value, block)| block == loop_block.id() && value.id() == local.id())
                 );
                 editor.replace_operand_erased(
-                    &first.as_non_terminator().unwrap().operand_target(0)?,
+                    &first.classify().operand_target(OperandRole::Left)?,
                     result.value(),
                 )?;
                 let no_definition = editor.repair_ssa_erased(

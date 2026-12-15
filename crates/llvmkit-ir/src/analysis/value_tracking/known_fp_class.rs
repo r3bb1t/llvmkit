@@ -69,7 +69,7 @@ use crate::support::known_fp_class::{
     FloatUnitKind, FpClassTest, KnownFpClass, MinMaxKind, RoundingIntrinsic,
 };
 use crate::r#type::{Type, TypeKind};
-use crate::r#use::Use;
+use crate::r#use::{OperandRole, Use};
 use crate::value::{Value, ValueKindData, ValueSlot, ValueSlotAccess};
 use crate::{ApFloat, ApInt};
 
@@ -1609,9 +1609,7 @@ pub fn can_ignore_sign_bit_of_zero<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             matches!(data.kind, CastOpcode::FpToSi | CastOpcode::FpToUi)
         }
         InstructionKindData::Fcmp(_) => true,
-        InstructionKindData::Call(_) => {
-            sign_indifferent_intrinsic(user, kind, use_edge.index(), SignOf::Zero)
-        }
+        InstructionKindData::Call(_) => sign_indifferent_intrinsic(use_edge, kind, SignOf::Zero),
         _ => false,
     }
 }
@@ -1663,7 +1661,7 @@ pub fn can_ignore_sign_bit_of_nan<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
             .and_then(|function| function_no_fp_class(user, function, AttrIndex::Return))
             .is_some_and(|mask| mask.contains(FpClassTest::NAN)),
         InstructionKindData::Call(_) | InstructionKindData::Invoke(_) => {
-            sign_indifferent_intrinsic(user, kind, use_edge.index(), SignOf::Nan)
+            sign_indifferent_intrinsic(use_edge, kind, SignOf::Nan)
         }
         _ => false,
     }
@@ -1699,11 +1697,14 @@ enum SignOf {
 /// The `call` arm shared by [`can_ignore_sign_bit_of_zero`] and
 /// [`can_ignore_sign_bit_of_nan`].
 fn sign_indifferent_intrinsic<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
-    user: Value<'ctx, B, C>,
+    occurrence: Use<'ctx, B, C>,
     kind: &'ctx InstructionKindData,
-    operand_index: u32,
     sign_of: SignOf,
 ) -> bool {
+    let OperandRole::CallArgument(argument) = occurrence.role() else {
+        return false;
+    };
+    let user = occurrence.user();
     let callee_slot = match kind {
         InstructionKindData::Call(data) => data.callee.get(),
         InstructionKindData::Invoke(data) => data.callee.get(),
@@ -1719,7 +1720,7 @@ fn sign_indifferent_intrinsic<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         "llvm.fabs" => true,
         // `copysign` takes the magnitude from operand 0 and the sign from
         // operand 1, so only operand 0's sign is free.
-        "llvm.copysign" => operand_index == 0,
+        "llvm.copysign" => argument == 0,
         // `is.fpclass` is indifferent to a zero's sign only when its test mask
         // treats both zeros alike.
         "llvm.is.fpclass" if sign_of == SignOf::Zero => is_fpclass_mask_zero_agnostic(user),

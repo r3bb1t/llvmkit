@@ -788,7 +788,7 @@ fn function_handler_refuses_a_foreign_function_with_the_same_brand() {
 /// even though the original instruction remains in the function.
 #[test]
 fn a_new_constant_user_expires_preservation_once() -> IrResult<()> {
-    use llvmkit_ir::{FnPatch, User};
+    use llvmkit_ir::{FnPatch, InstructionKind};
 
     fn module() -> Module<DynBrand, Verified> {
         parse_dynamic(
@@ -816,7 +816,10 @@ fn a_new_constant_user_expires_preservation_once() -> IrResult<()> {
             .instructions()?
             .next()
             .unwrap();
-        let global = gep.operand(0).expect("GEP base");
+        let Some(InstructionKind::Gep(address)) = gep.kind() else {
+            panic!("expected a GEP");
+        };
+        let global = address.pointer();
         assert_eq!(global.num_uses()?, prior);
         let layout = patch.module().data_layout();
         patch

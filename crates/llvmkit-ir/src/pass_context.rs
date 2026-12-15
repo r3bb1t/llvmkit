@@ -115,7 +115,7 @@ use crate::pass_manager::analysis_manager::{
 use crate::support::cfg_update::CfgUpdate;
 use crate::transforms::utils::instruction_worklist::Worklist;
 use crate::transforms::utils::local::{prepare_dead_instruction, salvage_debug_info};
-use crate::{IntWidth, MetadataAttachmentKind, TailCallKind, User};
+use crate::{IntWidth, MetadataAttachmentKind, OperandRole, TailCallKind};
 
 /// Read-only view of a basic block under its owning module brand.
 ///
@@ -1073,16 +1073,17 @@ where
         }
         let function = self.function.as_function();
         let dominance = DominatorTree::from_admitted(function);
-        for index in 0..source.operand_count() {
-            let operand = source
-                .operand(index)
-                .expect("operand count and order share one representation");
+        for occurrence in source.stored_operand_occurrences() {
+            let operand = occurrence.erased_operand();
             operand.require_operand_owner(function.slot_trusting_same_module())?;
             if let Ok(definition) = InstructionView::try_from(operand)
                 && (definition.parent_slot().is_none()
                     || !dominance.dominates_instruction(&definition, &before))
             {
-                return Err(InstructionCloneError::OperandNotDominating { index }.into());
+                return Err(InstructionCloneError::OperandNotDominating {
+                    index: occurrence.index(),
+                }
+                .into());
             }
         }
 
@@ -1128,7 +1129,7 @@ where
         Ok(id)
     }
 
-    /// Replace the occurrence retained by [`NonTerminator::operand_target`].
+    /// Replace the occurrence retained by [`crate::Classified::operand_target`].
     ///
     /// The editor checks the user, placement, revision, exact old operand,
     /// type, dominance and the swifterror rule for stores before changing
@@ -1159,7 +1160,7 @@ where
         self.require_local_instruction(&user)?;
         let user_slot = user.slot_trusting_same_module();
         let current = admitted.edge;
-        let old = current.operand();
+        let old = current.erased_operand();
         let replacement = replacement.resolve_checked(module)?;
         if old.id() == replacement.id() {
             return Ok(());
@@ -1185,7 +1186,7 @@ where
         if let InstructionKindData::Store(store) = &instruction.kind {
             // Verifier::verifySwiftErrorValue requires any swifterror user
             // that is a store to use that value as its address.
-            let invalid = if current.index() == 0 {
+            let invalid = if current.role() == OperandRole::StoredValue {
                 replacement.is_swift_error() && store.ptr.get() != to
             } else {
                 let slot = store.value.get();

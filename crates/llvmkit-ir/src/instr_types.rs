@@ -1133,9 +1133,7 @@ pub(crate) enum BranchKind {
     /// `br label %target`. Carries the target block's value-id.
     Unconditional(ValueSlot),
     /// `br i1 %cond, label %then, label %else`. The block ids are
-    /// stored alongside the SSA `cond` operand; only `cond` is an
-    /// SSA operand, so `User::operands()` returns just `cond` for
-    /// this variant.
+    /// stored alongside `cond`, the data occurrence of this variant.
     Conditional {
         cond: PublicationCell<ValueSlot>,
         then_bb: ValueSlot,

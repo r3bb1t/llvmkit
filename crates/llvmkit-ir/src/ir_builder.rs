@@ -4074,24 +4074,7 @@ where
         F2: FnOnce(BinaryOpData) -> InstructionKindData,
         N: AsRef<str>,
     {
-        let lhs = lhs.into_float_value(self.mutable_ref())?;
-        let rhs = rhs.into_float_value(self.mutable_ref())?;
-        if self.fold_operands_resolved([lhs, rhs])
-            && let Some(folded) =
-                self.folder
-                    .fold_fp_bin_op(self.fold_writer(), opcode, lhs, rhs, self.fmf)?
-        {
-            return self.accept_folded_fp(folded, lhs);
-        }
-        let mut payload = BinaryOpData::new(
-            lhs.slot_trusting_same_module(),
-            rhs.slot_trusting_same_module(),
-        );
-        // Apply the builder-context FMF (parallel to upstream
-        // `IRBuilderBase::setFPAttrs` in `IRBuilder.h`, which calls
-        // `I->setFastMathFlags(FMF)` on every FP-math instruction).
-        payload.fmf = self.fmf;
-        self.append_fp_like(lhs, kind_ctor(payload), name)
+        self.fp_binop_with_fmf(opcode, lhs, rhs, self.fmf, name, kind_ctor)
     }
 
     /// Crate-internal helper for float binops with an explicit
@@ -4115,6 +4098,12 @@ where
     {
         let lhs = lhs.into_float_value(self.mutable_ref())?;
         let rhs = rhs.into_float_value(self.mutable_ref())?;
+        if K::ieee_kind().is_none() && lhs.ty() != rhs.ty() {
+            return Err(BuilderError::OperandTypesDiffer {
+                operation: OperandCheck::FloatingPointBinaryOperator,
+            }
+            .into());
+        }
         if self.fold_operands_resolved([lhs, rhs])
             && let Some(folded) =
                 self.folder
@@ -4274,6 +4263,12 @@ where
     {
         let lhs = lhs.into_float_value(self.mutable_ref())?;
         let rhs = rhs.into_float_value(self.mutable_ref())?;
+        if K::ieee_kind().is_none() && lhs.ty() != rhs.ty() {
+            return Err(BuilderError::OperandTypesDiffer {
+                operation: OperandCheck::FloatingPointCompare,
+            }
+            .into());
+        }
         let i1 = self.mutable_ref().bool_type();
         if self.fold_operands_resolved([lhs, rhs])
             && let Some(folded) = self
@@ -4308,26 +4303,7 @@ where
         Lhs: IntoFloatValue<'ctx, K, B>,
         Rhs: IntoFloatValue<'ctx, K, B>,
     {
-        let lhs = lhs.into_float_value(self.mutable_ref())?;
-        let rhs = rhs.into_float_value(self.mutable_ref())?;
-        let i1 = self.mutable_ref().bool_type();
-        if self.fold_operands_resolved([lhs, rhs])
-            && let Some(folded) = self
-                .folder
-                .fold_fp_cmp(self.fold_writer(), pred, lhs, rhs)?
-        {
-            return self.accept_folded_compare(folded).map(|folded| folded.id());
-        }
-        let mut payload = FcmpInstData::new(
-            pred,
-            lhs.slot_trusting_same_module(),
-            rhs.slot_trusting_same_module(),
-        );
-        // Apply builder-context FMF (`fcmp` is an `FPMathOperator` upstream).
-        payload.fmf = self.fmf;
-        Ok(self
-            .append_int_at(i1, InstructionKindData::Fcmp(payload), name)?
-            .id())
+        self.fp_cmp_fmf(pred, lhs, rhs, self.fmf, name)
     }
 
     // ---- Per-predicate fcmp wrappers ----
