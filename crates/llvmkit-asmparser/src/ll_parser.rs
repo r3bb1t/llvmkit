@@ -53,7 +53,7 @@ use llvmkit_ir::{
     AtomicRmwBinOp, CallingConv, CastOperation, CmpXchgFailureOrdering, CmpXchgSuccessOrdering,
     Constant, ConstantError, ConstantExprError, ConstantExprFlags, ConstantExprInRange,
     ConstantExprOpcode, ConstantExprOptions, DllStorageClass, Dyn, FastMathFlags, FenceOrdering,
-    FloatPredicate, FpClassTest, GepNoWrapFlags, IntDyn, IntType, IntValue,
+    FloatPredicate, FpClassTest, GepConstantError, GepNoWrapFlags, IntDyn, IntType, IntValue,
     IntrinsicNameResolution, IrBuilder, IrError, IrResult, Linkage, MaybeAlign, Module,
     ModuleBrand, NoFolder, OperandBundleTag, PointerValue, PositionedAtEnd, RoundingMode,
     SelectionKind, Signedness, StructType, SyncScope, ThreadLocalMode, TruncFlags, Type, TypeKind,
@@ -10144,16 +10144,10 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         }
     }
 
-    /// Everything `LLParser::parseValID`'s `getelementptr` arm does after the
-    /// closing paren, in upstream's order: base type, `inrange` bounds, index
-    /// agreement, sizedness, constant-expression support, index walk.
-    ///
-    /// The order *is* the behaviour — several of these overlap, so which one
-    /// fires decides the message. `getelementptr({<vscale x 2 x i32>, i32},
-    /// ptr @g, i32 0)` is both unsized and unsupported, and upstream reports
-    /// it unsized.
-    /// The `Opc == Instruction::GetElementPtr` half of `parseValID`'s
-    /// `getelementptr` arm, up to and including the `inrange` bounds.
+    /// Parse-time checks of `LLParser::parseValID`'s GEP arm, in upstream's
+    /// order: base type, `inrange` bounds, index agreement, sizedness, and
+    /// constant-expression support. The checked constructor walks the
+    /// path and reports an invalid element selection at the same anchor.
     ///
     /// Returns the flags **and** the result type
     /// `ConstantExpr::getGetElementPtr` would give the expression:
@@ -10208,10 +10202,6 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         // `ConstantExpr::isSupportedGetElementPtr`.
         if source_ty.is_scalable() {
             return Err(self.message_at(id_loc, "invalid base element for constant getelementptr"));
-        }
-        let index_values: Vec<_> = indices.iter().map(|index| index.as_erased()).collect();
-        if llvmkit_ir::indexed_gep_type(source_ty, &index_values).is_none() {
-            return Err(self.message_at(id_loc, "invalid getelementptr indices"));
         }
         let scalar_ptr = self.module.ptr_type(address_space);
         let result_ty = match gep_width {
@@ -10298,12 +10288,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
     /// checks. A refusal is anchored at `id_loc`, the expression's first token,
     /// where `parseValID` reports (`error(ID.Loc, ...)`).
     ///
-    /// Every caller ports upstream's `isValidOperands` / `castIsValid` guards
-    /// before calling, so for parsed text the IR refuses only a shufflevector
-    /// mask (whose lanes the parser's guard does not read; upstream's
-    /// `isValidOperands` does). Any other refusal would mean the IR's
-    /// validator is stricter than the parser's port of upstream's: it is kept
-    /// as the typed [`ParseError::Constant`] rather than lost.
+    /// The constructor supplies the shared GEP index walk and the
+    /// shufflevector mask checks. Map those refusals to the parser's
+    /// diagnostics. Other expression refusals retain their typed errors.
     fn build_constant_expr(
         &mut self,
         id_loc: Span,
@@ -10336,6 +10323,9 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     message: "invalid operands to shufflevector".into(),
                     loc: id_loc,
                 },
+                IrError::Constant(ConstantError::Expression(ConstantExprError::GetElementPtr(
+                    GepConstantError::InvalidIndices,
+                ))) => self.message_at(id_loc, "invalid getelementptr indices"),
                 IrError::Constant(error) => ParseError::Constant { error, loc: id_loc },
                 other => self.builder_err_at(id_loc, "valid constant expression", other),
             })

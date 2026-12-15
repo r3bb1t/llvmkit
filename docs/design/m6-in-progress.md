@@ -1,5 +1,24 @@
 # M6 implementation checkpoints
 
+## Shared struct GEP index rules
+
+The constant constructor, instruction indexing and stored-expression
+verifier share the struct index step. A field takes a scalar i32 or a
+fixed vector i32 splat. The constant constructor validates the original
+index before canonicalizing a splat to its scalar field. A wider or
+scalable field is refused before a zero-path fold or use registration.
+The constant-expression parser now delegates the path walk and retains
+LLVM's error and expression-start location.
+
+The `crates` tree `5406e55010f99d774d4df9bc29aab0bcd1120980` passed
+40 focused IR and 144 parser tests on Rust 1.96.0. LLVM 22.1.4 verified
+llvmkit's round-trips of the full `Assembler/getelementptr.ll` and
+`Assembler/opaque-ptr.ll` fixtures, including use lists. Native LLVM
+also reproduced the scalar and vector i64 field diagnostics. The
+operation's source, result lanes and semantic flags retain their
+separate admission boundaries. Workspace Clippy passed for all targets
+and features with `-D warnings`.
+
 ## Function builder attribute flags
 
 `ReturnAttributeFlag` and `ParameterAttributeFlag` select payload-free

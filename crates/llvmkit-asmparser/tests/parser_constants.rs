@@ -854,6 +854,31 @@ fn constant_expr_gep_rejects_indices_that_do_not_index_the_source() {
     );
 }
 
+/// LLVM's `StructType::indexValid` (`llvm/lib/IR/Type.cpp`) requires i32
+/// even for zero field indices. The architectural error comes from the
+/// checked constant constructor and has `LLParser::parseValID`'s expression
+/// start anchor in both scalar and vector constant expressions.
+#[test]
+fn constant_expr_gep_rejects_i64_fields_at_the_expression_start() {
+    for source in [
+        "@p = global ptr getelementptr ({ i8 }, ptr null, i64 0, i64 0)\n",
+        concat!(
+            "@p = global <2 x ptr> getelementptr ({ i8 }, <2 x ptr> zeroinitializer, ",
+            "i64 0, <2 x i64> zeroinitializer)\n",
+        ),
+    ] {
+        let (message, location) = support::rejection_at(source);
+        assert_eq!(message, "invalid getelementptr indices", "{source}");
+        let offset = source
+            .find("getelementptr")
+            .expect("fixture's GEP expression");
+        assert_eq!(
+            location,
+            support::line_and_column(source.as_bytes(), offset)
+        );
+    }
+}
+
 /// `LLParser::parseGlobalValueVector`'s empty-list early return: a closing
 /// paren yields no operands rather than a diagnostic of its own, so the
 /// `Elts.size() == 0` half of upstream's base-pointer check is what reports.

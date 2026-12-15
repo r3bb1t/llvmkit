@@ -2185,13 +2185,7 @@ fn canonicalize_gep_operands(
         {
             return Err(GepConstantError::VectorWidthMismatch.into());
         }
-        if is_struct_index {
-            if index_count.is_some()
-                && let Some(splat) = vector_splat_value(module, *index)
-            {
-                *index = splat;
-            }
-        } else if index_count.is_none() {
+        if !is_struct_index && index_count.is_none() {
             require_component(TypePosition::VectorElement, index_ty)?;
             splats.push(position);
         }
@@ -2199,12 +2193,13 @@ fn canonicalize_gep_operands(
         if position == 1 {
             continue;
         }
-        let Some(next) = advance_gep_index_type(module, current, *index) else {
+        let Some(step) = type_at_gep_index(module, current, *index) else {
             // Report the path error after flag, operand type and lane errors.
             path = Err(GepConstantError::InvalidIndices);
             break;
         };
-        current = next;
+        current = step.indexed_type;
+        *index = step.canonical_index;
     }
 
     validate_constant_expr_flags(data)?;
@@ -2933,24 +2928,6 @@ fn aggregate_with_replaced_operand(
     intern_element_list(publication, module, ty, values)
 }
 
-pub(crate) fn advance_gep_index_type(
-    module: &ModuleCore,
-    current: TypeSlot,
-    index: ValueSlot,
-) -> Option<TypeSlot> {
-    match module.context().type_data(current) {
-        TypeData::Array { elem, .. }
-        | TypeData::FixedVector { elem, .. }
-        | TypeData::ScalableVector { elem, .. } => Some(*elem),
-        TypeData::Struct(s) => {
-            let field_index = usize::try_from(const_index_u64(module, index)?).ok()?;
-            let body = s.body.borrow();
-            body.as_ref()?.elements.get(field_index).copied()
-        }
-        _ => None,
-    }
-}
-
 /// Walk a `getelementptr` index list against the source element type,
 /// mirroring `GetElementPtrInst::getIndexedType`: the first index steps the
 /// pointer, each subsequent index indexes into the current aggregate.
@@ -2964,7 +2941,7 @@ pub(crate) fn gep_indexed_type(
 ) -> Option<TypeSlot> {
     let mut current = source_ty;
     for index in indices.into_iter().skip(1) {
-        current = type_at_gep_index(module, current, index)?;
+        current = type_at_gep_index(module, current, index)?.indexed_type;
     }
     Some(current)
 }
@@ -3011,9 +2988,9 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GepTypeCursor<'ctx, B, C> {
             GepStepKind::Sequential | GepStepKind::Vector => Some(self.ty),
             GepStepKind::Struct => {
                 let module = self.ty.module;
-                let field =
+                let step =
                     type_at_gep_index(module.module(), self.ty.slot_trusting_same_module(), index)?;
-                Some(Type::new(field, module))
+                Some(Type::new(step.indexed_type, module))
             }
         }
     }
@@ -3050,11 +3027,12 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GepTypeCursor<'ctx, B, C> {
     /// step or `index` names no field.
     pub(crate) fn struct_field(self, index: ValueSlot) -> Option<usize> {
         let struct_ty = self.struct_type()?;
-        struct_gep_field_index(
+        type_at_gep_index(
             struct_ty.module.module(),
             struct_ty.slot_trusting_same_module(),
             index,
-        )
+        )?
+        .field
     }
 
     /// `getSequentialElementStride` of a sized element: `None` when the step
@@ -3081,65 +3059,65 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GepTypeCursor<'ctx, B, C> {
     }
 }
 
-/// Mirrors `GetElementPtrInst::getTypeAtIndex(Type *, Value *)`: a struct
-/// validates its index first, everything else only has to be indexed by an
-/// integer (or vector of them) and be an array or a vector.
-fn type_at_gep_index(module: &ModuleCore, current: TypeSlot, index: ValueSlot) -> Option<TypeSlot> {
-    if let TypeData::Struct(data) = module.context().type_data(current) {
-        let field = struct_gep_field_index(module, current, index)?;
-        let body = data.body.borrow();
-        return body.as_ref()?.elements.get(field).copied();
-    }
-    if !is_int_or_int_vector(module, module.context().value_data(index).ty) {
-        return None;
-    }
-    match module.context().type_data(current) {
-        TypeData::Array { elem, .. }
-        | TypeData::FixedVector { elem, .. }
-        | TypeData::ScalableVector { elem, .. } => Some(*elem),
-        _ => None,
-    }
+/// One checked aggregate step and the index used by constant expressions'
+/// canonical representation. The same check supplies verifier observations,
+/// runtime path projection and constant-expression canonicalization.
+struct GepIndexStep {
+    indexed_type: TypeSlot,
+    canonical_index: ValueSlot,
+    field: Option<usize>,
 }
 
-/// Mirrors `StructType::indexValid`: a struct index is a constant (vector of)
-/// `i32`, never a scalable vector, and in range — with a vector index read
-/// through `getSplatValue`, so all lanes must agree.
-///
-/// `vector_splat_value` is `Constant::getSplatValue`'s port, so its
-/// `ConstantAggregateZero` arm reads a `zeroinitializer` index as field 0, and
-/// a poison splat is a poison element, which is no `ConstantInt`. The
-/// constant-*expression* splat form only survives construction for a
-/// *scalable* vector, which this rejects before asking.
-fn struct_gep_field_index(
+/// Mirrors `GetElementPtrInst::getTypeAtIndex(Type *, Value *)`.
+fn type_at_gep_index(
     module: &ModuleCore,
-    struct_ty: TypeSlot,
+    current: TypeSlot,
     index: ValueSlot,
-) -> Option<usize> {
+) -> Option<GepIndexStep> {
     let index_ty = module.context().value_data(index).ty;
-    let (is_vector, scalar_ty) = match module.context().type_data(index_ty) {
-        TypeData::FixedVector { elem, .. } => (true, *elem),
-        // `isa<ScalableVectorType>(V->getType())` is rejected outright, even
-        // though `isIntOrIntVectorTy(32)` accepted it.
-        TypeData::ScalableVector { .. } => return None,
-        _ => (false, index_ty),
-    };
-    if !matches!(
-        module.context().type_data(scalar_ty),
-        TypeData::Integer { bits: 32 }
-    ) {
-        return None;
+    match module.context().type_data(current) {
+        TypeData::Struct(data) => {
+            // StructType::indexValid accepts scalar i32 or a fixed vector
+            // splat of i32. Check the original vector's shape before taking
+            // its splat element, which is the canonical stored index.
+            let (scalar_ty, is_vector) = match module.context().type_data(index_ty) {
+                TypeData::ScalableVector { .. } => return None,
+                TypeData::FixedVector { elem, .. } => (*elem, true),
+                _ => (index_ty, false),
+            };
+            if !matches!(
+                module.context().type_data(scalar_ty),
+                TypeData::Integer { bits: 32 }
+            ) {
+                return None;
+            }
+            let canonical_index = if is_vector {
+                vector_splat_value(module, index)?
+            } else {
+                index
+            };
+            let field = usize::try_from(const_index_u64(module, canonical_index)?).ok()?;
+            let body = data.body.borrow();
+            let indexed_type = *body.as_ref()?.elements.get(field)?;
+            Some(GepIndexStep {
+                indexed_type,
+                canonical_index,
+                field: Some(field),
+            })
+        }
+        TypeData::Array { elem, .. }
+        | TypeData::FixedVector { elem, .. }
+        | TypeData::ScalableVector { elem, .. }
+            if is_int_or_int_vector(module, index_ty) =>
+        {
+            Some(GepIndexStep {
+                indexed_type: *elem,
+                canonical_index: index,
+                field: None,
+            })
+        }
+        _ => None,
     }
-    let scalar = if is_vector {
-        vector_splat_value(module, index)?
-    } else {
-        index
-    };
-    let field = usize::try_from(const_index_u64(module, scalar)?).ok()?;
-    let TypeData::Struct(data) = module.context().type_data(struct_ty) else {
-        return None;
-    };
-    let body = data.body.borrow();
-    (field < body.as_ref()?.elements.len()).then_some(field)
 }
 
 fn validate_constant_expr_flags(data: &ConstantExprData) -> IrResult<()> {
@@ -3508,35 +3486,14 @@ fn validate_gep_indices(
     indices: &[ValueSlot],
 ) -> IrResult<()> {
     let mut current = source_ty;
-    let mut first = true;
-    for index in indices {
-        if first {
-            first = false;
-            continue;
+    for &index in indices.iter().skip(1) {
+        let step =
+            type_at_gep_index(module, current, index).ok_or(GepConstantError::InvalidIndices)?;
+        // A stored expression has already scalarized its struct fields.
+        if step.canonical_index != index {
+            return Err(GepConstantError::InvalidIndices.into());
         }
-        match module.context().type_data(current) {
-            TypeData::Array { elem, .. } => current = *elem,
-            TypeData::FixedVector { elem, .. } => current = *elem,
-            TypeData::Struct(s) => {
-                let Some(field_index) = const_index_u64(module, *index) else {
-                    return Err(GepConstantError::InvalidIndices.into());
-                };
-                let Ok(field_index) = usize::try_from(field_index) else {
-                    return Err(GepConstantError::InvalidIndices.into());
-                };
-                let body = s.body.borrow();
-                let Some(body) = body.as_ref() else {
-                    return Err(GepConstantError::InvalidIndices.into());
-                };
-                let Some(field_ty) = body.elements.get(field_index).copied() else {
-                    return Err(GepConstantError::InvalidIndices.into());
-                };
-                current = field_ty;
-            }
-            _ => {
-                return Err(GepConstantError::InvalidIndices.into());
-            }
-        }
+        current = step.indexed_type;
     }
     Ok(())
 }
@@ -3782,6 +3739,84 @@ mod tests {
             assert_eq!(gep(valid)?, expression);
             assert_eq!(index.num_uses()?, uses + 1);
             assert!(ir.as_view().matches_analysis_revision(after));
+            let vector_field = if result.is_scalable() {
+                ir.scalable_vector_type(field, crate::lanes::<4>())?
+            } else {
+                ir.vector_type(field, crate::lanes::<4>())?
+            }
+            .as_type()
+            .null_value()
+            .expect("integer vector has a zero")
+            .as_erased();
+            if result.is_scalable() {
+                assert_eq!(
+                    gep(vector_field),
+                    Err(IrError::from(GepConstantError::InvalidIndices))
+                );
+            } else {
+                assert_eq!(gep(vector_field)?, expression);
+            }
+            assert_eq!(vector_field.num_uses()?, 0);
+            assert!(ir.as_view().matches_analysis_revision(after));
+        }
+        Ok(())
+    }
+
+    /// llvmkit-specific proof that LLVM's `StructType::indexValid`
+    /// (`llvm/lib/IR/Type.cpp`) applies before
+    /// `ConstantExpr::getGetElementPtr` can fold a zero path to its base.
+    #[test]
+    fn constant_gep_rejects_i64_struct_indices_before_a_zero_fold() -> IrResult<()> {
+        let mut module = crate::Module::dynamic("gep-field-width")?;
+        let mut key = module.layout_token();
+        let ir = key.module();
+        let pointer = ir.ptr_type_in::<0>();
+        let source = ir.struct_type([ir.i8_type()])?.as_type();
+        let zero = ir.i64_type().const_zero().as_erased();
+        let zero_field = ir.i32_type().const_zero().as_erased();
+        let lanes = crate::lanes::<2>();
+        let zero_vector = |ty| {
+            ir.vector_type(ty, lanes)
+                .expect("integer vector type")
+                .as_type()
+                .null_value()
+                .expect("integer vector zero")
+                .as_erased()
+        };
+        let wrong_width_vector = zero_vector(ir.i64_type().as_type());
+        let good_field_vector = zero_vector(ir.i32_type().as_type());
+        for (result, bad_field, good_field) in [
+            (pointer.as_type(), zero, zero_field),
+            (
+                ir.vector_type(pointer, lanes)?.as_type(),
+                wrong_width_vector,
+                good_field_vector,
+            ),
+        ] {
+            let base = result.null_value().expect("pointer zero");
+            let before = ir.as_view().analysis_revision();
+            let count = ir.core_ref().context().value_count();
+            let first_uses = zero.num_uses()?;
+            let field_uses = bad_field.num_uses()?;
+            let mut gep = |field| {
+                key.constants().constant_expr_with_options(
+                    result,
+                    ConstantExprOpcode::GetElementPtr,
+                    [base.as_erased(), zero, field],
+                    [],
+                    [],
+                    ConstantExprOptions::new().source_ty(source),
+                )
+            };
+            assert_eq!(
+                gep(bad_field),
+                Err(IrError::from(GepConstantError::InvalidIndices))
+            );
+            assert_eq!(zero.num_uses()?, first_uses);
+            assert_eq!(bad_field.num_uses()?, field_uses);
+            assert_eq!(ir.core_ref().context().value_count(), count);
+            assert!(ir.as_view().matches_analysis_revision(before));
+            assert_eq!(gep(good_field)?, base);
         }
         Ok(())
     }

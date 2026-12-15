@@ -1313,6 +1313,9 @@ and scalar access schemas. The checks below describe the full milestone.
 - [ ] Complete trusted literal construction for external field kinds,
   operation eligibility and shared GEP admission. Preserve schema effects
   through scalar and vector indexing.
+- [x] Share struct field-index admission across instructions and constants.
+  Reject invalid constant field types before folding or use registration.
+  Preserve the parser's LLVM diagnostics without walking the path twice.
 - [x] Admit scalar load/store addresses at a protected point. Retain
   schema and availability through immediate unnamed loads and compatible
   stores. Check exhaustion and interruption on the shared publication
