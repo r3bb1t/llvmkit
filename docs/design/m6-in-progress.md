@@ -1,5 +1,29 @@
 # M6 implementation checkpoints
 
+## Classified allocations and exact dynamic sequential addressing
+
+`AllocaInst` exposes its optional scalar integer count with the exact
+runtime width and its scalar pointer result with the allocation's
+address space. `AllocaInstId` resolves directly to the classified
+allocation after owner and liveness admission. A parsed allocation can
+still describe an opaque type before verification. Its allocated type
+does not establish memory eligibility.
+
+`element_gep_dynamic_access` steps through elements of the selected
+dynamic schema, so its physical type and any nominal key survive both
+emission and folding. The base address space survives ID resolution.
+The builder checks dynamic source eligibility before publication,
+including the distinct rules for scalable vectors and scalable structs.
+It cannot derive a new nominal schema by inspecting an LLVM struct body.
+
+The `crates` tree `c06d03efafc559ba683f30583b823649181c663e` passed
+58 focused IR tests, 163 parser tests and the allocation-ID compile-fail
+doctest on Rust 1.96.0. All four downstream compiler suites passed.
+LLVM 22.1.4 verified llvmkit's `i37` allocation and emitted GEPs in
+address space 5 and their use lists. The original scalable-struct GEP
+negative FileCheck run passed.
+Workspace Clippy passed for all targets and features with `-D warnings`.
+
 ## Protected literal stores and Record arithmetic
 
 A protected store accepts a built-in layout-compatible literal, a

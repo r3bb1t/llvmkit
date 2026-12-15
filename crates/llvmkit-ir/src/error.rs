@@ -3030,6 +3030,9 @@ pub enum BuilderError {
     /// A getelementptr index has an unrelated physical type.
     #[error("getelementptr index must be an integer")]
     GepNonIntegerIndex,
+    /// The GEP source is a struct that contains a scalable vector.
+    #[error("getelementptr cannot target a structure that contains a scalable vector type")]
+    GepScalableStructSource,
     /// The stack type is or contains a target extension that cannot be local.
     #[error("Alloca has illegal target extension type")]
     AllocaIllegalTargetExtType,

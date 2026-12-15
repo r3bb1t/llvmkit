@@ -7873,6 +7873,57 @@ where
         Ok(TypedPointerValue::new_admitted(ptr, source))
     }
 
+    /// Step by the address's exact selected access type. Preserve that type,
+    /// any nominal declaration and the address space on the resulting address.
+    ///
+    /// Uses the built-in folding contract and emits a plain GEP when the
+    /// folder declines. Custom folders can use [`Self::gep_with_flags`].
+    pub fn element_gep_dynamic_access<A: crate::AddrSpace, W: IntWidth>(
+        &self,
+        address: DynamicPointerValue<'ctx, A, B, impl Capability>,
+        index: impl IntoIntValue<'ctx, W, B>,
+        name: impl AsRef<str>,
+    ) -> IrResult<DynamicPointerValue<'ctx, A, B>>
+    where
+        F: TrustedFolder<'ctx, B>,
+    {
+        self.element_gep_dynamic_access_with_flags(address, index, GepNoWrapFlags::empty(), name)
+    }
+
+    /// Step by the selected access type with the caller's no-wrap promises.
+    ///
+    /// Checks owner and liveness for the address and index and checks that
+    /// the selected source type is sized and eligible for GEP. Folding and
+    /// publication can report their own errors.
+    pub fn element_gep_dynamic_access_with_flags<A: crate::AddrSpace, W: IntWidth>(
+        &self,
+        address: DynamicPointerValue<'ctx, A, B, impl Capability>,
+        index: impl IntoIntValue<'ctx, W, B>,
+        flags: GepNoWrapFlags,
+        name: impl AsRef<str>,
+    ) -> IrResult<DynamicPointerValue<'ctx, A, B>>
+    where
+        F: TrustedFolder<'ctx, B>,
+    {
+        let owner = self.mutable_ref();
+        let ptr = address.erase_schema().into_pointer_value(owner)?;
+        // The address and its selected type were admitted together.
+        let source = Type::new(address.access_type().slot_trusting_same_module(), owner);
+        SizedType::try_from(source)?;
+        if source.is_struct() && source.is_scalable() {
+            return Err(BuilderError::GepScalableStructSource.into());
+        }
+        let index = index.into_int_value(owner)?.as_erased();
+        // GetIndexedType skips the first index. It strides source elements,
+        // so the scalar integer lift suffices and the indexed type is source.
+        let result = self.emit_scalar_gep(source, ptr, &[index], flags, name)?;
+        Ok(DynamicPointerValue::new_admitted(
+            result,
+            source,
+            address.nominal_schema(),
+        ))
+    }
+
     /// `getelementptr` with explicit [`crate::GepNoWrapFlags`]. Use this
     /// when the parser has decoded `inbounds`, `nuw`, or `nusw` flags directly.
     /// Mirrors `IRBuilder::CreateGEP` with the full flags bitfield.

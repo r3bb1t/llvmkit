@@ -71,8 +71,8 @@ use crate::global_ifunc::GlobalIfunc;
 use crate::global_variable::GlobalVariable;
 use crate::instruction::{InstructionKindData, NonTerminator};
 use crate::instructions::{
-    AtomicCmpXchgInst, AtomicRmwInst, CallInst, FpPhiInst, FreezeInst, GepPointer, GepPointerId,
-    OtherPhiInst, PhiInst, PointerPhiInst, TypedCallInst, VaArgInst,
+    AllocaInst, AtomicCmpXchgInst, AtomicRmwInst, CallInst, FpPhiInst, FreezeInst, GepPointer,
+    GepPointerId, OtherPhiInst, PhiInst, PointerPhiInst, TypedCallInst, VaArgInst,
 };
 use crate::int_width::{IntDyn, IntWidth, IntoIntValue, into_int_value_sealed};
 use crate::integer_binary::{AddInst, IntegerShape, IntegerShapeProjection, SubInst};
@@ -512,6 +512,23 @@ decl_value_id! {
 }
 
 decl_value_id! {
+    /// Persistent identity of a classified [`AllocaInst`].
+    ///
+    /// A pointer's value identity alone carries no allocation opcode.
+    ///
+    /// ```compile_fail,E0308
+    /// use llvmkit_ir::{AllocaInstId, ModuleBrand, PointerValueId, SpaceDyn};
+    ///
+    /// fn retain_allocation<B: ModuleBrand>(_: AllocaInstId<B>) {}
+    ///
+    /// fn with_pointer<B: ModuleBrand>(pointer: PointerValueId<SpaceDyn, B>) {
+    ///     retain_allocation(pointer);
+    /// }
+    /// ```
+    AllocaInstId
+}
+
+decl_value_id! {
     /// Storable, module-tagged id for a `va_arg` instruction, resolved into a
     /// [`VaArgInst`].
     VaArgInstId
@@ -853,6 +870,31 @@ shaped_instruction_id!(AddId, AddInst, IntegerShape, S => S);
 shaped_instruction_id!(SubId, SubInst, IntegerShape, S => S);
 shaped_instruction_id!(IcmpId, IcmpInst, IntegerComparisonShape, S => S::Mask);
 shaped_instruction_id!(FcmpId, FcmpInst, FloatingComparisonShape, S => S::Mask);
+
+impl<B: ModuleBrand> AllocaInstId<B> {
+    /// The scalar pointer result uses the same identity as the instruction.
+    #[inline]
+    pub fn result_id(self) -> PointerValueId<SpaceDyn, B> {
+        PointerValueId::from_raw(self.tag, self.slot)
+    }
+}
+
+impl<B: ModuleBrand> sealed::Sealed<B> for AllocaInstId<B> {}
+
+impl<'ctx, B: ModuleBrand> ViewIn<'ctx, B> for AllocaInstId<B> {
+    type View<C: Capability> = AllocaInst<'ctx, B, C>;
+
+    #[inline]
+    fn resolve_checked<C: Capability>(
+        self,
+        module: ModuleRef<'ctx, B, C>,
+    ) -> IrResult<Self::View<C>> {
+        // The classified handle mints the ID and the opcode survives for the
+        // lifetime of that identity. Only its owner and liveness need admission.
+        let ty = live_data(self.tag, self.slot, module)?.ty;
+        Ok(AllocaInst::from_raw(self.slot, module, ty))
+    }
+}
 
 impl<W: IntWidth, B: ModuleBrand> sealed::Sealed<B> for IntValueId<W, B> {}
 impl<W: IntWidth, B: ModuleBrand> IntValueId<W, B> {

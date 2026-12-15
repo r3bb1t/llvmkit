@@ -460,9 +460,9 @@ pub use value::{
     UseListOrderError, Value, ValueCategory, VectorValue,
 };
 pub use value_id::{
-    AddId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FcmpId, FloatValueId,
-    FpPhiInstId, FreezeInstId, FunctionId, GlobalAliasId, GlobalId, GlobalIfuncId, IcmpId,
-    IntValueId, IntrinsicInstId, OtherPhiInstId, PhiInstId, PhiValueId, PointerPhiInstId,
+    AddId, AllocaInstId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FcmpId,
+    FloatValueId, FpPhiInstId, FreezeInstId, FunctionId, GlobalAliasId, GlobalId, GlobalIfuncId,
+    IcmpId, IntValueId, IntrinsicInstId, OtherPhiInstId, PhiInstId, PhiValueId, PointerPhiInstId,
     PointerValueId, SubId, TypedCallInstId, TypedFunctionId, TypedVarArgsFunctionId, VaArgInstId,
     ValueId, VectorValueId, ViewIn,
 };

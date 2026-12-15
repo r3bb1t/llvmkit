@@ -119,3 +119,62 @@ fn alloca_load_and_store_refuse_to_guess_an_unsized_alignment() -> Result<(), Ir
     b.alloca_with_align(holder, Align::new(4).expect("a power of two"), "kept")?;
     Ok(())
 }
+
+/// llvmkit-specific observation and ID admission around LLVM's
+/// `AllocaInst::getArraySize` (`llvm/include/llvm/IR/Instructions.h`),
+/// `visitAllocaInst` (`llvm/lib/IR/Verifier.cpp`), and
+/// `Instruction::eraseFromParent` (`llvm/lib/IR/Instruction.cpp`).
+/// `test/Assembler/alloca-addrspace-elems.ll` exercises the array allocation
+/// in a non-default pointer address space. A function parameter of width
+/// i37 distinguishes an exact admitted width from a native Rust integer.
+#[test]
+fn classified_alloca_id_preserves_count_and_pointer() -> Result<(), IrError> {
+    use llvmkit_ir::{
+        AllocaInst, AllocaInstId, DataLayout, DynBrand, InstructionKind, IntDyn, IntValue, Module,
+        ProducesValue, address_space, iter::BlockCursor,
+    };
+
+    fn result_of<I: ProducesValue>(instruction: I) -> I::ResultValue {
+        instruction.result()
+    }
+
+    let mut module = Module::dynamic("alloca_id")?;
+    let mut key = module.layout_token();
+    key.set_data_layout(DataLayout::parse("A5")?)?;
+    let m = key.module();
+    let width = m.int_type_n::<37>();
+    let signature = m.function_type(m.void_type(), [width.as_type()])?;
+    let function = key
+        .globals()
+        .add_function_dyn("f", signature, Linkage::External)?;
+    let function = m.resolve(function)?;
+    let count: IntValue<'_, IntDyn, _> = function.param(0)?.try_into()?;
+    let entry = function.append_basic_block(&mut key, "entry")?;
+    let builder = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
+    let pointer = builder.array_alloca(m.i32_type(), count, "slot")?;
+    let (instruction, _) = BlockCursor::at_start(builder.into_insert_block())
+        .step()
+        .expect("one allocation was emitted");
+    let Some(InstructionKind::Alloca(alloca)) = instruction.as_view().kind() else {
+        panic!("expected an allocation");
+    };
+    let id: AllocaInstId<DynBrand> = alloca.id();
+    let resolved: AllocaInst<'_, DynBrand> = m.resolve(id)?;
+    let observed: IntValue<'_, IntDyn, _> = resolved.array_size().expect("explicit count");
+    assert_eq!(observed.ty().bit_width(), 37);
+    assert_eq!(observed.id(), count.id());
+    let result: PointerValue<'_, SpaceDyn, _> = result_of(resolved);
+    assert_eq!(result.ty().address_space(), address_space::<5>());
+    assert_eq!(id.result_id(), pointer);
+    assert_eq!(result.id(), id.result_id());
+
+    let foreign = Module::dynamic("foreign")?;
+    assert!(matches!(foreign.resolve(id), Err(IrError::ForeignValueId)));
+    instruction.erase_from_parent(&mut key)?;
+    assert!(matches!(m.resolve(id), Err(IrError::ErasedValueId)));
+    assert!(matches!(
+        m.resolve(id.result_id()),
+        Err(IrError::ErasedValueId)
+    ));
+    Ok(())
+}

@@ -79,9 +79,9 @@ use super::value::{
     ValueSlotAccess, ValueUse, VectorValue,
 };
 use super::value_id::{
-    AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FpPhiInstId, FreezeInstId,
-    OtherPhiInstId, PhiInstId, PointerPhiInstId, PointerValueId, TypedCallInstId, VaArgInstId,
-    VectorValueId,
+    AllocaInstId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FpPhiInstId,
+    FreezeInstId, OtherPhiInstId, PhiInstId, PointerPhiInstId, PointerValueId, TypedCallInstId,
+    VaArgInstId, VectorValueId,
 };
 use crate::analysis::value_tracking::pointer_analysis::gep_has_all_zero_indices;
 use crate::integer_binary::{InstructionSeal, ProducesValue, SameOperands, ScalarOrVector};
@@ -400,6 +400,7 @@ macro_rules! decl_instruction_id_accessors {
 }
 
 decl_instruction_id_accessors!(
+    AllocaInst => AllocaInstId,
     FreezeInst => FreezeInstId,
     VaArgInst => VaArgInstId,
     AtomicRmwInst => AtomicRmwInstId,
@@ -472,13 +473,26 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> AllocaInst<'ctx, B, C> {
     pub fn allocated_type(self) -> Type<'ctx, B, C> {
         Type::new(self.payload().allocated_ty, self.module)
     }
-    /// Optional element-count operand (`alloca i32, i32 %n`).
-    pub fn array_size(self) -> Option<Value<'ctx, B, C>> {
+    /// The explicitly supplied scalar element count. Its exact integer
+    /// width is available through the operand's type. When the count is
+    /// omitted the instruction allocates one element without storing a use.
+    pub fn array_size(self) -> Option<IntValue<'ctx, IntDyn, B, C>> {
         let id = self.payload().num_elements.get()?;
-        let module = self.module.module();
-        let data = module.context().value_data(id);
-        Some(Value::from_parts(id, self.module, data.ty))
+        let data = self.module.value_data(id);
+        Some(IntValue::from_value_unchecked(Value::from_parts(
+            id,
+            self.module,
+            data.ty,
+        )))
     }
+
+    /// The scalar pointer produced by this instruction, including its exact
+    /// runtime address space.
+    #[inline]
+    pub fn result(self) -> PointerValue<'ctx, SpaceDyn, B, C> {
+        PointerValue::from_value_unchecked(self.to_erased())
+    }
+
     /// Explicit alignment, if any.
     pub fn align(self) -> Option<Align> {
         self.payload().align.align()
@@ -496,6 +510,17 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> AllocaInst<'ctx, B, C> {
     /// `AllocaInst::isSwiftError` in `Instructions.h`.
     pub fn is_swifterror(self) -> bool {
         self.payload().flags.is_swifterror()
+    }
+}
+
+impl<B: ModuleBrand, C: Capability> InstructionSeal for AllocaInst<'_, B, C> {}
+
+impl<'ctx, B: ModuleBrand, C: Capability> ProducesValue for AllocaInst<'ctx, B, C> {
+    type ResultValue = PointerValue<'ctx, SpaceDyn, B, C>;
+
+    #[inline]
+    fn result(self) -> Self::ResultValue {
+        self.result()
     }
 }
 

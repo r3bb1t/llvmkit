@@ -2,9 +2,10 @@ use core::marker::PhantomData;
 
 use llvmkit_ir::{
     AccessValue, BuilderError, Capability, DynBrand, DynamicAccessValue, DynamicPointerValue,
-    FloatValue, IrBuilder, IrError, IrField, IrResult, IrStruct, LayoutValue, Linkage, Module,
-    ModuleBrand, ModuleRef, PointerValue, ReadOnly, SchemaAt, Space, SpaceDyn, StaticAccessValue,
-    StructValue, TypePosition, TypedPointerValue, ViewIn, address_space,
+    FloatValue, GepNoWrapFlags, IrBuilder, IrError, IrField, IrResult, IrStruct, LayoutValue,
+    Linkage, Module, ModuleBrand, ModuleRef, PointerValue, ReadOnly, SchemaAt, Space, SpaceDyn,
+    StaticAccessValue, StructValue, TypeKindLabel, TypePosition, TypedPointerValue, VectorType,
+    ViewIn, address_space, lanes,
 };
 
 /// llvmkit-specific evidence for access types selected under LLVM's opaque
@@ -245,6 +246,119 @@ fn dynamic_store_checks_exact_type_and_nominal_schema_before_emission() -> IrRes
     builder.store_dynamic_access(value, distance)?;
     builder.store_dynamic_access(physical, duration.erase_nominal())?;
     assert_eq!(ir.to_string().matches("store double").count(), 2);
+    builder.ret_void()?;
+    module.verify_borrowed()
+}
+
+/// llvmkit-specific projection checks around `GetElementPtrInst::getIndexedType`
+/// and `IRBuilderBase::CreateGEP`'s normal folding.
+#[test]
+fn dynamic_sequential_gep_preserves_the_schema_of_folded_and_emitted_addresses() -> IrResult<()> {
+    let mut module = Module::dynamic("dynamic_gep")?;
+    let foreign = Module::dynamic("foreign")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<(), (i64,), _>("step", Linkage::External)?;
+    let f = ir.resolve(f)?;
+    let (index,) = f.params();
+    let entry = f.append_basic_block(&mut key, "entry")?;
+    let builder = IrBuilder::at_end(&mut key, entry)?;
+    let base: PointerValue<'_, Space<5>, DynBrand> =
+        ir.ptr_type_in::<5>().const_null().as_erased().try_into()?;
+    let base = builder
+        .element_gep(base.with_pointee::<Distance>(), 0i64, "")?
+        .widen_schema();
+
+    let folded = builder.element_gep_dynamic_access(base, 0i64, "folded")?;
+    assert_eq!(folded.id(), base.id());
+    assert_eq!(builder.insert_block().instruction_count()?, 0);
+
+    let foreign_base: PointerValue<'_, Space<5>, DynBrand> = foreign
+        .ptr_type_in::<5>()
+        .const_null()
+        .as_erased()
+        .try_into()?;
+    let foreign_base = DynamicPointerValue::for_access(foreign_base, foreign.f64_type().as_type())?;
+    assert!(matches!(
+        builder.element_gep_dynamic_access(foreign_base, index, "foreign_base"),
+        Err(IrError::ForeignValueId)
+    ));
+    assert!(matches!(
+        builder.element_gep_dynamic_access(base, foreign.i64_type().const_zero(), "foreign_index"),
+        Err(IrError::ForeignValueId)
+    ));
+    assert_eq!(builder.insert_block().instruction_count()?, 0);
+
+    let plain = builder.element_gep_dynamic_access(base.erase_nominal(), index, "plain")?;
+    let flagged = builder.element_gep_dynamic_access_with_flags(
+        base,
+        index,
+        GepNoWrapFlags::NUW,
+        "flagged",
+    )?;
+    let resolved: DynamicPointerValue<'_, Space<5>, DynBrand, ReadOnly> =
+        ir.as_view().resolve(flagged.id())?;
+    assert_eq!(resolved.access_type(), base.access_type().read_only());
+    assert_eq!(
+        resolved.erase_schema().ty().address_space(),
+        address_space::<5>()
+    );
+    assert!(resolved.try_schema::<Distance>().is_some());
+    assert!(resolved.try_schema::<Duration>().is_none());
+    assert_eq!(plain.access_type(), flagged.access_type());
+    assert!(plain.try_schema::<Distance>().is_none());
+    assert_eq!(builder.insert_block().instruction_count()?, 2);
+
+    let text = ir.to_string();
+    assert!(text.contains("%plain = getelementptr double, ptr addrspace(5) null, i64 %0"));
+    assert!(text.contains("%flagged = getelementptr nuw double, ptr addrspace(5) null, i64 %0"));
+    builder.ret_void()?;
+    module.verify_borrowed()
+}
+
+/// llvmkit-specific admission of the source rules in
+/// `Verifier::visitGetElementPtrInst` before an instruction or fold.
+#[test]
+fn dynamic_sequential_gep_admits_sized_sources_and_rejects_scalable_structures() -> IrResult<()> {
+    let mut module = Module::dynamic("dynamic_gep_eligibility")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("step", Linkage::External)?;
+    let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let builder = IrBuilder::at_end(&mut key, entry)?;
+    let ptr: PointerValue<'_, Space<5>, DynBrand> =
+        ir.ptr_type_in::<5>().const_null().as_erased().try_into()?;
+    let scalable = VectorType::scalable_of(ir.f64_type(), lanes::<1>()).as_type();
+    let unsized_structure = ir
+        .struct_type([scalable, ir.i32_type().as_type()])?
+        .as_type();
+    let sized_structure = ir.struct_type([scalable, scalable])?.as_type();
+    assert!(!unsized_structure.is_sized());
+    assert!(sized_structure.is_sized());
+
+    let unsized_address = DynamicPointerValue::for_access(ptr, unsized_structure)?;
+    let structure = DynamicPointerValue::for_access(ptr, sized_structure)?;
+    assert!(matches!(
+        builder.element_gep_dynamic_access(unsized_address, 0i32, "unsized"),
+        Err(IrError::UnsizedType {
+            kind: TypeKindLabel::Struct
+        })
+    ));
+    assert!(matches!(
+        builder.element_gep_dynamic_access(structure, 0i32, "structure"),
+        Err(IrError::Builder(BuilderError::GepScalableStructSource))
+    ));
+    assert_eq!(builder.insert_block().instruction_count()?, 0);
+
+    let vector = DynamicPointerValue::for_access(ptr, scalable)?;
+    let step = builder.element_gep_dynamic_access(vector, 0i32, "vector")?;
+    assert_eq!(step.access_type(), scalable);
+    assert_eq!(step.erase_schema().ty(), ptr.ty());
+    assert_eq!(builder.insert_block().instruction_count()?, 1);
     builder.ret_void()?;
     module.verify_borrowed()
 }

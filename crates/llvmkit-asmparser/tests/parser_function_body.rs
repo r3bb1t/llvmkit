@@ -1251,6 +1251,46 @@ fn alloca_addrspace_round_trips() {
     );
 }
 
+/// LLVM's `LLParser::parseAlloc` permits an explicitly aligned opaque
+/// allocation to parse in an unverified module; `Verifier::visitAllocaInst`
+/// subsequently rejects the unsized allocation. `test/Verifier/unsized-types-alloca.ll`
+/// pins the same rule with the omitted-alignment spelling that the parser
+/// rejects earlier. The classified pointer and omitted count are independent
+/// of successful verification.
+#[test]
+fn classified_alloca_preserves_an_incomplete_allocated_type() -> llvmkit_ir::IrResult<()> {
+    use llvmkit_ir::{InstructionKind, IrError, PointerValue, SpaceDyn, VerifierRule};
+
+    let module = parser::parse_dynamic(
+        "%O = type opaque
+         define void @f() {
+           %slot = alloca %O, align 8
+           ret void
+         }
+",
+    )
+    .expect("explicit alignment allows incomplete IR");
+    let function = module.resolve(module.function_dyn("f").expect("fixture function"))?;
+    let block = function.entry_block()?.expect("entry block");
+    let instruction = block.instructions()?.next().expect("first instruction");
+    let Some(InstructionKind::Alloca(alloca)) = instruction.kind() else {
+        panic!("expected an allocation");
+    };
+    let alloca = module.resolve(alloca.id())?;
+    assert!(!alloca.allocated_type().is_sized());
+    assert!(alloca.array_size().is_none());
+    let result: PointerValue<'_, SpaceDyn, _> = alloca.result();
+    assert_eq!(result.id(), alloca.id().result_id());
+    assert!(matches!(
+        module.verify_borrowed(),
+        Err(IrError::VerifierFailure {
+            rule: VerifierRule::AllocaUnsizedType,
+            ..
+        })
+    ));
+    Ok(())
+}
+
 /// Ports `test/Assembler/alloca-invalid-type.ll` and `alloca-invalid-type-2.ll`
 /// verbatim — `parseAlloc`'s `Ty->isFunctionTy() ||
 /// !PointerType::isValidElementType(Ty)` guard — plus the two sibling checks
