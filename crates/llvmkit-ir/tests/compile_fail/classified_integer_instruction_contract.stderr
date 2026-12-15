@@ -66,11 +66,11 @@ note: function defined here
  5 | fn only_add(_: AddInst<'_, i32, DynBrand>) {}
    |    ^^^^^^^^ -----------------------------
 
-error[E0277]: the trait bound `FaddInst<'_, DynBrand>: IntegerBinary` is not satisfied
+error[E0277]: the trait bound `FaddInst<'_, f32, DynBrand>: IntegerBinary` is not satisfied
   --> tests/compile_fail/classified_integer_instruction_contract.rs:17:20
    |
 17 |     integer_binary(float);
-   |     -------------- ^^^^^ the trait `IntegerBinary` is not implemented for `FaddInst<'_, DynBrand>`
+   |     -------------- ^^^^^ the trait `IntegerBinary` is not implemented for `FaddInst<'_, f32, DynBrand>`
    |     |
    |     required by a bound introduced by this call
    |
@@ -96,14 +96,37 @@ error[E0599]: no method named `is_exact` found for struct `AddInst<'ctx, S, B, C
 18 |     let _ = add.is_exact();
    |                 ^^^^^^^^ method not found in `AddInst<'_, i32, DynBrand>`
 
-error[E0599]: no method named `has_no_unsigned_wrap` found for struct `FaddInst<'ctx, B, C>` in the current scope
+error[E0599]: no method named `has_no_unsigned_wrap` found for struct `FaddInst<'ctx, S, B, C>` in the current scope
   --> tests/compile_fail/classified_integer_instruction_contract.rs:19:19
    |
 19 |     let _ = float.has_no_unsigned_wrap();
-   |                   ^^^^^^^^^^^^^^^^^^^^ method not found in `FaddInst<'_, DynBrand>`
+   |                   ^^^^^^^^^^^^^^^^^^^^ method not found in `FaddInst<'_, f32, DynBrand>`
 
 error[E0599]: no method named `is_exact` found for struct `BinaryOp<'ctx, B, C>` in the current scope
   --> tests/compile_fail/classified_integer_instruction_contract.rs:20:21
    |
 20 |     let _ = grouped.is_exact();
    |                     ^^^^^^^^ method not found in `BinaryOp<'_, DynBrand>`
+
+error[E0308]: mismatched types
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:31:48
+   |
+31 |     let _: llvmkit_ir::FaddId<f32, DynBrand> = value.id();
+   |            ---------------------------------   ^^^^^^^^^^ expected `FaddId<f32, DynBrand>`, found `FnegId<f32, DynBrand>`
+   |            |
+   |            expected due to this
+   |
+   = note: expected struct `FaddId<f32, DynBrand>`
+              found struct `FnegId<f32, DynBrand>`
+
+error[E0599]: no method named `rhs` found for struct `FnegInst<'ctx, S, B, C>` in the current scope
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:32:19
+   |
+32 |     let _ = value.rhs();
+   |                   ^^^ method not found in `FnegInst<'_, f32, DynBrand>`
+
+error[E0599]: no method named `has_no_unsigned_wrap` found for struct `FnegInst<'ctx, S, B, C>` in the current scope
+  --> tests/compile_fail/classified_integer_instruction_contract.rs:33:19
+   |
+33 |     let _ = value.has_no_unsigned_wrap();
+   |                   ^^^^^^^^^^^^^^^^^^^^ method not found in `FnegInst<'_, f32, DynBrand>`

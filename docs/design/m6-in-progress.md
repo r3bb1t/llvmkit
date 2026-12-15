@@ -1,5 +1,26 @@
 # M6 implementation checkpoints
 
+## Floating binary operations and negation
+
+Classified floating binary operations and `fneg` preserve the float
+format and the exact fixed or scalable vector count through operands,
+results and typed IDs. The sealed `FloatingBinary` capability relates
+both inputs to the result. `FnegInst` exposes its single operand.
+Fast-math flags belong to both families. Integer no-wrap flags remain
+available through the integer capability. Comparison results retain
+their separate integer mask shape. Unnamed scalar emission receipts
+preserve the distinction between an inserted instruction and a reused
+value from the ordinary folder.
+
+The `crates` tree `5a0cea8cd97f0610da5e33bb29dfd33a403d6c7e` passed
+the Rust 1.96.0 `builder_fmf_and_phi`, `builder_wrap_flags`,
+`semantic_integer_instructions`, `semantic_floating_instructions`,
+`comparison_shapes`, `parser_function_body` and `upstream_registry_drift`
+integration targets. The `FaddInst` compile-fail doctest and the
+`typestate_compile_fail` harness passed. LLVM 22.1.4 verified llvmkit's
+fixed and scalable floating arithmetic and negation, matching the native
+assembly under `llvm-diff` and passing `verify-uselistorder`.
+
 ## Classified GEP indexing and checked index edits
 
 `GepInst::indexed_element_type` observes the current structural path.

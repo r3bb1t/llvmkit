@@ -62,6 +62,7 @@ use crate::comparison::{FcmpInst, FloatingComparisonShape, IcmpInst, IntegerComp
 use crate::element::VecElem;
 use crate::error::{IrError, IrResult};
 use crate::float_kind::{FloatDyn, FloatKind, IntoFloatValue, into_float_value_sealed};
+use crate::floating_shape::{FloatingShape, FloatingShapeProjection};
 use crate::function::{FunctionValue, signature_matches_marker};
 use crate::function_signature::{
     FunctionParamList, FunctionReturn, TypedFunctionValue, TypedVarArgsFunctionValue,
@@ -71,8 +72,9 @@ use crate::global_ifunc::GlobalIfunc;
 use crate::global_variable::GlobalVariable;
 use crate::instruction::{InstructionKindData, NonTerminator};
 use crate::instructions::{
-    AllocaInst, AtomicCmpXchgInst, AtomicRmwInst, CallInst, FpPhiInst, FreezeInst, GepPointer,
-    GepPointerId, OtherPhiInst, PhiInst, PointerPhiInst, TypedCallInst, VaArgInst,
+    AllocaInst, AtomicCmpXchgInst, AtomicRmwInst, CallInst, FaddInst, FdivInst, FmulInst, FnegInst,
+    FpPhiInst, FreezeInst, FremInst, FsubInst, GepPointer, GepPointerId, OtherPhiInst, PhiInst,
+    PointerPhiInst, TypedCallInst, VaArgInst,
 };
 use crate::int_width::{IntDyn, IntWidth, IntoIntValue, into_int_value_sealed};
 use crate::integer_binary::{
@@ -555,6 +557,36 @@ decl_value_id! {
 }
 
 decl_value_id! {
+    /// Persistent identity of a shape-admitted `fadd` instruction.
+    FaddId [S: FloatingShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `fsub` instruction.
+    FsubId [S: FloatingShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `fmul` instruction.
+    FmulId [S: FloatingShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `fdiv` instruction.
+    FdivId [S: FloatingShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `frem` instruction.
+    FremId [S: FloatingShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `fneg` instruction.
+    FnegId [S: FloatingShape => _shape]
+}
+
+decl_value_id! {
     /// An admitted `icmp` instruction identity with its operand shape.
     IcmpId [S: IntegerComparisonShape => _shape]
 }
@@ -901,13 +933,19 @@ impl<'ctx, B: ModuleBrand> ViewIn<'ctx, B> for GepPointerId<B> {
 
 macro_rules! shaped_instruction_id {
     ($id:ident, $view:ident, $shape:ident, $marker:ident => $result:ty) => {
+        shaped_instruction_id!(@resolve $id, $view, $shape, $marker => $result, IntegerShape, IntegerShapeProjection);
+    };
+    ($id:ident, $view:ident, FloatingShape) => {
+        shaped_instruction_id!(@resolve $id, $view, FloatingShape, S => S, FloatingShape, FloatingShapeProjection);
+    };
+    (@resolve $id:ident, $view:ident, $shape:ident, $marker:ident => $result:ty, $domain:ident, $projection:ident) => {
         impl<$marker: $shape, B: ModuleBrand> sealed::Sealed<B> for $id<$marker, B> {}
 
         impl<$marker: $shape, B: ModuleBrand> $id<$marker, B> {
             /// Preserve the projected shape of the SSA result.
             #[inline]
-            pub fn result_id(self) -> <$result as IntegerShape>::Id<B> {
-                <$result as IntegerShapeProjection>::result_id(self.tag, SealedValueSlot(self.slot))
+            pub fn result_id(self) -> <$result as $domain>::Id<B> {
+                <$result as $projection>::result_id(self.tag, SealedValueSlot(self.slot))
             }
         }
 
@@ -939,6 +977,12 @@ shaped_instruction_id!(AshrId, AshrInst, IntegerShape, S => S);
 shaped_instruction_id!(AndId, AndInst, IntegerShape, S => S);
 shaped_instruction_id!(OrId, OrInst, IntegerShape, S => S);
 shaped_instruction_id!(XorId, XorInst, IntegerShape, S => S);
+shaped_instruction_id!(FaddId, FaddInst, FloatingShape);
+shaped_instruction_id!(FsubId, FsubInst, FloatingShape);
+shaped_instruction_id!(FmulId, FmulInst, FloatingShape);
+shaped_instruction_id!(FdivId, FdivInst, FloatingShape);
+shaped_instruction_id!(FremId, FremInst, FloatingShape);
+shaped_instruction_id!(FnegId, FnegInst, FloatingShape);
 shaped_instruction_id!(IcmpId, IcmpInst, IntegerComparisonShape, S => S::Mask);
 shaped_instruction_id!(FcmpId, FcmpInst, FloatingComparisonShape, S => S::Mask);
 

@@ -1302,6 +1302,9 @@ and scalar access schemas. The checks below describe the full milestone.
 - [x] Apply the exact shape and ID projections to the full integer binary
   family. Cover eligible property domains, typed scalar emission receipts
   and fixed or scalable vector observations.
+- [x] Preserve exact floating binary and negation shapes through typed
+  observations and IDs. Keep fast-math flags and typed scalar emission
+  receipts, with compiler coverage for incompatible capabilities and IDs.
 - [ ] Test generic shape, ID and capability equality via the authoritative
   ViewIn projection. Project precise arithmetic, comparison, cast and memory
   results. Preserve exact dynamic pair evidence through derived operations.

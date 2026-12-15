@@ -1,10 +1,13 @@
-//! Semantic integer binary instruction views and their operand projections.
+//! Semantic integer and floating-point binary instruction views.
 
 use core::marker::PhantomData;
 
 use crate::Branded;
 use crate::capability::{Capability, CapabilityOf, Mutable};
 use crate::element::VecElem;
+use crate::float_kind::FloatDyn;
+use crate::floating_shape::{FloatingShape, FloatingShapeAt};
+use crate::fmf::FastMathFlags;
 use crate::instr_types::{
     AddFlags, AshrFlags, BinaryOpData, LshrFlags, MulFlags, OrFlags, SdivFlags, ShlFlags, SubFlags,
     UdivFlags,
@@ -20,14 +23,29 @@ use crate::value::{
     IntValue, IsValue, SealedValueSlot, Value, ValueData, ValueKindData, ValueSlot, VectorValue,
 };
 use crate::value_id::{
-    AddId, AndId, AshrId, IntValueId, LshrId, MulId, OrId, SdivId, ShlId, SremId, SubId, UdivId,
-    UremId, VectorValueId, ViewIn, XorId,
+    AddId, AndId, AshrId, FaddId, FdivId, FmulId, FremId, FsubId, IntValueId, LshrId, MulId, OrId,
+    SdivId, ShlId, SremId, SubId, UdivId, UremId, VectorValueId, ViewIn, XorId,
 };
 use crate::vec_len::{LenDyn, VecLen};
 
 /// The element and count markers of a vector instruction's operands and result.
 #[derive(Clone, Copy, Debug)]
 pub struct VectorShape<E: VecElem, L: VecLen>(PhantomData<(E, L)>);
+
+impl<E: VecElem, L: VecLen> VectorShape<E, L> {
+    /// Match both dimensions of an LLVM ElementCount before the element.
+    pub(super) fn matches_vector<'ctx, B: ModuleBrand, C: Capability>(
+        ty: Type<'ctx, B, C>,
+        element_matches: impl FnOnce(Type<'ctx, B, C>) -> bool,
+    ) -> bool {
+        let Some((element, minimum, scalable)) = ty.data().as_vector() else {
+            return false;
+        };
+        L::static_count()
+            .is_none_or(|count| count.known_min() == minimum && count.is_scalable() == scalable)
+            && element_matches(Type::new(element, ty.module))
+    }
+}
 
 /// A scalar or vector integer shape. Its ID provides the authoritative view
 /// projection, including the observation capability.
@@ -79,6 +97,7 @@ mod sealed {
     pub trait IntegerValue {}
     pub trait Instruction {}
     pub trait IntegerBinary {}
+    pub trait FloatingBinary {}
 }
 
 pub(super) use sealed::{Instruction as InstructionSeal, Shape as IntegerShapeProjection};
@@ -137,12 +156,7 @@ impl<E: VecElem + IntWidth, L: VecLen> sealed::Shape for VectorShape<E, L> {
     }
 
     fn matches<B: ModuleBrand, C: Capability>(ty: Type<'_, B, C>) -> bool {
-        let Some((element, minimum, scalable)) = ty.data().as_vector() else {
-            return false;
-        };
-        L::static_count()
-            .is_none_or(|count| count.known_min() == minimum && count.is_scalable() == scalable)
-            && E::matches(Type::new(element, ty.module))
+        Self::matches_vector(ty, E::matches)
     }
 
     #[inline]
@@ -225,6 +239,23 @@ pub trait IntegerBinary:
 {
 }
 
+/// A floating-point binary instruction whose result has its operands' type.
+/// These five opcodes carry LLVM's fast-math flags. A floating comparison
+/// also has flags and same-type inputs, but its result is a boolean mask.
+///
+/// ```compile_fail,E0277
+/// use llvmkit_ir::{DynBrand, FcmpInst, FloatingBinary};
+/// fn inspect<I: FloatingBinary>(_: I) {}
+/// fn compare(cmp: FcmpInst<'_, f32, DynBrand>) {
+///     inspect(cmp);
+/// }
+/// ```
+pub trait FloatingBinary:
+    BinaryOperands + ProducesValue<ResultValue = Self::Operand> + sealed::FloatingBinary
+{
+    fn fast_math_flags(self) -> FastMathFlags;
+}
+
 /// The scalar or vector shape of an admitted operation or value.
 #[derive(Clone, Copy, Debug)]
 pub enum ScalarOrVector<Scalar, Vector> {
@@ -272,7 +303,7 @@ impl<'ctx, B: ModuleBrand, C: Capability> BinaryView<'ctx, B, C> {
     // Typed IDs already carry the opcode and shape. This only projects the
     // common payload from the live arena entry; it does not refine the opcode.
     #[inline]
-    fn from_live_integer(
+    fn from_live_binary(
         id: ValueSlot,
         module: ModuleRef<'ctx, B, C>,
         data: &'ctx ValueData,
@@ -290,7 +321,12 @@ impl<'ctx, B: ModuleBrand, C: Capability> BinaryView<'ctx, B, C> {
             | InstructionKindData::Ashr(operands)
             | InstructionKindData::And(operands)
             | InstructionKindData::Or(operands)
-            | InstructionKindData::Xor(operands) = &instruction.kind
+            | InstructionKindData::Xor(operands)
+            | InstructionKindData::Fadd(operands)
+            | InstructionKindData::Fsub(operands)
+            | InstructionKindData::Fmul(operands)
+            | InstructionKindData::Fdiv(operands)
+            | InstructionKindData::Frem(operands) = &instruction.kind
         {
             return Self {
                 id,
@@ -299,7 +335,7 @@ impl<'ctx, B: ModuleBrand, C: Capability> BinaryView<'ctx, B, C> {
                 operands,
             };
         }
-        unreachable!("an admitted live integer arithmetic ID retains its binary payload")
+        unreachable!("an admitted live arithmetic ID retains its binary payload")
     }
 }
 
@@ -389,30 +425,30 @@ macro_rules! integer_binary_flags {
     ($name:ident, none) => {};
 }
 
-macro_rules! integer_binary_handle {
-    ($(#[$docs:meta])* $name:ident, $kind:ident, $id:ident, $flag_family:ident $($flags:ident)?) => {
+macro_rules! binary_handle {
+    ($(#[$docs:meta])* $name:ident, $kind:ident, $id:ident, $shape:ident, $at:ident, $dynamic:ident) => {
         #[doc = concat!("The scalar or vector observation of [`", stringify!($name), "`].")]
         pub type $kind<'ctx, B, C = Mutable> = ScalarOrVector<
-            $name<'ctx, IntDyn, B, C>,
-            $name<'ctx, VectorShape<IntDyn, LenDyn>, B, C>,
+            $name<'ctx, $dynamic, B, C>,
+            $name<'ctx, VectorShape<$dynamic, LenDyn>, B, C>,
         >;
 
         $(#[$docs])*
         #[derive(Branded)]
         #[branded(Debug, Clone, Copy)]
-        pub struct $name<'ctx, S: IntegerShape, B: ModuleBrand, C: Capability = Mutable> {
+        pub struct $name<'ctx, S: $shape, B: ModuleBrand, C: Capability = Mutable> {
             view: BinaryView<'ctx, B, C>,
             shape: PhantomData<S>,
         }
 
-        impl<S: IntegerShape, B: ModuleBrand, C: Capability> CapabilityOf for $name<'_, S, B, C> {
+        impl<S: $shape, B: ModuleBrand, C: Capability> CapabilityOf for $name<'_, S, B, C> {
             type Capability = C;
         }
 
-        impl<'ctx, S: IntegerShape, B: ModuleBrand, C: Capability> $name<'ctx, S, B, C> {
+        impl<'ctx, S: $shape, B: ModuleBrand, C: Capability> $name<'ctx, S, B, C> {
             #[inline]
             pub(super) fn from_live_id(id: ValueSlot, module: ModuleRef<'ctx, B, C>, data: &'ctx ValueData) -> Self {
-                Self { view: BinaryView::from_live_integer(id, module, data), shape: PhantomData }
+                Self { view: BinaryView::from_live_binary(id, module, data), shape: PhantomData }
             }
 
             #[inline]
@@ -428,15 +464,13 @@ macro_rules! integer_binary_handle {
             /// Refine the exact runtime shape. Operands and result share it,
             /// so the comparison uses just the result type.
             #[inline]
-            pub fn try_shape<T: IntegerShape>(self) -> Option<$name<'ctx, T, B, C>> {
+            pub fn try_shape<T: $shape>(self) -> Option<$name<'ctx, T, B, C>> {
                 let ty = Type::new(self.view.ty, self.view.module);
                 T::matches(ty).then_some($name { view: self.view, shape: PhantomData })
             }
         }
 
-        integer_binary_flags!($name, $flag_family $($flags)?);
-
-        impl<'ctx, S: IntegerShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> $name<'ctx, S, B, C> {
+        impl<'ctx, S: $at<'ctx, B, C>, B: ModuleBrand, C: Capability> $name<'ctx, S, B, C> {
             #[inline]
             pub fn lhs(self) -> S::Value {
                 S::project(self.view.value(self.view.operands.lhs.get()), crate::CrateOnly(()))
@@ -458,19 +492,17 @@ macro_rules! integer_binary_handle {
             }
         }
 
-        impl<S: IntegerShape, B: ModuleBrand, C: Capability> sealed::Instruction for $name<'_, S, B, C> {}
-        impl<S: IntegerShape, B: ModuleBrand, C: Capability> sealed::IntegerBinary for $name<'_, S, B, C> {}
-        impl<'ctx, S: IntegerShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> BinaryOperands for $name<'ctx, S, B, C> {
+        impl<S: $shape, B: ModuleBrand, C: Capability> sealed::Instruction for $name<'_, S, B, C> {}
+        impl<'ctx, S: $at<'ctx, B, C>, B: ModuleBrand, C: Capability> BinaryOperands for $name<'ctx, S, B, C> {
             type Operand = S::Value;
             #[inline]
             fn operands(self) -> SameOperands<Self::Operand> { self.operands() }
         }
-        impl<'ctx, S: IntegerShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> ProducesValue for $name<'ctx, S, B, C> {
+        impl<'ctx, S: $at<'ctx, B, C>, B: ModuleBrand, C: Capability> ProducesValue for $name<'ctx, S, B, C> {
             type ResultValue = S::Value;
             #[inline]
             fn result(self) -> Self::ResultValue { self.result() }
         }
-        impl<'ctx, S: IntegerShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> IntegerBinary for $name<'ctx, S, B, C> {}
 
         impl<'ctx, B: ModuleBrand, C: Capability> $kind<'ctx, B, C> {
             pub(super) fn as_view(&self) -> InstructionView<'ctx, B, C> {
@@ -480,17 +512,15 @@ macro_rules! integer_binary_handle {
                 }
             }
 
-            // Integer arithmetic publication gives both inputs the result's exact
+            // Arithmetic publication gives both inputs the result's exact
             // type. Type-preserving edits retain it, including parser fixups.
             #[inline]
             pub(super) fn classify(id: ValueSlot, module: ModuleRef<'ctx, B, C>, ty: TypeSlot, operands: &'ctx BinaryOpData) -> Self {
                 let view = BinaryView { id, module, ty, operands };
-                match module.type_data(ty) {
-                    TypeData::Integer { .. } => Self::Scalar($name { view, shape: PhantomData }),
-                    TypeData::FixedVector { .. } | TypeData::ScalableVector { .. } => {
-                        Self::Vector($name { view, shape: PhantomData })
-                    }
-                    _ => unreachable!("published integer arithmetic has a scalar or vector integer type"),
+                if module.type_data(ty).as_vector().is_some() {
+                    Self::Vector($name { view, shape: PhantomData })
+                } else {
+                    Self::Scalar($name { view, shape: PhantomData })
                 }
             }
 
@@ -500,6 +530,37 @@ macro_rules! integer_binary_handle {
                     Self::Vector(instruction) => instruction.view,
                 };
                 view.value(view.id)
+            }
+        }
+    };
+}
+
+macro_rules! integer_binary_handle {
+    ($(#[$docs:meta])* $name:ident, $kind:ident, $id:ident, $flag_family:ident $($flags:ident)?) => {
+        binary_handle!($(#[$docs])* $name, $kind, $id, IntegerShape, IntegerShapeAt, IntDyn);
+        integer_binary_flags!($name, $flag_family $($flags)?);
+        impl<S: IntegerShape, B: ModuleBrand, C: Capability> sealed::IntegerBinary for $name<'_, S, B, C> {}
+        impl<'ctx, S: IntegerShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> IntegerBinary for $name<'ctx, S, B, C> {}
+    };
+}
+
+macro_rules! floating_binary_handle {
+    ($(#[$docs:meta])* $name:ident, $kind:ident, $id:ident) => {
+        binary_handle!($(#[$docs])* $name, $kind, $id, FloatingShape, FloatingShapeAt, FloatDyn);
+
+        impl<S: FloatingShape, B: ModuleBrand, C: Capability> $name<'_, S, B, C> {
+            /// The fast-math flags stored on this instruction.
+            #[inline]
+            pub fn fast_math_flags(self) -> FastMathFlags {
+                self.view.operands.fmf
+            }
+        }
+
+        impl<S: FloatingShape, B: ModuleBrand, C: Capability> sealed::FloatingBinary for $name<'_, S, B, C> {}
+        impl<'ctx, S: FloatingShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> FloatingBinary for $name<'ctx, S, B, C> {
+            #[inline]
+            fn fast_math_flags(self) -> FastMathFlags {
+                self.fast_math_flags()
             }
         }
     };
@@ -576,4 +637,43 @@ integer_binary_handle!(
 integer_binary_handle!(
     /// A classified bitwise xor.
     XorInst, XorKind, XorId, none
+);
+
+floating_binary_handle!(
+    /// A classified floating-point `fadd` with equal operand and result types.
+    ///
+    /// ```compile_fail,E0308
+    /// use llvmkit_ir::{DynBrand, FaddInst, FsubId};
+    /// fn subtract(op: FaddInst<'_, f32, DynBrand>) -> FsubId<f32, DynBrand> {
+    ///     op.id()
+    /// }
+    /// ```
+    FaddInst, FaddKind, FaddId
+);
+
+floating_binary_handle!(
+    /// A classified floating-point `fsub` with equal operand and result types.
+    FsubInst, FsubKind, FsubId
+);
+
+floating_binary_handle!(
+    /// A classified floating-point `fmul` with equal operand and result types.
+    FmulInst, FmulKind, FmulId
+);
+
+floating_binary_handle!(
+    /// A classified floating-point `fdiv` with equal operand and result types.
+    ///
+    /// ```compile_fail,E0599
+    /// use llvmkit_ir::{DynBrand, FdivInst};
+    /// fn divide(op: FdivInst<'_, f32, DynBrand>) {
+    ///     op.is_exact();
+    /// }
+    /// ```
+    FdivInst, FdivKind, FdivId
+);
+
+floating_binary_handle!(
+    /// A classified floating-point `frem` with equal operand and result types.
+    FremInst, FremKind, FremId
 );

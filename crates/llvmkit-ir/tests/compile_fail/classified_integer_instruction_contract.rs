@@ -9,7 +9,7 @@ fn invalid(
     add: AddInst<'_, i32, DynBrand>,
     sub: SubInst<'_, i32, DynBrand>,
     view: InstructionView<'_, DynBrand>,
-    float: FaddInst<'_, DynBrand>,
+    float: FaddInst<'_, f32, DynBrand>,
     grouped: BinaryOp<'_, DynBrand>,
 ) {
     only_add(sub);
@@ -26,3 +26,9 @@ fn main() {}
 struct LocalBrand;
 impl llvmkit_ir::ModuleBrand for LocalBrand {}
 impl<'ctx> llvmkit_ir::PhiValueId<'ctx, LocalBrand> for llvmkit_ir::GlobalId<LocalBrand> {}
+
+fn negation(value: llvmkit_ir::FnegInst<'_, f32, DynBrand>) {
+    let _: llvmkit_ir::FaddId<f32, DynBrand> = value.id();
+    let _ = value.rhs();
+    let _ = value.has_no_unsigned_wrap();
+}

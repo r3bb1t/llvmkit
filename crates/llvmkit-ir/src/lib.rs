@@ -81,6 +81,7 @@ pub mod eh_personalities;
 pub mod element;
 pub mod error;
 pub mod float_kind;
+mod floating_shape;
 pub mod fmf;
 pub mod function;
 pub mod function_signature;
@@ -295,8 +296,8 @@ pub use instructions::{
     BinaryOp, BitCastInst, BranchInst, CallBase, CallBrInst, CallInst, Callee, CatchPadInst,
     CatchReturnInst, CatchSwitchInst, CleanupPadInst, CleanupReturnInst, Cmp, DetachedCallSite,
     ExtractElementInst, ExtractValueInst, FaddInst, FcmpInst, FdivInst, FenceInst, FmulInst,
-    FnegInst, FpExtInst, FpPhiInst, FpToSiInst, FpToUiInst, FpTruncInst, FreezeInst, FremInst,
-    FsubInst, GepIndex, GepInst, GepPointer, GepPointerId, IcmpInst, IndirectBrInst,
+    FnegInst, FnegKind, FpExtInst, FpPhiInst, FpToSiInst, FpToUiInst, FpTruncInst, FreezeInst,
+    FremInst, FsubInst, GepIndex, GepInst, GepPointer, GepPointerId, IcmpInst, IndirectBrInst,
     InsertElementInst, InsertValueInst, IntToPtrInst, InvokeInst, LandingPadInst, LoadInst,
     LshrInst, MulInst, OrInst, OtherPhiInst, PhiInst, PointerPhiInst, PtrToAddrInst, PtrToIntInst,
     ResumeInst, RetInst, SdivInst, SelectInst, SextInst, ShlInst, ShuffleVectorInst, SiToFpInst,
@@ -307,9 +308,10 @@ pub use instructions::{
     cast_is_valid, indexed_aggregate_type, indexed_gep_type, is_eliminable_cast_pair,
 };
 pub use integer_binary::{
-    AddKind, AndKind, AshrKind, BinaryOperands, Emission, IntegerBinary, IntegerShape,
-    IntegerShapeAt, IntegerValue, LshrKind, MulKind, OrKind, ProducesValue, SameOperands,
-    ScalarOrVector, SdivKind, ShlKind, SremKind, SubKind, UdivKind, UremKind, VectorShape, XorKind,
+    AddKind, AndKind, AshrKind, BinaryOperands, Emission, FaddKind, FdivKind, FloatingBinary,
+    FmulKind, FremKind, FsubKind, IntegerBinary, IntegerShape, IntegerShapeAt, IntegerValue,
+    LshrKind, MulKind, OrKind, ProducesValue, SameOperands, ScalarOrVector, SdivKind, ShlKind,
+    SremKind, SubKind, UdivKind, UremKind, VectorShape, XorKind,
 };
 pub use intrinsic_inst::{IntrinsicInst, LifetimeIntrinsic, MemIntrinsic};
 pub use intrinsics::{
@@ -470,11 +472,11 @@ pub use value::{
 };
 pub use value_id::{
     AddId, AllocaInstId, AndId, AshrId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId,
-    FcmpId, FloatValueId, FpPhiInstId, FreezeInstId, FunctionId, GlobalAliasId, GlobalId,
-    GlobalIfuncId, IcmpId, IntValueId, IntrinsicInstId, LshrId, MulId, OrId, OtherPhiInstId,
-    PhiInstId, PhiValueId, PointerPhiInstId, PointerValueId, SdivId, ShlId, SremId, SubId,
-    TypedCallInstId, TypedFunctionId, TypedVarArgsFunctionId, UdivId, UremId, VaArgInstId, ValueId,
-    VectorValueId, ViewIn, XorId,
+    FaddId, FcmpId, FdivId, FloatValueId, FmulId, FnegId, FpPhiInstId, FreezeInstId, FremId,
+    FsubId, FunctionId, GlobalAliasId, GlobalId, GlobalIfuncId, IcmpId, IntValueId,
+    IntrinsicInstId, LshrId, MulId, OrId, OtherPhiInstId, PhiInstId, PhiValueId, PointerPhiInstId,
+    PointerValueId, SdivId, ShlId, SremId, SubId, TypedCallInstId, TypedFunctionId,
+    TypedVarArgsFunctionId, UdivId, UremId, VaArgInstId, ValueId, VectorValueId, ViewIn, XorId,
 };
 
 pub use analysis::alias_analysis::{AAConfiguration, AAManager, AAResults, AliasResult};
@@ -485,6 +487,7 @@ pub use float_kind::{
     Bfloat, FloatDyn, FloatKind, FloatWiderThan, Fp128, Half, IntoConstantFloat, IntoFloatValue,
     PpcFp128, StaticFloatKind, X86Fp80,
 };
+pub use floating_shape::{FloatingShape, FloatingShapeAt, FloatingValue};
 pub use support::alignment::{Align, MaybeAlign};
 // `f32`/`f64` are std types — no re-export needed.
 pub use analysis::floating_point_predicate_utils::{

@@ -6,7 +6,8 @@ use super::addr_space::{AddrSpace, SpaceDyn};
 use super::capability::{Capability, CapabilityOf, Mutable};
 use super::cmp_predicate::{CmpPredicate, FloatPredicate, IntPredicate};
 use super::element::{PointerShape, VecElem};
-use super::float_kind::{Bfloat, FloatDyn, FloatKind, Fp128, Half, PpcFp128, X86Fp80};
+use super::float_kind::{Bfloat, FloatDyn, Fp128, Half, PpcFp128, X86Fp80};
+use super::floating_shape::{FloatingShape, FloatingShapeProjection};
 use super::fmf::FastMathFlags;
 use super::instr_types::{CmpInstData, FcmpInstData, IcmpFlags};
 use super::instruction::{InstructionKindData, InstructionView};
@@ -18,9 +19,9 @@ use super::integer_binary::{
 use super::module::{ModuleBrand, ModuleRef};
 use super::r#type::{Type, TypeData, TypeSlot};
 use super::value::{
-    FloatValue, IsValue, PointerValue, Value, ValueData, ValueKindData, ValueSlot, VectorValue,
+    IsValue, PointerValue, Value, ValueData, ValueKindData, ValueSlot, VectorValue,
 };
-use super::value_id::{FcmpId, FloatValueId, IcmpId, PointerValueId, VectorValueId, ViewIn};
+use super::value_id::{FcmpId, IcmpId, PointerValueId, VectorValueId, ViewIn};
 use super::vec_len::{LenDyn, VecLen};
 use crate::{Branded, CrateOnly};
 
@@ -126,24 +127,21 @@ impl<A: AddrSpace> IntegerComparisonShape for PointerShape<A> {}
 macro_rules! float_comparison_shape {
     ($($kind:ty),+ $(,)?) => {$(
         impl ComparisonShape for $kind {
-            type OperandId<B: ModuleBrand> = FloatValueId<$kind, B>;
+            type OperandId<B: ModuleBrand> = <$kind as FloatingShape>::Id<B>;
             type Mask = bool;
         }
         impl sealed::Shape for $kind {
             #[inline]
             fn matches<B: ModuleBrand, C: Capability>(ty: Type<'_, B, C>) -> bool {
-                match <$kind as FloatKind>::ieee_kind() {
-                    Some(kind) => ty.kind_label() == kind,
-                    None => ty.is_floating_point(),
-                }
+                <$kind as FloatingShapeProjection>::matches(ty)
             }
 
             #[inline]
             fn project<'ctx, B: ModuleBrand, C: Capability>(
                 value: Value<'ctx, B, C>,
-                _: CrateOnly,
+                evidence: CrateOnly,
             ) -> ShapeOperand<'ctx, Self, B, C> {
-                FloatValue::from_value_unchecked(value)
+                <$kind as FloatingShapeProjection>::project(value, evidence)
             }
         }
         impl sealed::Floating for $kind {}
@@ -158,12 +156,7 @@ impl<E: ComparisonShape + VecElem, L: VecLen> ComparisonShape for VectorShape<E,
 }
 impl<E: ComparisonShape + VecElem, L: VecLen> sealed::Shape for VectorShape<E, L> {
     fn matches<B: ModuleBrand, C: Capability>(ty: Type<'_, B, C>) -> bool {
-        let Some((element, minimum, scalable)) = ty.data().as_vector() else {
-            return false;
-        };
-        L::static_count()
-            .is_none_or(|count| count.known_min() == minimum && count.is_scalable() == scalable)
-            && E::matches(Type::new(element, ty.module))
+        Self::matches_vector(ty, E::matches)
     }
 
     #[inline]

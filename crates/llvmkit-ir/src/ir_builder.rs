@@ -140,10 +140,11 @@ use super::value::{
     StructValue, Value, ValueKindData, ValueSlot, ValueSlotAccess, ValueUse, VectorValue,
 };
 use super::value_id::{
-    AddId, AndId, AshrId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FloatValueId,
-    FpPhiInstId, FreezeInstId, IntValueId, IntrinsicInstId, LshrId, MulId, OrId, OtherPhiInstId,
-    PhiInstId, PointerPhiInstId, PointerValueId, SdivId, ShlId, SremId, SubId, TypedCallInstId,
-    UdivId, UremId, VaArgInstId, ValueId, ViewIn, XorId,
+    AddId, AndId, AshrId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FaddId,
+    FdivId, FloatValueId, FmulId, FnegId, FpPhiInstId, FreezeInstId, FremId, FsubId, IntValueId,
+    IntrinsicInstId, LshrId, MulId, OrId, OtherPhiInstId, PhiInstId, PointerPhiInstId,
+    PointerValueId, SdivId, ShlId, SremId, SubId, TypedCallInstId, UdivId, UremId, VaArgInstId,
+    ValueId, ViewIn, XorId,
 };
 use super::value_symbol_table::PreparedLocalName;
 use super::vec_len::{LenDyn, StaticVecLen, VecLen};
@@ -152,14 +153,49 @@ use crate::support::alignment::{Align, MaybeAlign};
 use crate::support::atomic_ordering::{AtomicLoadOrdering, AtomicStoreOrdering, FenceOrdering};
 
 type IntegerEmission<'ctx, W, B> = Emission<IntValue<'ctx, W, B>, IntValue<'ctx, W, B>>;
+type FloatingEmission<'ctx, K, B> = Emission<FloatValue<'ctx, K, B>, FloatValue<'ctx, K, B>>;
 
-#[inline]
-fn integer_emission_value<W: IntWidth, B: ModuleBrand>(
-    emission: IntegerEmission<'_, W, B>,
-) -> IntValue<'_, W, B> {
-    match emission {
-        Emission::Inserted(value) | Emission::Reused(value) => value,
+impl<V> Emission<V, V> {
+    #[inline]
+    fn value(self) -> V {
+        match self {
+            Self::Inserted(value) | Self::Reused(value) => value,
+        }
     }
+}
+
+macro_rules! fp_binary_outcome {
+    ($(#[$docs:meta])* $method:ident, $opcode:ident, $id:ident) => {
+        $(#[$docs])*
+        /// Use the builder's fast-math flags and normal folder. Only an
+        /// inserted instruction carries this opcode's identity.
+        pub fn $method<K, Lhs, Rhs>(
+            &self,
+            lhs: Lhs,
+            rhs: Rhs,
+        ) -> IrResult<Emission<$id<K, B>, FloatValueId<K, B>>>
+        where
+            K: FloatKind,
+            Lhs: IntoFloatValue<'ctx, K, B>,
+            Rhs: IntoFloatValue<'ctx, K, B>,
+        {
+            let outcome = self.fp_binop_with_fmf(
+                BinaryOpcode::$opcode,
+                lhs,
+                rhs,
+                self.fmf,
+                "",
+                InstructionKindData::$opcode,
+            )?;
+            Ok(match outcome {
+                Emission::Inserted(value) => Emission::Inserted($id::from_raw(
+                    self.module.id(),
+                    value.slot_trusting_same_module(),
+                )),
+                Emission::Reused(value) => Emission::Reused(value.id()),
+            })
+        }
+    };
 }
 
 macro_rules! int_binary_outcome {
@@ -2943,7 +2979,7 @@ where
         N: AsRef<str>,
     {
         self.int_binop_flagged_outcome(opcode, lhs, rhs, name, flags, kind_ctor)
-            .map(integer_emission_value)
+            .map(Emission::value)
     }
 
     fn int_binop_flagged_outcome<W, Lhs, Rhs, Flags, Kind, N>(
@@ -3010,7 +3046,7 @@ where
         Name: AsRef<str>,
     {
         self.int_binop_outcome(opcode, lhs, rhs, name, flags, kind_ctor)
-            .map(integer_emission_value)
+            .map(Emission::value)
     }
 
     fn int_binop_outcome<W, Flags, Kind, Name>(
@@ -3670,8 +3706,7 @@ where
 
     /// `fneg value` on an erased floating-point operand, carrying `fmf`.
     ///
-    /// The erased counterpart of [`Self::fp_neg_fmf`], for the
-    /// same reason as its binary sibling: a float *vector* has no typed handle.
+    /// The erased counterpart of [`Self::fp_neg_fmf`] also accepts vectors.
     pub fn fp_neg_erased<Src, Name>(
         &self,
         value: Src,
@@ -3992,6 +4027,31 @@ where
     // The floating-point *comparisons* below return `IntValueId<bool, B>`,
     // because `fcmp` yields `i1`.
 
+    fp_binary_outcome!(
+        /// Build an unnamed scalar `fadd`, retaining its classified ID on emission.
+        fp_add_outcome, Fadd, FaddId
+    );
+
+    fp_binary_outcome!(
+        /// Build an unnamed scalar `fsub`, retaining its classified ID on emission.
+        fp_sub_outcome, Fsub, FsubId
+    );
+
+    fp_binary_outcome!(
+        /// Build an unnamed scalar `fmul`, retaining its classified ID on emission.
+        fp_mul_outcome, Fmul, FmulId
+    );
+
+    fp_binary_outcome!(
+        /// Build an unnamed scalar `fdiv`, retaining its classified ID on emission.
+        fp_div_outcome, Fdiv, FdivId
+    );
+
+    fp_binary_outcome!(
+        /// Build an unnamed scalar `frem`, retaining its classified ID on emission.
+        fp_rem_outcome, Frem, FremId
+    );
+
     /// Produce `fadd lhs, rhs`. Mirrors `IRBuilder::CreateFAdd`.
     ///
     /// Returns the storable [`FloatValueId<K, B>`](crate::FloatValueId) naming
@@ -4136,6 +4196,7 @@ where
         N: AsRef<str>,
     {
         self.fp_binop_with_fmf(opcode, lhs, rhs, self.fmf, name, kind_ctor)
+            .map(Emission::value)
     }
 
     /// Crate-internal helper for float binops with an explicit
@@ -4149,7 +4210,7 @@ where
         fmf: FastMathFlags,
         name: N,
         kind_ctor: F2,
-    ) -> IrResult<FloatValue<'ctx, K, B>>
+    ) -> IrResult<FloatingEmission<'ctx, K, B>>
     where
         K: FloatKind,
         Lhs: IntoFloatValue<'ctx, K, B>,
@@ -4170,7 +4231,7 @@ where
                 self.folder
                     .fold_fp_bin_op(self.fold_writer(), opcode, lhs, rhs, fmf)?
         {
-            return self.accept_folded_fp(folded, lhs);
+            return self.accept_folded_fp(folded, lhs).map(Emission::Reused);
         }
         let mut payload = BinaryOpData::new(
             lhs.slot_trusting_same_module(),
@@ -4178,6 +4239,7 @@ where
         );
         payload.fmf = fmf;
         self.append_fp_like(lhs, kind_ctor(payload), name)
+            .map(Emission::Inserted)
     }
 
     /// `fadd` with an explicit [`crate::fmf::FastMathFlags`] parameter.
@@ -4203,7 +4265,7 @@ where
             name,
             InstructionKindData::Fadd,
         )
-        .map(|v| v.id())
+        .map(|emission| emission.value().id())
     }
 
     /// `fsub` with an explicit [`crate::fmf::FastMathFlags`] parameter.
@@ -4228,7 +4290,7 @@ where
             name,
             InstructionKindData::Fsub,
         )
-        .map(|v| v.id())
+        .map(|emission| emission.value().id())
     }
 
     /// `fmul` with an explicit [`crate::fmf::FastMathFlags`] parameter.
@@ -4253,7 +4315,7 @@ where
             name,
             InstructionKindData::Fmul,
         )
-        .map(|v| v.id())
+        .map(|emission| emission.value().id())
     }
 
     /// `fdiv` with an explicit [`crate::fmf::FastMathFlags`] parameter.
@@ -4278,7 +4340,7 @@ where
             name,
             InstructionKindData::Fdiv,
         )
-        .map(|v| v.id())
+        .map(|emission| emission.value().id())
     }
 
     /// `frem` with an explicit [`crate::fmf::FastMathFlags`] parameter.
@@ -4303,7 +4365,7 @@ where
             name,
             InstructionKindData::Frem,
         )
-        .map(|v| v.id())
+        .map(|emission| emission.value().id())
     }
 
     /// `fcmp` with an explicit [`crate::fmf::FastMathFlags`] parameter.
@@ -4611,6 +4673,25 @@ where
         self.fp_neg_fmf::<K, V, _>(value, self.fmf, name)
     }
 
+    /// Negate with the builder's fast-math flags and normal folder.
+    /// Only insertion produces an [`FnegId`].
+    pub fn fp_neg_outcome<K, V>(
+        &self,
+        value: V,
+    ) -> IrResult<Emission<FnegId<K, B>, FloatValueId<K, B>>>
+    where
+        K: FloatKind,
+        V: IntoFloatValue<'ctx, K, B>,
+    {
+        Ok(match self.fp_neg_with_fmf(value, self.fmf, "")? {
+            Emission::Inserted(value) => Emission::Inserted(FnegId::from_raw(
+                self.module.id(),
+                value.slot_trusting_same_module(),
+            )),
+            Emission::Reused(value) => Emission::Reused(value.id()),
+        })
+    }
+
     /// Produce `fneg <fmf> <value>`. Mirrors `IRBuilder::CreateFNegFMF`.
     /// The flags are written verbatim onto the instruction (see
     /// `FPMathOperator::setFastMathFlags`).
@@ -4625,18 +4706,32 @@ where
         K: FloatKind,
         V: IntoFloatValue<'ctx, K, B>,
     {
+        self.fp_neg_with_fmf(value, fmf, name)
+            .map(|emission| emission.value().id())
+    }
+
+    fn fp_neg_with_fmf<K, V, Name>(
+        &self,
+        value: V,
+        fmf: FastMathFlags,
+        name: Name,
+    ) -> IrResult<FloatingEmission<'ctx, K, B>>
+    where
+        Name: AsRef<str>,
+        K: FloatKind,
+        V: IntoFloatValue<'ctx, K, B>,
+    {
         let v = value.into_float_value(self.mutable_ref())?;
         if self.fold_operands_resolved([v])
             && let Some(folded) =
                 self.folder
                     .fold_fp_un_op(self.fold_writer(), UnaryOpcode::Fneg, v, fmf)?
         {
-            return self.accept_folded_fp(folded, v).map(|v| v.id());
+            return self.accept_folded_fp(folded, v).map(Emission::Reused);
         }
         let payload = FnegInstData::new(v.slot_trusting_same_module(), fmf);
-        Ok(self
-            .append_fp_like(v, InstructionKindData::Fneg(payload), name)?
-            .id())
+        self.append_fp_like(v, InstructionKindData::Fneg(payload), name)
+            .map(Emission::Inserted)
     }
 
     /// Produce `freeze <value>`. Mirrors `IRBuilder::CreateFreeze`.

@@ -25,6 +25,7 @@ use super::capability::{CanMutate, Capability, CapabilityOf, Mutable};
 use super::data_layout::DataLayout;
 use super::derived_types::FunctionType;
 use super::float_kind::FloatKind;
+use super::floating_shape::{FloatingShape, FloatingShapeAt};
 use super::{IrError, IrResult};
 use crate::support::alignment::Align;
 use crate::support::atomic_ordering::{
@@ -78,118 +79,25 @@ use super::r#type::{ElementCount, Type, TypeData, TypeSlot, TypeSlotAccess};
 #[cfg(test)]
 use super::value::IntoPointerValue;
 use super::value::{
-    FloatValue, IntValue, IntoErasedValue, IsValue, PointerValue, Value, ValueKindData, ValueSlot,
-    ValueSlotAccess, ValueUse, VectorValue,
+    FloatValue, IntValue, IntoErasedValue, IsValue, PointerValue, Value, ValueData, ValueKindData,
+    ValueSlot, ValueSlotAccess, ValueUse, VectorValue,
 };
 use super::value_id::{
-    AllocaInstId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FpPhiInstId,
+    AllocaInstId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FnegId, FpPhiInstId,
     FreezeInstId, OtherPhiInstId, PhiInstId, PointerPhiInstId, PointerValueId, TypedCallInstId,
     VaArgInstId, VectorValueId,
 };
 use crate::analysis::value_tracking::pointer_analysis::gep_has_all_zero_indices;
-use crate::integer_binary::{InstructionSeal, ProducesValue, SameOperands, ScalarOrVector};
+use crate::integer_binary::{
+    InstructionSeal, ProducesValue, SameOperands, ScalarOrVector, VectorShape,
+};
 use crate::{BuilderError, LenDyn, PointerShape, SpaceDyn};
 
 pub use super::comparison::{Cmp, FcmpInst, IcmpInst};
 pub use crate::integer_binary::{
-    AddInst, AndInst, AshrInst, LshrInst, MulInst, OrInst, SdivInst, ShlInst, SremInst, SubInst,
-    UdivInst, UremInst, XorInst,
+    AddInst, AndInst, AshrInst, FaddInst, FdivInst, FmulInst, FremInst, FsubInst, LshrInst,
+    MulInst, OrInst, SdivInst, ShlInst, SremInst, SubInst, UdivInst, UremInst, XorInst,
 };
-
-macro_rules! decl_fp_binop_handle {
-    (
-        $(#[$attr:meta])*
-        $name:ident,
-        $variant:ident
-    ) => {
-        $(#[$attr])*
-        #[derive(Branded)]
-        pub struct $name<'ctx, B: ModuleBrand, C: Capability = Mutable> {
-            id: ValueSlot,
-            pub(super) module: ModuleRef<'ctx, B, C>,
-            ty: TypeSlot,
-        }
-
-        impl<B: ModuleBrand, C: Capability> CapabilityOf for $name<'_, B, C> {
-            type Capability = C;
-        }
-
-        impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> $name<'ctx, B, C> {
-            #[inline]
-            pub(super) fn from_raw<M>(id: ValueSlot, module: M, ty: TypeSlot) -> Self
-            where
-                M: Into<ModuleRef<'ctx, B, C>>,
-            {
-                Self { id, module: module.into(), ty }
-            }
-
-            fn payload(self) -> &'ctx BinaryOpData {
-                let module = self.module.module();
-                match &module.context().value_data(self.id).kind {
-                    ValueKindData::Instruction(i) => match &i.kind {
-                        InstructionKindData::$variant(b) => b,
-                        _ => unreachable!(
-                            concat!(stringify!($name), " invariant: kind is ", stringify!($variant))
-                        ),
-                    },
-                    _ => unreachable!(
-                        concat!(stringify!($name), " invariant: kind is Instruction")
-                    ),
-                }
-            }
-
-            /// Read-only erased instruction view for this opcode handle.
-            #[inline]
-            pub fn as_view(&self) -> InstructionView<'ctx, B, C> {
-                InstructionView::from_parts(self.id, self.module)
-            }
-
-            /// Widen to the erased [`Value`] handle. The handle is `Copy`,
-            /// so it stays usable afterwards.
-            #[inline]
-            pub fn to_erased(self) -> Value<'ctx, B, C> {
-                Value::from_parts(self.id, self.module, self.ty)
-            }
-
-            /// Left-hand side operand. Mirrors `getOperand(0)`.
-            pub fn lhs(self) -> Value<'ctx, B, C> {
-                let id = self.payload().lhs.get();
-                let module = self.module.module();
-                let data = module.context().value_data(id);
-                Value::from_parts(id, self.module, data.ty)
-            }
-
-            /// Right-hand side operand. Mirrors `getOperand(1)`.
-            pub fn rhs(self) -> Value<'ctx, B, C> {
-                let id = self.payload().rhs.get();
-                let module = self.module.module();
-                let data = module.context().value_data(id);
-                Value::from_parts(id, self.module, data.ty)
-            }
-        }
-    };
-}
-
-decl_fp_binop_handle!(
-    /// `fadd` floating-point add.
-    FaddInst, Fadd
-);
-decl_fp_binop_handle!(
-    /// `fsub` floating-point subtract.
-    FsubInst, Fsub
-);
-decl_fp_binop_handle!(
-    /// `fmul` floating-point multiply.
-    FmulInst, Fmul
-);
-decl_fp_binop_handle!(
-    /// `fdiv` floating-point divide.
-    FdivInst, Fdiv
-);
-decl_fp_binop_handle!(
-    /// `frem` floating-point remainder.
-    FremInst, Frem
-);
 
 /// Grouped view over any binary operator (`add`..`frem`). Lets a pass read
 /// the same-type operand pair and opcode without matching each opcode —
@@ -2554,39 +2462,134 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> OtherPhiInst<'ctx, B, C> {
 // Unary ops: fneg / freeze / va_arg
 // --------------------------------------------------------------------------
 
-/// `fneg` floating-point negate. Mirrors `UnaryOperator::FNeg` in
-/// `InstrTypes.h`. Carries [`crate::FastMathFlags`] like every
-/// `FPMathOperator`-class instruction (`Operator.h`).
+/// A scalar or vector observation of [`FnegInst`].
+pub type FnegKind<'ctx, B, C = Mutable> = ScalarOrVector<
+    FnegInst<'ctx, FloatDyn, B, C>,
+    FnegInst<'ctx, VectorShape<FloatDyn, LenDyn>, B, C>,
+>;
+
+/// Floating-point negation. LLVM's `UnaryOperator::AssertOK` and
+/// `Verifier::visitUnaryOperator` require one operand with the result's type.
+/// Negation carries [`FastMathFlags`] but has no binary operand pair.
+///
+/// ```compile_fail,E0277
+/// use llvmkit_ir::{BinaryOperands, DynBrand, FnegInst};
+/// fn binary<I: BinaryOperands>(_: I) {}
+/// fn negate(op: FnegInst<'_, f32, DynBrand>) {
+///     binary(op);
+/// }
+/// ```
 #[derive(Branded)]
-pub struct FnegInst<'ctx, B: ModuleBrand, C: Capability = Mutable> {
-    id: ValueSlot,
-    pub(super) module: ModuleRef<'ctx, B, C>,
-    ty: TypeSlot,
+#[branded(Debug, Clone, Copy)]
+pub struct FnegInst<'ctx, S: FloatingShape, B: ModuleBrand, C: Capability = Mutable> {
+    result: Value<'ctx, B, C>,
+    payload: &'ctx FnegInstData,
+    shape: core::marker::PhantomData<S>,
 }
 
-decl_handle_scaffold!(FnegInst);
-
-impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> FnegInst<'ctx, B, C> {
-    fn payload(self) -> &'ctx FnegInstData {
-        let module = self.module.module();
-        match &module.context().value_data(self.id).kind {
-            ValueKindData::Instruction(i) => match &i.kind {
-                InstructionKindData::Fneg(u) => u,
-                _ => unreachable!("FnegInst invariant: kind is Fneg"),
-            },
-            _ => unreachable!("FnegInst invariant: kind is Instruction"),
+impl<'ctx, B: ModuleBrand, C: Capability> FnegKind<'ctx, B, C> {
+    pub(super) fn classify(
+        id: ValueSlot,
+        module: ModuleRef<'ctx, B, C>,
+        ty: TypeSlot,
+        payload: &'ctx FnegInstData,
+    ) -> Self {
+        let result = Value::from_parts(id, module, ty);
+        if module.type_data(ty).as_vector().is_some() {
+            Self::Vector(FnegInst::new(result, payload))
+        } else {
+            Self::Scalar(FnegInst::new(result, payload))
         }
     }
-    /// Source operand. Mirrors `UnaryOperator::getOperand(0)`.
-    pub fn operand(self) -> Value<'ctx, B, C> {
-        let id = self.payload().src.get();
-        let module = self.module.module();
-        let data = module.context().value_data(id);
-        Value::from_parts(id, self.module, data.ty)
+
+    pub(super) fn as_view(&self) -> InstructionView<'ctx, B, C> {
+        match self {
+            Self::Scalar(inst) => inst.as_view(),
+            Self::Vector(inst) => inst.as_view(),
+        }
     }
+}
+
+impl<S: FloatingShape, B: ModuleBrand, C: Capability> CapabilityOf for FnegInst<'_, S, B, C> {
+    type Capability = C;
+}
+
+impl<'ctx, S: FloatingShape, B: ModuleBrand, C: Capability> FnegInst<'ctx, S, B, C> {
+    fn new(result: Value<'ctx, B, C>, payload: &'ctx FnegInstData) -> Self {
+        Self {
+            result,
+            payload,
+            shape: core::marker::PhantomData,
+        }
+    }
+
+    pub(super) fn from_live_id(
+        id: ValueSlot,
+        module: ModuleRef<'ctx, B, C>,
+        data: &'ctx ValueData,
+    ) -> Self {
+        if let ValueKindData::Instruction(inst) = &data.kind
+            && let InstructionKindData::Fneg(payload) = &inst.kind
+        {
+            return Self::new(Value::from_parts(id, module, data.ty), payload);
+        }
+        unreachable!("FnegId names a floating-point negation")
+    }
+
+    /// Erase the floating-point shape and opcode.
+    pub fn as_view(self) -> InstructionView<'ctx, B, C> {
+        InstructionView::from_parts(self.result.slot_trusting_same_module(), self.result.module)
+    }
+
+    /// The erased result at the same observation capability.
+    pub fn to_erased(self) -> Value<'ctx, B, C> {
+        self.result
+    }
+
+    pub fn id(self) -> FnegId<S, B> {
+        FnegId::from_raw(
+            self.result.module.id(),
+            self.result.slot_trusting_same_module(),
+        )
+    }
+
+    /// Refine the operand and result together, including exact vector length.
+    pub fn try_shape<T: FloatingShape>(self) -> Option<FnegInst<'ctx, T, B, C>> {
+        T::matches(self.result.ty()).then_some(FnegInst::new(self.result, self.payload))
+    }
+
     /// Fast-math flags. Mirrors `FPMathOperator::getFastMathFlags`.
     pub fn fast_math_flags(self) -> FastMathFlags {
-        self.payload().fmf
+        self.payload.fmf
+    }
+}
+
+impl<'ctx, S: FloatingShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> FnegInst<'ctx, S, B, C> {
+    /// Source operand. Mirrors `UnaryOperator::getOperand(0)`.
+    pub fn operand(self) -> S::Value {
+        // Rewrites preserve the type. Read the current source, including
+        // parser fixups, without another arena lookup or shape check.
+        let source = Value::from_parts(
+            self.payload.src.get(),
+            self.result.module,
+            self.result.ty().slot_trusting_same_module(),
+        );
+        S::project(source, crate::CrateOnly(()))
+    }
+
+    pub fn result(self) -> S::Value {
+        S::project(self.result, crate::CrateOnly(()))
+    }
+}
+
+impl<S: FloatingShape, B: ModuleBrand, C: Capability> InstructionSeal for FnegInst<'_, S, B, C> {}
+
+impl<'ctx, S: FloatingShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> ProducesValue
+    for FnegInst<'ctx, S, B, C>
+{
+    type ResultValue = S::Value;
+    fn result(self) -> Self::ResultValue {
+        self.result()
     }
 }
 
