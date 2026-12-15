@@ -50,10 +50,10 @@ use super::instructions::{
     CleanupPadInst, CleanupReturnInst, ExtractElementInst, ExtractValueInst, FaddInst, FdivInst,
     FenceInst, FmulInst, FnegInst, FpExtInst, FpPhiInst, FpToSiInst, FpToUiInst, FpTruncInst,
     FreezeInst, FremInst, FsubInst, GepInst, IndirectBrInst, InsertElementInst, InsertValueInst,
-    IntToPtrInst, InvokeInst, LandingPadInst, LoadInst, LshrInst, MulInst, OrInst, OtherPhiInst,
-    PhiInst, PointerPhiInst, PtrToAddrInst, PtrToIntInst, ResumeInst, RetInst, SdivInst,
-    SelectInst, SextInst, ShlInst, ShuffleVectorInst, SiToFpInst, SremInst, StoreInst, SwitchInst,
-    TruncInst, UdivInst, UiToFpInst, UnreachableInst, UremInst, VaArgInst, XorInst, ZextInst,
+    IntToPtrInst, InvokeInst, LandingPadInst, LoadInst, LshrInst, OrInst, OtherPhiInst, PhiInst,
+    PointerPhiInst, PtrToAddrInst, PtrToIntInst, ResumeInst, RetInst, SdivInst, SelectInst,
+    SextInst, ShlInst, ShuffleVectorInst, SiToFpInst, SremInst, StoreInst, SwitchInst, TruncInst,
+    UdivInst, UiToFpInst, UnreachableInst, UremInst, VaArgInst, XorInst, ZextInst,
 };
 use super::int_width::IntDyn;
 use super::intrinsics::IntrinsicId;
@@ -78,7 +78,7 @@ use super::value::{
 use super::value_id::{BlockId, ValueId, ViewIn};
 use super::value_symbol_table::PreparedLocalName;
 use super::{DebugLoc, IrError, IrResult, MemoryEffects, ModRefInfo, Type, TypeKind, VerifiedRead};
-use crate::integer_binary::{AddKind, SubKind};
+use crate::integer_binary::{AddKind, MulKind, SubKind};
 
 // --------------------------------------------------------------------------
 // Storage payload
@@ -1839,9 +1839,9 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
             InstructionKindData::Sub(operands) => Some(InstructionKind::Sub(SubKind::classify(
                 id, module, ty, operands,
             ))),
-            InstructionKindData::Mul(_) => {
-                Some(InstructionKind::Mul(MulInst::from_raw(id, module, ty)))
-            }
+            InstructionKindData::Mul(operands) => Some(InstructionKind::Mul(MulKind::classify(
+                id, module, ty, operands,
+            ))),
             InstructionKindData::Udiv(_) => {
                 Some(InstructionKind::Udiv(UdivInst::from_raw(id, module, ty)))
             }
@@ -3422,7 +3422,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> PhiKind<'ctx, B, C> {
 pub enum InstructionKind<'ctx, B: ModuleBrand, C: Capability = Mutable> {
     Add(AddKind<'ctx, B, C>),
     Sub(SubKind<'ctx, B, C>),
-    Mul(MulInst<'ctx, B, C>),
+    Mul(MulKind<'ctx, B, C>),
     Udiv(UdivInst<'ctx, B, C>),
     Sdiv(SdivInst<'ctx, B, C>),
     Urem(UremInst<'ctx, B, C>),
@@ -3524,7 +3524,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionKind<'ctx, B, C> {
         let (value, opcode) = match self {
             Self::Add(h) => (h.erased_result(), BinaryOpcode::Add),
             Self::Sub(h) => (h.erased_result(), BinaryOpcode::Sub),
-            Self::Mul(h) => (h.to_erased(), BinaryOpcode::Mul),
+            Self::Mul(h) => (h.erased_result(), BinaryOpcode::Mul),
             Self::Udiv(h) => (h.to_erased(), BinaryOpcode::Udiv),
             Self::Sdiv(h) => (h.to_erased(), BinaryOpcode::Sdiv),
             Self::Urem(h) => (h.to_erased(), BinaryOpcode::Urem),

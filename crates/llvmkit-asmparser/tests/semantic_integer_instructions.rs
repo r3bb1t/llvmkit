@@ -156,3 +156,77 @@ define <vscale x 4 x i37> @wide(<vscale x 4 x i37> %left, <vscale x 4 x i37> %ri
     assert_eq!(module.resolve(add.id())?.operands().rhs().ty(), output.ty());
     Ok(())
 }
+
+/// llvmkit-specific integer multiply observation. LLVM's fixed vector
+/// multiply from `test/Transforms/InstSimplify/rem.ll` and scalable
+/// multiply from `test/Transforms/InstSimplify/ConstProp/vscale.ll` anchor the
+/// two shape cases. An arbitrary i37 element width exercises exact type
+/// preservation under `Verifier::visitBinaryOperator`.
+#[test]
+fn vector_multiply_retains_its_flags_shape_and_identity() -> IrResult<()> {
+    use llvmkit_ir::{
+        IntegerShapeAt, IsValue, MulInst, OverflowingBinaryOperator, Verified, Width,
+    };
+
+    fn check_product<'ctx, S: IntegerShapeAt<'ctx, DynBrand, ReadOnly>>(
+        module: &'ctx Module<DynBrand, Verified>,
+        product: MulInst<'ctx, S, DynBrand, ReadOnly>,
+    ) -> IrResult<()> {
+        let id = product.id();
+        let resolved = module.resolve(id)?;
+        let result: S::Value = module.resolve(id.result_id())?;
+        let lhs: S::Value = resolve_left(module, resolved)?;
+        assert_eq!(lhs.as_erased(), resolved.lhs().as_erased());
+        assert_eq!(result.as_erased(), resolved.result().as_erased());
+        assert!(OverflowingBinaryOperator::has_no_unsigned_wrap(resolved));
+        assert!(OverflowingBinaryOperator::has_no_signed_wrap(resolved));
+        Ok(())
+    }
+
+    for (spelling, scalable) in [("<2 x i37>", false), ("<vscale x 2 x i37>", true)] {
+        let module = parse_dynamic(format!(
+            "define {spelling} @product({spelling} %left, {spelling} %right) {{
+               %product = mul nuw nsw {spelling} %left, %right
+               ret {spelling} %product
+}}
+"
+        ))
+        .expect("integer vector multiply parses")
+        .verify()?;
+        let function = module.resolve(module.function_dyn("product").expect("fixture function"))?;
+        let block = function.entry_block()?.expect("entry block");
+        let instruction = block.instructions()?.next().expect("multiply instruction");
+        let Some(InstructionKind::Mul(ScalarOrVector::Vector(multiply))) = instruction.kind()
+        else {
+            panic!("expected a vector multiply");
+        };
+        let operands = integer_operands(multiply);
+        assert_eq!(operands.lhs().ty(), operands.rhs().ty());
+        assert_eq!(operands.lhs().ty(), multiply.result().ty());
+        assert_eq!(operands.lhs().ty().integer_element().bit_width(), 37);
+        assert_eq!(operands.lhs().ty().is_scalable(), scalable);
+        assert!(multiply.try_shape::<VectorShape<i32, Len<2>>>().is_none());
+        if scalable {
+            assert!(
+                multiply
+                    .try_shape::<VectorShape<Width<37>, Len<2>>>()
+                    .is_none()
+            );
+            let multiply = multiply
+                .try_shape::<VectorShape<Width<37>, ScalableLen<2>>>()
+                .expect("exact scalable shape");
+            check_product(&module, multiply)?;
+        } else {
+            assert!(
+                multiply
+                    .try_shape::<VectorShape<Width<37>, ScalableLen<2>>>()
+                    .is_none()
+            );
+            let multiply = multiply
+                .try_shape::<VectorShape<Width<37>, Len<2>>>()
+                .expect("exact fixed shape");
+            check_product(&module, multiply)?;
+        }
+    }
+    Ok(())
+}

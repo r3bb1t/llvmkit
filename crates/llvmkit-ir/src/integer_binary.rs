@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use crate::Branded;
 use crate::capability::{Capability, CapabilityOf, Mutable};
 use crate::element::VecElem;
-use crate::instr_types::{AddFlags, BinaryOpData, SubFlags};
+use crate::instr_types::{AddFlags, BinaryOpData, MulFlags, SubFlags};
 use crate::instruction::{InstructionKindData, InstructionView};
 use crate::int_width::{IntDyn, IntWidth};
 use crate::module::{ModuleBrand, ModuleId, ModuleRef};
@@ -13,7 +13,7 @@ use crate::r#type::{Type, TypeData, TypeSlot};
 use crate::value::{
     IntValue, IsValue, SealedValueSlot, Value, ValueData, ValueKindData, ValueSlot, VectorValue,
 };
-use crate::value_id::{AddId, IntValueId, SubId, VectorValueId, ViewIn};
+use crate::value_id::{AddId, IntValueId, MulId, SubId, VectorValueId, ViewIn};
 use crate::vec_len::{LenDyn, VecLen};
 
 /// The element and count markers of a vector instruction's operands and result.
@@ -253,6 +253,10 @@ pub type AddKind<'ctx, B, C = Mutable> =
 pub type SubKind<'ctx, B, C = Mutable> =
     ScalarOrVector<SubInst<'ctx, IntDyn, B, C>, SubInst<'ctx, VectorShape<IntDyn, LenDyn>, B, C>>;
 
+/// A classified multiplication with either scalar or vector integer shape.
+pub type MulKind<'ctx, B, C = Mutable> =
+    ScalarOrVector<MulInst<'ctx, IntDyn, B, C>, MulInst<'ctx, VectorShape<IntDyn, LenDyn>, B, C>>;
+
 #[derive(Branded)]
 #[branded(Debug, Clone, Copy)]
 struct BinaryView<'ctx, B: ModuleBrand, C: Capability> {
@@ -277,8 +281,9 @@ impl<'ctx, B: ModuleBrand, C: Capability> BinaryView<'ctx, B, C> {
         data: &'ctx ValueData,
     ) -> Self {
         if let ValueKindData::Instruction(instruction) = &data.kind
-            && let InstructionKindData::Add(operands) | InstructionKindData::Sub(operands) =
-                &instruction.kind
+            && let InstructionKindData::Add(operands)
+            | InstructionKindData::Sub(operands)
+            | InstructionKindData::Mul(operands) = &instruction.kind
         {
             return Self {
                 id,
@@ -287,7 +292,7 @@ impl<'ctx, B: ModuleBrand, C: Capability> BinaryView<'ctx, B, C> {
                 operands,
             };
         }
-        unreachable!("an admitted live add or sub ID retains its binary payload")
+        unreachable!("an admitted live integer arithmetic ID retains its binary payload")
     }
 }
 
@@ -390,7 +395,7 @@ macro_rules! integer_binary_handle {
                 }
             }
 
-            // Integer add/sub publication gives both inputs the result's exact
+            // Integer arithmetic publication gives both inputs the result's exact
             // type. Type-preserving edits retain it, including parser fixups.
             #[inline]
             pub(super) fn classify(id: ValueSlot, module: ModuleRef<'ctx, B, C>, ty: TypeSlot, operands: &'ctx BinaryOpData) -> Self {
@@ -422,4 +427,19 @@ integer_binary_handle!(
 integer_binary_handle!(
     /// A classified integer `sub` with an admitted operand and result shape.
     SubInst, SubKind, SubId, SubFlags
+);
+
+integer_binary_handle!(
+    /// A classified integer `mul` with an admitted operand and result shape.
+    ///
+    /// ```compile_fail,E0308
+    /// use llvmkit_ir::{AddInst, DynBrand, MulInst};
+    ///
+    /// fn inspect_product(_: MulInst<'_, i32, DynBrand>) {}
+    ///
+    /// fn inspect_sum(sum: AddInst<'_, i32, DynBrand>) {
+    ///     inspect_product(sum);
+    /// }
+    /// ```
+    MulInst, MulKind, MulId, MulFlags
 );

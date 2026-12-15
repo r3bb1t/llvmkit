@@ -83,7 +83,7 @@ fn sub_mul_shl_flags_round_trip() -> Result<(), IrError> {
     let rhs: IntValue<'_, i32, _> = m.resolve(mul_fn)?.param(1)?.try_into()?;
     let r = b.int_mul_with_flags(lhs, rhs, MulFlags::new().nuw(), "r")?;
     let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
-    if let Some(InstructionKind::Mul(s)) = inst.kind() {
+    if let Some(InstructionKind::Mul(llvmkit_ir::ScalarOrVector::Scalar(s))) = inst.kind() {
         assert!(s.has_no_unsigned_wrap());
     } else {
         panic!("expected Mul");

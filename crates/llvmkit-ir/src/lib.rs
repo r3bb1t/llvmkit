@@ -307,7 +307,7 @@ pub use instructions::{
 };
 pub use integer_binary::{
     AddKind, BinaryOperands, Emission, IntegerBinary, IntegerShape, IntegerShapeAt, IntegerValue,
-    ProducesValue, SameOperands, ScalarOrVector, SubKind, VectorShape,
+    MulKind, ProducesValue, SameOperands, ScalarOrVector, SubKind, VectorShape,
 };
 pub use intrinsic_inst::{IntrinsicInst, LifetimeIntrinsic, MemIntrinsic};
 pub use intrinsics::{
@@ -466,9 +466,9 @@ pub use value::{
 pub use value_id::{
     AddId, AllocaInstId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FcmpId,
     FloatValueId, FpPhiInstId, FreezeInstId, FunctionId, GlobalAliasId, GlobalId, GlobalIfuncId,
-    IcmpId, IntValueId, IntrinsicInstId, OtherPhiInstId, PhiInstId, PhiValueId, PointerPhiInstId,
-    PointerValueId, SubId, TypedCallInstId, TypedFunctionId, TypedVarArgsFunctionId, VaArgInstId,
-    ValueId, VectorValueId, ViewIn,
+    IcmpId, IntValueId, IntrinsicInstId, MulId, OtherPhiInstId, PhiInstId, PhiValueId,
+    PointerPhiInstId, PointerValueId, SubId, TypedCallInstId, TypedFunctionId,
+    TypedVarArgsFunctionId, VaArgInstId, ValueId, VectorValueId, ViewIn,
 };
 
 pub use analysis::alias_analysis::{AAConfiguration, AAManager, AAResults, AliasResult};

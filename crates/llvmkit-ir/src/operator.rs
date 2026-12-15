@@ -215,7 +215,7 @@ mod sealed {
 
     impl<S: crate::IntegerShape, B: ModuleBrand, C: Capability> Overflowing for AddInst<'_, S, B, C> {}
     impl<S: crate::IntegerShape, B: ModuleBrand, C: Capability> Overflowing for SubInst<'_, S, B, C> {}
-    impl<B: ModuleBrand, C: Capability> Overflowing for MulInst<'_, B, C> {}
+    impl<S: crate::IntegerShape, B: ModuleBrand, C: Capability> Overflowing for MulInst<'_, S, B, C> {}
     impl<B: ModuleBrand, C: Capability> Overflowing for ShlInst<'_, B, C> {}
     impl<B: ModuleBrand, C: Capability> Exact for UdivInst<'_, B, C> {}
     impl<B: ModuleBrand, C: Capability> Exact for SdivInst<'_, B, C> {}
@@ -249,7 +249,9 @@ impl<'ctx, S: crate::IntegerShape, B: ModuleBrand, C: Capability> OverflowingBin
     }
 }
 
-impl<'ctx, B: ModuleBrand, C: Capability> OverflowingBinaryOperator<'ctx> for MulInst<'ctx, B, C> {
+impl<'ctx, S: crate::IntegerShape, B: ModuleBrand, C: Capability> OverflowingBinaryOperator<'ctx>
+    for MulInst<'ctx, S, B, C>
+{
     #[inline]
     fn has_no_unsigned_wrap(self) -> bool {
         MulInst::has_no_unsigned_wrap(self)

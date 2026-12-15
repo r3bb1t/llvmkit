@@ -141,7 +141,7 @@ use super::value::{
 };
 use super::value_id::{
     AddId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FloatValueId, FpPhiInstId,
-    FreezeInstId, IntValueId, IntrinsicInstId, OtherPhiInstId, PhiInstId, PointerPhiInstId,
+    FreezeInstId, IntValueId, IntrinsicInstId, MulId, OtherPhiInstId, PhiInstId, PointerPhiInstId,
     PointerValueId, SubId, TypedCallInstId, VaArgInstId, ValueId, ViewIn,
 };
 use super::value_symbol_table::PreparedLocalName;
@@ -2343,6 +2343,35 @@ where
         )?;
         Ok(match outcome {
             Emission::Inserted(value) => Emission::Inserted(SubId::from_raw(
+                self.module.id(),
+                value.slot_trusting_same_module(),
+            )),
+            Emission::Reused(value) => Emission::Reused(value.id()),
+        })
+    }
+
+    /// Multiply with normal folding, retaining a typed ID if an instruction
+    /// is published. A folded value keeps its ordinary integer value ID.
+    pub fn int_mul_outcome<W, Lhs, Rhs>(
+        &self,
+        lhs: Lhs,
+        rhs: Rhs,
+    ) -> IrResult<Emission<MulId<W, B>, IntValueId<W, B>>>
+    where
+        W: IntWidth,
+        Lhs: IntoIntValue<'ctx, W, B>,
+        Rhs: IntoIntValue<'ctx, W, B>,
+    {
+        let outcome = self.int_binop_flagged_outcome(
+            BinaryOpcode::Mul,
+            lhs,
+            rhs,
+            "",
+            MulFlags::new(),
+            InstructionKindData::Mul,
+        )?;
+        Ok(match outcome {
+            Emission::Inserted(value) => Emission::Inserted(MulId::from_raw(
                 self.module.id(),
                 value.slot_trusting_same_module(),
             )),

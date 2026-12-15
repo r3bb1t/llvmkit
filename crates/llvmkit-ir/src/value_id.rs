@@ -75,7 +75,7 @@ use crate::instructions::{
     GepPointerId, OtherPhiInst, PhiInst, PointerPhiInst, TypedCallInst, VaArgInst,
 };
 use crate::int_width::{IntDyn, IntWidth, IntoIntValue, into_int_value_sealed};
-use crate::integer_binary::{AddInst, IntegerShape, IntegerShapeProjection, SubInst};
+use crate::integer_binary::{AddInst, IntegerShape, IntegerShapeProjection, MulInst, SubInst};
 use crate::intrinsic_inst::IntrinsicInst;
 use crate::marker::{Dyn, ReturnMarker};
 use crate::metadata::StoredBrand;
@@ -497,6 +497,11 @@ decl_value_id! {
 }
 
 decl_value_id! {
+    /// Persistent identity of a shape-admitted `mul` instruction.
+    MulId [S: IntegerShape => _shape]
+}
+
+decl_value_id! {
     /// An admitted `icmp` instruction identity with its operand shape.
     IcmpId [S: IntegerComparisonShape => _shape]
 }
@@ -868,6 +873,7 @@ macro_rules! shaped_instruction_id {
 
 shaped_instruction_id!(AddId, AddInst, IntegerShape, S => S);
 shaped_instruction_id!(SubId, SubInst, IntegerShape, S => S);
+shaped_instruction_id!(MulId, MulInst, IntegerShape, S => S);
 shaped_instruction_id!(IcmpId, IcmpInst, IntegerComparisonShape, S => S::Mask);
 shaped_instruction_id!(FcmpId, FcmpInst, FloatingComparisonShape, S => S::Mask);
 

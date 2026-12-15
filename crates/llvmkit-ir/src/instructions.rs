@@ -90,7 +90,7 @@ use crate::integer_binary::{InstructionSeal, ProducesValue, SameOperands, Scalar
 use crate::{BuilderError, LenDyn, PointerShape, SpaceDyn};
 
 pub use super::comparison::{Cmp, FcmpInst, IcmpInst};
-pub use crate::integer_binary::{AddInst, SubInst};
+pub use crate::integer_binary::{AddInst, MulInst, SubInst};
 
 macro_rules! decl_binop_handle {
     (
@@ -173,14 +173,6 @@ macro_rules! decl_binop_handle {
     };
 }
 
-decl_binop_handle!(
-    /// `mul` binary operator.
-    MulInst, Mul,
-    /// `nuw` flag.
-    has_no_unsigned_wrap: no_unsigned_wrap,
-    /// `nsw` flag.
-    has_no_signed_wrap: no_signed_wrap
-);
 decl_binop_handle!(
     /// `udiv` integer divide (unsigned).
     UdivInst, Udiv,

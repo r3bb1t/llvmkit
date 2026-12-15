@@ -1,5 +1,21 @@
 # M6 implementation checkpoints
 
+## Classified integer multiplication
+
+`MulInst<S>` uses the same shape projection and sealed `IntegerBinary`
+contract as addition and subtraction. It retains LLVM's no-wrap flags
+and exact scalar, fixed-vector or scalable-vector type. A `MulId<S, B>`
+resolves directly to the typed instruction after owner and liveness
+admission. `int_mul_outcome` preserves the distinction between an
+immediate instruction and a normally folded value.
+
+The `crates` tree `ed0014a2c422f60b877cb9fcfc671f7a25ed344e` passed
+10 focused IR tests, four parser tests, and a compile-fail doctest for
+passing an add to a multiply-only consumer on Rust 1.96.0. Workspace
+Clippy passed for all targets and features with `-D warnings`. LLVM
+22.1.4 verified both i37 vector shapes and their use lists. Bitcode from
+llvmkit's round-trip matched native LLVM under `llvm-diff`.
+
 ## Shared struct GEP index rules
 
 The constant constructor, instruction indexing and stored-expression

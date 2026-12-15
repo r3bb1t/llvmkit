@@ -3,10 +3,10 @@ use llvmkit_ir::{
     Linkage, Module, PatchBody, iterative_patch, run_function_pass,
 };
 
-/// llvmkit-specific persistent receipt and liveness checks. The add and sub
+/// llvmkit-specific persistent receipt and liveness checks. The arithmetic
 /// construction follows `llvm/unittests/IR/IRBuilderTest.cpp::WrapFlags`'s
 /// two integer argument shape and LLVM's `IRBuilderBase::CreateAdd` and
-/// `CreateSub` fold-or-insert behavior.
+/// `CreateSub` and `CreateMul` fold-or-insert behavior.
 #[test]
 fn arithmetic_outcomes_preserve_shape_and_admit_identity() -> IrResult<()> {
     let mut module = Module::dynamic("integer receipts")?;
@@ -29,12 +29,26 @@ fn arithmetic_outcomes_preserve_shape_and_admit_identity() -> IrResult<()> {
         builder.resolve(folded)?.as_erased(),
         i32_type.const_int(3).as_erased()
     );
+    let Emission::Reused(folded_product) = builder.int_mul_outcome(6_i32, 7_i32)? else {
+        panic!("the normal folder folds 6 * 7");
+    };
+    assert_eq!(
+        builder.resolve(folded_product)?.as_erased(),
+        i32_type.const_int(42).as_erased()
+    );
     let Emission::Inserted(add) = builder.int_add_outcome(left, right)? else {
         panic!("add of two arguments emits a new instruction");
     };
     let Emission::Inserted(sub) = builder.int_sub_outcome(left, right)? else {
         panic!("subtraction of two arguments emits a new instruction");
     };
+    let Emission::Inserted(product) = builder.int_mul_outcome(left, right)? else {
+        panic!("multiplication of two arguments emits a new instruction");
+    };
+    let multiply: llvmkit_ir::MulInst<'_, i32, DynBrand> = builder.resolve(product)?;
+    assert_eq!(multiply.lhs().id(), left.id());
+    assert_eq!(multiply.rhs().id(), right.id());
+    assert_eq!(multiply.result().id(), product.result_id());
     let observed = builder.resolve(add)?;
     let lhs: IntValue<'_, i32, _> = observed.lhs();
     assert_eq!(lhs.id(), left.id());
@@ -42,6 +56,10 @@ fn arithmetic_outcomes_preserve_shape_and_admit_identity() -> IrResult<()> {
     assert_eq!(observed.result().id(), add.result_id());
     let other = Module::dynamic("other owner")?;
     assert!(matches!(other.resolve(add), Err(IrError::ForeignValueId)));
+    assert!(matches!(
+        other.resolve(product),
+        Err(IrError::ForeignValueId)
+    ));
     builder.ret(sub.result_id())?;
     let module = module.verify()?;
     assert_eq!(module.resolve(sub)?.result().id(), sub.result_id());
@@ -50,15 +68,20 @@ fn arithmetic_outcomes_preserve_shape_and_admit_identity() -> IrResult<()> {
         move |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
             phases.edit(|editor| {
                 let add_view = editor.module().resolve(add)?.as_view();
-                let add = add_view
-                    .as_non_terminator()
-                    .expect("add is an ordinary instruction");
-                editor.erase(&add)
+                let product_view = editor.module().resolve(product)?.as_view();
+                for view in [add_view, product_view] {
+                    editor.erase(&view.as_non_terminator().expect("arithmetic instruction"))?;
+                }
+                Ok(())
             })
         },
     );
     let module = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
     assert!(matches!(module.resolve(add), Err(IrError::ErasedValueId)));
+    assert!(matches!(
+        module.resolve(product),
+        Err(IrError::ErasedValueId)
+    ));
     assert_eq!(module.resolve(sub)?.result().id(), sub.result_id());
     Ok(())
 }
