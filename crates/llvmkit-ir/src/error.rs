@@ -3034,6 +3034,9 @@ pub enum BuilderError {
     /// An operand's definition has no availability proof at this position.
     #[error("value is unavailable at this insertion position")]
     OperandUnavailable,
+    /// A protected ordinary store value cannot be a swifterror definition.
+    #[error("a swifterror value needs an address-specific store")]
+    SwiftErrorStoreValue,
     /// The requested value name and all LLVM numeric suffixes are occupied.
     #[error("no unique spelling remains for the requested value name")]
     InstructionNameExhausted,

@@ -553,7 +553,7 @@ impl<P: InsertionPlace> Positioning for InPass<P> {
 mod emission_fault_tests;
 mod position;
 pub use folder::PositionFolder;
-pub use position::{At, AvailabilityValueId, Available, IntoPositionedIntValue};
+pub use position::{At, AvailabilityValueId, Available, AvailableAddress, IntoPositionedIntValue};
 
 /// The bound for downstream helpers that use the general instruction
 /// construction surface, including derived aggregate fields.
@@ -6015,22 +6015,6 @@ where
     }
 
     // ---- Memory: alloca / load / store ----
-
-    /// `ty` as a [`SizedType`], or [`IrError::UnsizedType`] where upstream's
-    /// `getABITypeAlign` / `getPrefTypeAlign` assert `Ty->isSized()`.
-    /// `IRBuilder` fills every omitted alignment through them, and an
-    /// unsized type has no alignment to fill.
-    fn sized(&self, ty: TypeSlot) -> IrResult<SizedType<'ctx, B>> {
-        SizedType::try_from(Type::new(ty, self.mutable_ref()))
-    }
-
-    /// The DataLayout ABI alignment of a sized type, materialised so
-    /// load/store carry an explicit `align` like upstream
-    /// (`computeLoadStoreDefaultAlign` = `getABITypeAlign`). Taking a
-    /// [`SizedType`] is what makes every default-filling path check.
-    fn default_abi_align(&self, ty: SizedType<'ctx, B>) -> MaybeAlign {
-        MaybeAlign::new(self.module.data_layout().abi_type_align(ty))
-    }
 
     /// The DataLayout preferred alignment of a sized type, materialised so
     /// alloca carries an explicit `align` like upstream
@@ -11709,10 +11693,7 @@ where
         &self,
         kind: InstructionKindData,
     ) -> Result<Instruction<'ctx, Attached, B>, crate::PublicationError> {
-        let edit = self.publication_authority().begin_publication(None)?;
-        let result = self.link_instruction(&edit, self.module.context().void(), kind, None);
-        edit.complete();
-        Ok(result)
+        self.append_unnamed_value(self.module.context().void(), kind)
     }
 }
 
@@ -11731,6 +11712,18 @@ where
             Some(bb) => bb,
             None => unreachable!("a positioned builder always has an insertion block (invariant)"),
         }
+    }
+
+    /// `ty` as a [`SizedType`], or [`IrError::UnsizedType`] where upstream's
+    /// `getABITypeAlign` / `getPrefTypeAlign` assert `Ty->isSized()`.
+    fn sized(&self, ty: TypeSlot) -> IrResult<SizedType<'ctx, B>> {
+        SizedType::try_from(Type::new(ty, self.mutable_ref()))
+    }
+
+    /// Materialise the ABI alignment on loads and stores, like LLVM
+    /// `IRBuilderBase::computeLoadStoreDefaultAlign`.
+    fn default_abi_align(&self, ty: SizedType<'ctx, B>) -> MaybeAlign {
+        MaybeAlign::new(self.module.data_layout().abi_type_align(ty))
     }
 
     fn append_checked_integer<W: IntWidth>(
@@ -11763,27 +11756,35 @@ where
         kind: impl IntoInstructionKind,
         requested: &str,
     ) -> Result<Instruction<'ctx, Attached, B>, crate::NamedPublicationError> {
-        let writer = S::writer_revision(&self.publication);
-        let insert = |edit: &crate::module::PendingSemanticEdit<'_>, name| {
-            self.link_instruction(edit, ty, kind.into_kind(edit), name)
-        };
-        if !requested.is_empty()
-            && let Some(parent) = self.positioned_block().parent_id()
-        {
+        if requested.is_empty() {
+            return self.append_unnamed_value(ty, kind).map_err(Into::into);
+        }
+        if let Some(parent) = self.positioned_block().parent_id() {
             let function =
                 FunctionValue::<Dyn, B>::from_parts_unchecked(parent, self.mutable_ref());
             return function.data().symbol_table.insert_local_name(
                 self.publication_authority(),
-                writer,
+                S::writer_revision(&self.publication),
                 requested,
                 |edit, name| {
-                    let instruction = insert(edit, Some(name));
+                    let instruction =
+                        self.link_instruction(edit, ty, kind.into_kind(edit), Some(name));
                     Ok((instruction.slot_trusting_same_module(), instruction))
                 },
             );
         }
-        let edit = self.publication_authority().begin_publication(writer)?;
-        let instruction = insert(&edit, None);
+        self.append_unnamed_value(ty, kind).map_err(Into::into)
+    }
+
+    fn append_unnamed_value(
+        &self,
+        ty: TypeSlot,
+        kind: impl IntoInstructionKind,
+    ) -> Result<Instruction<'ctx, Attached, B>, crate::PublicationError> {
+        let edit = self
+            .publication_authority()
+            .begin_publication(S::writer_revision(&self.publication))?;
+        let instruction = self.link_instruction(&edit, ty, kind.into_kind(&edit), None);
         edit.complete();
         Ok(instruction)
     }

@@ -6,8 +6,8 @@
 //! is not an accurate print-form anchor).
 
 use llvmkit_ir::{
-    Analyses, BodyEditor, DynBrand, FunctionView, GepNoWrapFlags, IrBuilder, IrError, IrResult,
-    IrStruct, Linkage, Module, inspect_then_patch, module_new, run_function_pass,
+    Analyses, BodyEditor, BuilderError, DynBrand, FunctionView, GepNoWrapFlags, IrBuilder, IrError,
+    IrResult, IrStruct, Linkage, Module, Ptr, inspect_then_patch, module_new, run_function_pass,
 };
 
 #[derive(IrStruct)]
@@ -153,6 +153,83 @@ fn unnamed_record_construction_retains_the_address_schema_across_a_rust_loop() -
     let module = module.verify()?;
     assert_eq!(module.resolve(offset)?.access_type().to_string(), "i64");
     Ok(())
+}
+
+/// llvmkit-specific. An admitted address and a freshly emitted load carry
+/// layout, owner and point evidence through ordinary Rust control flow.
+#[test]
+fn protected_record_load_and_store_reuse_address_and_value_admission() -> IrResult<()> {
+    let mut module = Module::dynamic("protected-record")?;
+    let foreign = Module::dynamic("other")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let f = layout
+        .globals()
+        .add_typed_function::<i64, (), _>("f", Linkage::External)?;
+    let f = ir.resolve(f)?;
+    let entry = f.append_basic_block(&mut layout, "entry")?;
+    let mut b = f.builder(&mut layout).try_position_at_end(entry)?;
+    let record = b.typed_alloca::<CpuState, _>("")?;
+    let field = b.field_gep(record, CpuStateFields::PC, "")?;
+    b.typed_store(4i64, field)?;
+    let initial = b.insert_block().instruction_count()?;
+    let id = b.with_position(|emit| {
+        let address = emit.admit_memory_address(field.id())?;
+        let old = emit.load(address)?;
+        assert!(matches!(
+            foreign.resolve(old.id()),
+            Err(IrError::ForeignValueId)
+        ));
+        for _ in 0..3 {
+            emit.store(old, address)?;
+        }
+        assert_eq!(address.id(), field.id());
+        Ok(old.id())
+    })?;
+    assert_eq!(b.insert_block().instruction_count()?, initial + 4);
+    b.with_position(|emit| {
+        let address = emit.admit_memory_address(field.id())?;
+        let value = emit.available_value(id)?;
+        emit.store(value, address)?;
+        Ok(())
+    })?;
+    let result = ir.resolve(id)?.erase_nominal();
+    b.ret(result)?;
+    module.verify_borrowed()
+}
+
+/// llvmkit-specific. LLVM's swifterror store rule depends on the address,
+/// so an independent swifterror value cannot grant an ordinary store proof.
+#[test]
+fn protected_store_refuses_a_swifterror_value_at_admission() -> IrResult<()> {
+    let mut module = Module::dynamic("swifterror-store")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let f = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir.resolve(f)?.append_basic_block(&mut layout, "entry")?;
+    let mut b = IrBuilder::at_end(&mut layout, entry)?;
+    let addr = b.typed_alloca::<Ptr<0>, _>("")?;
+    let swift = b
+        .alloca_builder(ir.ptr_type_in::<0>())
+        .swifterror()
+        .build()?;
+    let swift = b.resolve(swift)?;
+    let value = addr.interpret_value(swift.as_erased())?.id();
+    let before = b.insert_block().instruction_count()?;
+    b.with_position(|emit| {
+        assert!(matches!(
+            emit.available_value(value),
+            Err(IrError::Builder(BuilderError::SwiftErrorStoreValue))
+        ));
+        Ok(())
+    })?;
+    assert_eq!(b.insert_block().instruction_count()?, before);
+    // The address-specific case remains possible through ordinary construction.
+    b.store(swift, swift)?;
+    b.ret_void()?;
+    module.verify_borrowed()
 }
 
 /// llvmkit-specific. IRBuilderBase::CreateAlloca takes an existing type.

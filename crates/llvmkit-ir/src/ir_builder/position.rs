@@ -7,10 +7,14 @@ use super::{
     ModuleRef, OrdinaryPosition, Positioning, ReadOnly, ReturnMarker, TypeSlotAccess, Value,
     ValueKindData, ValueSlotAccess, ViewIn, state_sealed,
 };
-use crate::instr_types::Opcode;
+use crate::instr_types::{LoadInstData, Opcode, StoreInstData};
+use crate::instruction::InstructionKindData;
+use crate::support::alignment::MaybeAlign;
+use crate::support::atomic_ordering::AtomicOrdering;
 use crate::{
-    AddrSpace, Capability, DominatorTree, FloatKind, FloatValueId, InstructionView, IsValue,
-    PointerValueId,
+    AddrSpace, Branded, Capability, DominatorTree, FloatKind, FloatValueId, InstructionView,
+    IrField, PointerValueId, PublicationError, StaticAccessValue, StaticAccessValueId, SyncScope,
+    TypedPointerValueId, ValueId,
 };
 use core::marker::PhantomData;
 use std::collections::HashSet;
@@ -30,10 +34,35 @@ pub struct Available<'point, K> {
     point: Invariant<'point>,
 }
 
-impl<K> Available<'_, K> {
+impl<'point, K> Available<'point, K> {
     /// Keep the typed ID without retaining its position proof.
     pub fn id(self) -> K {
         self.id
+    }
+
+    /// Project the same identity in a different representation.
+    fn project<J>(self, project: impl FnOnce(K) -> J) -> Available<'point, J> {
+        Available {
+            id: project(self.id),
+            point: self.point,
+        }
+    }
+}
+
+/// A live scalar address available at a protected point and admitted for
+/// ordinary loads and stores with the default ABI alignment.
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy)]
+pub struct AvailableAddress<'point, T: IrField, A: AddrSpace, B: ModuleBrand> {
+    address: Available<'point, TypedPointerValueId<T, A, B>>,
+    align: MaybeAlign,
+}
+
+impl<T: IrField, A: AddrSpace, B: ModuleBrand> AvailableAddress<'_, T, A, B> {
+    /// Keep the schema and address identity. A new point needs fresh
+    /// availability and access admission.
+    pub fn id(self) -> TypedPointerValueId<T, A, B> {
+        self.address.id()
     }
 }
 
@@ -79,20 +108,35 @@ mod operand {
 }
 
 mod available_id {
-    pub trait Sealed {}
+    use super::{CrateOnly, IrResult, ModuleBrand, ModuleRef, ReadOnly, Value, ViewIn};
+
+    pub trait Sealed<'context, B: ModuleBrand>: ViewIn<'context, B> {
+        fn read(
+            self,
+            owner: ModuleRef<'context, B, ReadOnly>,
+            token: CrateOnly,
+        ) -> IrResult<Value<'context, B, ReadOnly>>;
+    }
 }
 
 /// A typed SSA value ID supported by a protected insertion position.
 #[doc(hidden)]
-pub trait AvailabilityValueId<'context, B: ModuleBrand>:
-    ViewIn<'context, B, View<ReadOnly>: IsValue<'context, B, Capability = ReadOnly>>
-    + available_id::Sealed
-{
-}
+pub trait AvailabilityValueId<'context, B: ModuleBrand>: available_id::Sealed<'context, B> {}
 
 macro_rules! available_ids {
     ($($id:ident<$marker:ident: $bound:ident>),+ $(,)?) => {$(
-        impl<$marker: $bound, B: ModuleBrand> available_id::Sealed for $id<$marker, B> {}
+        impl<'context, $marker: $bound, B: ModuleBrand> available_id::Sealed<'context, B>
+            for $id<$marker, B>
+        {
+            fn read(
+                self,
+                owner: ModuleRef<'context, B, ReadOnly>,
+                _: CrateOnly,
+            ) -> IrResult<Value<'context, B, ReadOnly>> {
+                self.resolve_checked(owner).map(|view| view.as_erased())
+            }
+        }
+
         impl<'context, $marker: $bound, B: ModuleBrand> AvailabilityValueId<'context, B>
             for $id<$marker, B> {}
     )+};
@@ -102,6 +146,27 @@ available_ids! {
     IntValueId<W: IntWidth>,
     FloatValueId<K: FloatKind>,
     PointerValueId<A: AddrSpace>,
+}
+
+impl<'context, T: IrField, B: ModuleBrand> available_id::Sealed<'context, B>
+    for StaticAccessValueId<T, B>
+{
+    fn read(
+        self,
+        owner: ModuleRef<'context, B, ReadOnly>,
+        _: CrateOnly,
+    ) -> IrResult<Value<'context, B, ReadOnly>> {
+        let value = self.resolve_checked(owner)?.as_erased();
+        if value.is_swift_error() {
+            return Err(BuilderError::SwiftErrorStoreValue.into());
+        }
+        Ok(value)
+    }
+}
+
+impl<'context, T: IrField, B: ModuleBrand> AvailabilityValueId<'context, B>
+    for StaticAccessValueId<T, B>
+{
 }
 
 /// An integer operand understood by this builder state. Ordinary typed
@@ -369,15 +434,87 @@ where
     S: Positioning,
     R: ReturnMarker,
 {
-    /// Resolve a typed integer, floating-point, or pointer ID that is
-    /// available at this position. Constants, globals, parameters of the
-    /// current function, and preceding definitions in the block are supported.
+    /// Admit a typed SSA value ID at this position. Constants, globals,
+    /// parameters of the current function, and preceding definitions in
+    /// the block are supported. Static access values also qualify as stored
+    /// operands for any like-schema address. This admission refuses the
+    /// special `swifterror` address relationship.
     pub fn available_value<K>(&self, id: K) -> IrResult<Available<'point, K>>
     where
         K: AvailabilityValueId<'context, B>,
     {
-        let value = id.resolve_checked(self.mutable_ref().read_only())?;
-        self.require_available(value.as_erased())?;
+        let value = id.read(self.mutable_ref().read_only(), CrateOnly(()))?;
+        self.require_available(value)?;
         Ok(At::<'point, S>::output(id, CrateOnly(())))
+    }
+
+    /// Admit a live scalar address and its load/store layout at this point.
+    /// Owner, liveness, availability and default alignment are checked here.
+    pub fn admit_memory_address<T: IrField, A: AddrSpace>(
+        &self,
+        id: TypedPointerValueId<T, A, B>,
+    ) -> IrResult<AvailableAddress<'point, T, A, B>> {
+        let address = id.resolve_checked(self.mutable_ref().read_only())?;
+        self.require_available(address.as_erased())?;
+        let layout = self.sized(address.access_type().slot_trusting_same_module())?;
+        Ok(AvailableAddress {
+            address: At::<'point, S>::output(id, CrateOnly(())),
+            align: self.default_abi_align(layout),
+        })
+    }
+
+    /// Publish an unnamed load from an admitted scalar address.
+    /// The result is available immediately and retains the access schema.
+    pub fn load<T: IrField, A: AddrSpace>(
+        &self,
+        address: AvailableAddress<'point, T, A, B>,
+    ) -> Result<Available<'point, StaticAccessValueId<T, B>>, PublicationError> {
+        let ty = TypedPointerValueId::access_slot_of_available(address.address, self);
+        let ptr = ValueId::slot_of_available(
+            address
+                .address
+                .project(|id| id.as_pointer_id().erase_shape()),
+            self,
+        );
+        let data = LoadInstData::new(
+            ty,
+            ptr,
+            address.align,
+            false,
+            AtomicOrdering::NotAtomic,
+            SyncScope::System,
+        );
+        let load = self.append_unnamed_value(ty, InstructionKindData::Load(data))?;
+        let value = StaticAccessValue::new_admitted(load.to_erased());
+        Ok(At::<'point, S>::output(value.id(), CrateOnly(())))
+    }
+
+    /// Publish a store from a value already admitted under this address's
+    /// schema and available at this point.
+    pub fn store<T: IrField, A: AddrSpace>(
+        &self,
+        value: Available<'point, StaticAccessValueId<T, B>>,
+        address: AvailableAddress<'point, T, A, B>,
+    ) -> Result<(), PublicationError> {
+        let ptr = ValueId::slot_of_available(
+            address
+                .address
+                .project(|id| id.as_pointer_id().erase_shape()),
+            self,
+        );
+        let value = ValueId::slot_of_available(value.project(StaticAccessValueId::as_erased), self);
+        let data = StoreInstData::new(
+            value,
+            ptr,
+            address.align,
+            false,
+            AtomicOrdering::NotAtomic,
+            SyncScope::System,
+        );
+        self.append_unnamed_value(
+            self.module.context().void(),
+            InstructionKindData::Store(data),
+        )?;
+        Ok(())
     }
 }

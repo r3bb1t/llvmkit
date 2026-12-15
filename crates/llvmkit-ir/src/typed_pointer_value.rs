@@ -134,6 +134,20 @@ pub struct TypedPointerValueId<T: IrField, A: AddrSpace, B: ModuleBrand> {
 }
 
 impl<T: IrField, A: AddrSpace, B: ModuleBrand> TypedPointerValueId<T, A, B> {
+    /// The caller holds this address's availability at the receiving point.
+    #[inline]
+    pub(crate) fn access_slot_of_available<'ctx, 'point, F, S, R>(
+        proof: crate::Available<'point, Self>,
+        _: &crate::IrBuilder<'_, 'ctx, B, F, crate::ir_builder::At<'point, S>, R>,
+    ) -> TypeSlot
+    where
+        F: crate::IrBuilderFolder<'ctx, B>,
+        S: crate::Positioning,
+        R: crate::ReturnMarker,
+    {
+        proof.id().access
+    }
+
     /// Widen the schema marker and record the declaration with the type.
     #[inline]
     pub fn widen_schema(self) -> DynamicPointerValueId<A, B> {

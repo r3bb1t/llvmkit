@@ -1,5 +1,43 @@
 # M6 implementation checkpoints
 
+## Protected unnamed loads and stores
+
+A protected writer admits an address's live identity, exact access type,
+availability and default alignment once. Loads publish immediately and
+return an available schema-bearing value. Stores use its evidence directly.
+
+```rust,ignore
+let load_id = builder.with_position(|emit| {
+    let address = emit.admit_memory_address(offset_id)?;
+    let value = emit.load(address)?;
+    for _ in 0..steps {
+        emit.store(value, address)?;
+    }
+    Ok(value.id())
+})?;
+```
+
+Each unnamed emission returns `PublicationError` for the real remaining
+effects. A new edit revision may be unavailable, an earlier write may be
+interrupted, or assembly printing can prevent mutation. First-write revision
+accounting still arms a fresh interruption guard for each emission. Address
+and value proofs stay inside the callback, while the returned ID retains
+the schema for fresh owner and liveness admission.
+
+Independent stored-value admission refuses `swifterror`, whose store
+legality depends on the specific destination. The ordinary builder retains
+LLVM's legal same-value address case. Protected admission currently covers
+arguments, globals, constants and preceding local definitions. A definition
+in another block still needs a dominance-backed admission path.
+
+The `crates` tree `ecd2ece9dae0a57f56ac0531bbb6750eec6e2757` passed
+24 focused runtime tests and all four compiler suites. The runtime
+tests include a caught unwind during the protected store and refusal
+to continue through the same writer. The compiler tests reject escape
+of the protected address and its availability proof. LLVM 22.1.4
+assembled and verified the protected Record loop and its use lists.
+Workspace Clippy passed with all targets, all features and `-D warnings`.
+
 ## Memory verifier eligibility
 
 The verifier enforces LLVM 22.1.4's scalar allocation count and scalar

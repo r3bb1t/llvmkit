@@ -317,8 +317,8 @@ pub use ir_builder::constant_folder::ConstantFolder;
 pub use ir_builder::folder::{FoldWriter, IrBuilderFolder, TrustedFolder};
 pub use ir_builder::no_folder::NoFolder;
 pub use ir_builder::{
-    AllocaBuilder, Available, BuilderPositionState, CallBuilder, CallSiteConfig, InPass,
-    InsertPoint, InsertionPlace, IrBuilder, LoadBuilder, OrdinaryPosition, PastAllocas,
+    AllocaBuilder, Available, AvailableAddress, BuilderPositionState, CallBuilder, CallSiteConfig,
+    InPass, InsertPoint, InsertionPlace, IrBuilder, LoadBuilder, OrdinaryPosition, PastAllocas,
     PositionedAtEnd, PositionedBefore, Positioning, Repositionable, SelectArm, SelectNarrow,
     StoreBuilder, Terminating, Unpositioned,
 };

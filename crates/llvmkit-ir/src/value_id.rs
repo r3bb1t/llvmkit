@@ -206,6 +206,20 @@ fn slot_admitted_by(tag: ModuleId, slot: ValueSlot, owner: ModuleId) -> Option<V
 }
 
 impl<B: ModuleBrand> ValueId<B> {
+    /// The caller holds availability at this builder's protected position.
+    #[inline]
+    pub(crate) fn slot_of_available<'ctx, 'point, F, S, R>(
+        proof: crate::Available<'point, Self>,
+        _: &crate::IrBuilder<'_, 'ctx, B, F, crate::ir_builder::At<'point, S>, R>,
+    ) -> ValueSlot
+    where
+        F: crate::IrBuilderFolder<'ctx, B>,
+        S: crate::Positioning,
+        R: ReturnMarker,
+    {
+        proof.id().slot
+    }
+
     /// The checked door: check owner and liveness before taking the slot. The id-currency twin of
     /// [`ValueSlotAccess::slot_in`](crate::value::ValueSlotAccess::slot_in) on
     /// the handles.
@@ -596,6 +610,13 @@ impl_as_dyn_for_id!(
     FunctionId[R: ReturnMarker => Dyn]("FunctionValue::as_dyn"),
     CallInstId[R: ReturnMarker => Dyn]("CallInst::as_dyn"),
 );
+
+impl<A: AddrSpace, B: ModuleBrand> PointerValueId<A, B> {
+    #[inline]
+    pub(crate) fn erase_shape(self) -> ValueId<B> {
+        ValueId::from_raw(self.tag, self.slot)
+    }
+}
 
 impl<Ret: FunctionReturn, B: ModuleBrand> TypedCallInstId<Ret, B> {
     /// Drop the return *schema*, yielding the marker-erased

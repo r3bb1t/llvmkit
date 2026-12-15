@@ -234,6 +234,45 @@ fn catch_partial_insertion<T>(id: ModuleId, insert: impl FnOnce() -> T) {
     assert!(interrupted.is_err() && hook_ran);
 }
 
+/// llvmkit-specific. An available address and value survive earlier writes
+/// but cannot authorize publication after a caught interruption.
+#[test]
+fn caught_unwind_refuses_protected_load_and_store_retries() -> IrResult<()> {
+    let mut module = Module::dynamic("caught-in-memory-position")?;
+    let id = module.id();
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let f = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir.resolve(f)?.append_basic_block(&mut layout, "entry")?;
+    let mut b = IrBuilder::at_end(&mut layout, entry)?;
+    let address = b.typed_alloca::<i64, _>("")?.id();
+    let result = b.with_position(|emit| {
+        let address = emit.admit_memory_address(address)?;
+        let value = emit.load(address)?;
+        let before = emit.positioned_block().instruction_count()?;
+        emit.store(value, address)?;
+        assert_eq!(emit.positioned_block().instruction_count()?, before + 1);
+        catch_partial_insertion(id, || emit.store(value, address));
+        assert!(matches!(
+            emit.load(address),
+            Err(crate::PublicationError::Interrupted)
+        ));
+        assert_eq!(
+            emit.store(value, address),
+            Err(crate::PublicationError::Interrupted)
+        );
+        Ok(())
+    });
+    assert!(matches!(result, Err(IrError::MutationInterrupted)));
+    assert!(matches!(
+        module.verify_borrowed(),
+        Err(IrError::MutationInterrupted)
+    ));
+    Ok(())
+}
+
 /// llvmkit-specific. A caller's field conversion may catch a partial
 /// insertion before IRBuilderBase::CreateInsertValue reaches its folder.
 #[test]

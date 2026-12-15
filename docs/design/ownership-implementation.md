@@ -1313,6 +1313,11 @@ and scalar access schemas. The checks below describe the full milestone.
 - [ ] Complete trusted literal construction for external field kinds,
   operation eligibility and shared GEP admission. Preserve schema effects
   through scalar and vector indexing.
+- [x] Admit scalar load/store addresses at a protected point. Retain
+  schema and availability through immediate unnamed loads and compatible
+  stores. Check exhaustion and interruption on the shared publication
+  path. Compiler coverage rejects proof escape, and the caught-unwind test
+  rejects another load or store through the same writer.
 - [ ] Use ordinary admitted methods first. Finalize each signature from the
   M5 audit. Keep narrow errors for any remaining effect, including opt-in
   naming and fallible folders. Defer emit_sequence!. Exercise this **target**

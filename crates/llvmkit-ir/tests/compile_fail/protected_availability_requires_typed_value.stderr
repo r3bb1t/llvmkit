@@ -23,6 +23,10 @@ help: the following other types implement trait `llvmkit_ir::ir_builder::Availab
    | |     PointerValueId<A: AddrSpace>,
    | | }
    | |_- in this macro invocation
+...
+   | / impl<'context, T: IrField, B: ModuleBrand> AvailabilityValueId<'context, B>
+   | |     for StaticAccessValueId<T, B>
+   | |_________________________________^ `StaticAccessValueId<T, B>`
 note: required by a bound in `ir_builder::position::<impl IrBuilder<'_, 'context, B, F, llvmkit_ir::ir_builder::At<'point, S>, R>>::available_value`
   --> src/ir_builder/position.rs
    |

@@ -1,7 +1,7 @@
 error: lifetime may not live long enough
-  --> tests/compile_fail/available_cannot_escape.rs:10:38
+  --> tests/compile_fail/available_cannot_escape.rs:11:38
    |
-10 |     builder.with_position(|position| position.available_value(id))
+11 |     builder.with_position(|position| position.available_value(id))
    |                            --------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ returning this value requires that `'1` must outlive `'2`
    |                            |       |
    |                            |       return type of closure is Result<Available<'2, IntValueId<i32, DynBrand>>, IrError>
@@ -12,15 +12,42 @@ error: lifetime may not live long enough
    = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
 
 error: lifetime may not live long enough
-  --> tests/compile_fail/available_cannot_escape.rs:10:38
+  --> tests/compile_fail/available_cannot_escape.rs:11:38
    |
- 6 | fn escape<'context>(
+ 7 | fn escape<'context>(
    |           -------- lifetime `'context` defined here
 ...
-10 |     builder.with_position(|position| position.available_value(id))
+11 |     builder.with_position(|position| position.available_value(id))
    |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ returning this value requires that `'context` must outlive `'static`
    |
 help: consider adding 'move' keyword before the nested closure
    |
-10 |     builder.with_position(move |position| position.available_value(id))
+11 |     builder.with_position(move |position| position.available_value(id))
+   |                           ++++
+
+error: lifetime may not live long enough
+  --> tests/compile_fail/available_cannot_escape.rs:18:38
+   |
+18 |     builder.with_position(|position| position.admit_memory_address(id))
+   |                            --------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ returning this value requires that `'1` must outlive `'2`
+   |                            |       |
+   |                            |       return type of closure is Result<AvailableAddress<'2, i32, SpaceDyn, DynBrand>, IrError>
+   |                            has type `&mut IrBuilder<'_, '_, DynBrand, llvmkit_ir::ir_builder::PositionFolder<'_, ConstantFolder>, llvmkit_ir::ir_builder::At<'1, PositionedAtEnd>, Dyn>`
+   |
+   = note: requirement occurs because of the type `AvailableAddress<'_, i32, SpaceDyn, DynBrand>`, which makes the generic argument `'_` invariant
+   = note: the struct `AvailableAddress<'point, T, A, B>` is invariant over the parameter `'point`
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: lifetime may not live long enough
+  --> tests/compile_fail/available_cannot_escape.rs:18:38
+   |
+14 | fn escape_address<'context>(
+   |                   -------- lifetime `'context` defined here
+...
+18 |     builder.with_position(|position| position.admit_memory_address(id))
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ returning this value requires that `'context` must outlive `'static`
+   |
+help: consider adding 'move' keyword before the nested closure
+   |
+18 |     builder.with_position(move |position| position.admit_memory_address(id))
    |                           ++++
