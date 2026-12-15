@@ -50,6 +50,10 @@ callers on the current checkout when starting each migration.
 
 ## Classification and mathematical relationships
 
+The [classified instruction operand decision](classified-instruction-operands.md)
+records the removal of `User`, the boundary against indirect operand access,
+and the downstream APIs implemented at `7c7a0da0`.
+
 An `InstructionView` and an owned `Instruction` may expose identity, opcode
 and placement. They have no operand getters. Classify through the existing
 closed hierarchy into an instruction or terminator kind. A concrete handle
