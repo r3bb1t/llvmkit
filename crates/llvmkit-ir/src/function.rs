@@ -36,7 +36,10 @@ use super::AttrIndex;
 use super::DebugLoc;
 use super::addr_space::AddressSpace;
 use super::argument::Argument;
-use super::attributes::{AttrKind, Attribute, AttributeStorage, AttributeStored, StrBoolAttrKind};
+use super::attributes::{
+    AttrKind, Attribute, AttributeStorage, AttributeStored, ParameterAttributeFlag,
+    ReturnAttributeFlag, StrBoolAttrKind,
+};
 use super::basic_block::{BasicBlock, BasicBlockData};
 use super::block_params::BlockParamsDyn;
 use super::block_state::{BlockTerminationState, Terminated, Unterminated};
@@ -1815,7 +1818,7 @@ impl<'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> IntoCallee<'ctx, R, B> for Fu
 ///     .calling_conv(CallingConv::FAST)
 ///     .unnamed_addr(UnnamedAddr::Local)
 ///     .param_name(0, "x")
-///     .return_attribute(AttrKind::NoUndef)
+///     .return_attribute(ReturnAttributeFlag::NO_UNDEF)
 ///     .build()?;
 /// ```
 #[derive(Branded)]
@@ -2004,12 +2007,16 @@ impl<'edit, 'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionBuilder<'edit,
         self
     }
 
+    /// Add a raw attribute and attachment index. Publication admits the
+    /// owner of any type payload and checks parameter indices.
     #[must_use]
     pub fn attribute(mut self, index: AttrIndex, attr: Attribute<'ctx, B>) -> Self {
         self.attributes.add(index, attr);
         self
     }
 
+    /// Replace the raw attribute list. Publication admits type owners and
+    /// parameter indices in this list.
     #[must_use]
     pub fn attribute_storage(mut self, attributes: AttributeStorage) -> Self {
         self.attributes = attributes;
@@ -2024,22 +2031,31 @@ impl<'edit, 'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionBuilder<'edit,
         self
     }
 
-    /// Convenience: add an enum-flavored attribute on the function's
-    /// return slot. Mirrors `Function::addRetAttr(AttrKind)`.
+    /// Attach a payload-free flag to the function's return slot.
+    ///
+    /// ```compile_fail,E0308
+    /// use llvmkit_ir::{AttrKind, FunctionBuilder, ModuleBrand};
+    /// fn wrong_site<B: ModuleBrand>(builder: FunctionBuilder<'_, '_, i32, B>) {
+    ///     let _ = builder.return_attribute(AttrKind::NoInline);
+    /// }
+    /// ```
     #[must_use]
-    pub fn return_attribute(self, kind: AttrKind) -> Self {
-        let attr = crate::Attribute::enum_attr(kind)
-            .unwrap_or_else(|| unreachable!("return_attribute called with non-enum kind"));
-        self.attribute(AttrIndex::Return, attr)
+    pub fn return_attribute(self, flag: ReturnAttributeFlag) -> Self {
+        self.attribute(AttrIndex::Return, Attribute::Enum(flag.kind()))
     }
 
-    /// Convenience: add an enum-flavored attribute on parameter
-    /// `slot`. Mirrors `Function::addParamAttr(slot, AttrKind)`.
+    /// Attach a payload-free flag to the parameter at `slot`.
+    /// The parameter index is admitted at [`build`](Self::build).
+    ///
+    /// ```compile_fail,E0308
+    /// use llvmkit_ir::{AttrKind, FunctionBuilder, ModuleBrand};
+    /// fn missing_payload<B: ModuleBrand>(builder: FunctionBuilder<'_, '_, i32, B>) {
+    ///     let _ = builder.param_attribute(0, AttrKind::ByVal);
+    /// }
+    /// ```
     #[must_use]
-    pub fn param_attribute(self, slot: u32, kind: AttrKind) -> Self {
-        let attr = crate::Attribute::enum_attr(kind)
-            .unwrap_or_else(|| unreachable!("param_attribute called with non-enum kind"));
-        self.attribute(AttrIndex::Param(slot), attr)
+    pub fn param_attribute(self, slot: u32, flag: ParameterAttributeFlag) -> Self {
+        self.attribute(AttrIndex::Param(slot), Attribute::Enum(flag.kind()))
     }
 
     /// Bind a textual name to parameter `slot`. The name is applied
@@ -2065,7 +2081,9 @@ impl<'edit, 'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionBuilder<'edit,
     /// return type does not match the chosen [`ReturnMarker`], and
     /// [`IrError::ForeignType`], [`IrError::ForeignValueId`] or
     /// [`IrError::ForeignComdat`] if the signature, an attribute type, a
-    /// constant or the comdat belongs to a different module. A refusal
+    /// constant or the comdat belongs to a different module.
+    /// [`IrError::ArgumentIndexOutOfRange`] reports an attribute or name
+    /// targeting a parameter the signature does not declare. A refusal
     /// creates no function.
     pub fn build(self) -> IrResult<FunctionId<R, B>> {
         // Boundary: the caller's signature, attributes, constants and comdat, parked by
@@ -2076,6 +2094,8 @@ impl<'edit, 'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionBuilder<'edit,
         let owner = module.id();
         let signature = self.signature.admitted_at(module)?;
         self.attributes.require_owner(owner)?;
+        let parameter_count = signature.params().len();
+        self.attributes.require_parameter_indices(parameter_count)?;
         let prefix_data = self
             .prefix_data
             .map(|c| c.as_erased().id().slot_in(module))
@@ -2092,7 +2112,7 @@ impl<'edit, 'ctx, R: ReturnMarker, B: ModuleBrand + 'ctx> FunctionBuilder<'edit,
             .comdat
             .map(|comdat| comdat.name_in(owner).map(str::to_owned))
             .transpose()?;
-        let names = ParameterNames::prepare(signature.params().len(), self.param_names)?;
+        let names = ParameterNames::prepare(parameter_count, self.param_names)?;
         let (f, edit) =
             self.globals
                 .add_function_checked::<R>(&self.name, signature, self.linkage)?;

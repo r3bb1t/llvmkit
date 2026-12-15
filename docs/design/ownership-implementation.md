@@ -1362,6 +1362,8 @@ and scalar access schemas. The checks below describe the full milestone.
 - [x] Encode fence and compare-exchange ordering domains in construction,
   storage and observation. Retain the independent LLVM success and failure
   constraints and the parser's diagnostics.
+- [x] Use site-specific payload-free function builder flags. Admit occupied
+  parameter slots before publication, including general attribute lists.
 - [ ] Cover semantic attributes, remaining atomic domains and result shapes, bit and
   byte quantities, callable ABI and musttail protocol, tuple limits, precise
   analysis preservation and recoverable pipelines.

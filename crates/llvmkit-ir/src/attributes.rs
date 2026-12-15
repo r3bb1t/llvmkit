@@ -12,10 +12,11 @@
 //!   (drawn from `Attributes.td`). Exhaustive, like every public enum here:
 //!   an LLVM bump that adds a kind is a breaking change that fails to compile
 //!   in every un-updated `match` rather than slipping through a wildcard.
-//! - [`Attribute`] - sum type where each variant carries the payload its
-//!   kind requires. `Attribute::Int` only ever carries an integer kind,
-//!   `Attribute::Type` only ever carries a type kind, etc. Wrong-shape
-//!   construction is caught by the constructor functions.
+//! - [`Attribute`] - sum type of LLVM payload categories. The checked
+//!   constructors reject mismatched kind/payload pairs. Direct construction
+//!   of the public `Enum`, `Int` and `Type` variants bypasses those checks.
+//! - [`ReturnAttributeFlag`] and [`ParameterAttributeFlag`] - payload-free
+//!   kinds admitted for the indicated function attachment.
 //! - [`AttributeSet`] / [`AttributeList`] - keyed by [`AttrIndex`]. The
 //!   list maps function / return / per-parameter slots to attribute
 //!   sets.
@@ -736,6 +737,7 @@ impl AttrKind {
             && !self.is_memory_kind()
             && !self.is_fp_class_kind()
             && !self.is_range_list_kind()
+            && !matches!(self, Self::Captures)
     }
 }
 
@@ -745,6 +747,120 @@ impl fmt::Display for AttrKind {
         f.write_str(self.name())
     }
 }
+
+/// Refusal when admitting a dynamically selected flag for a function
+/// parameter or return value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum AttributeFlagError {
+    /// The kind requires a semantic payload.
+    #[error("attribute {0} requires a payload")]
+    RequiresPayload(AttrKind),
+    /// The flag is unavailable at the selected attachment.
+    #[error("attribute {kind} does not apply to function {attachment}")]
+    WrongAttachment {
+        kind: AttrKind,
+        attachment: &'static str,
+    },
+}
+
+macro_rules! value_attribute_flags {
+    (
+        $(#[$doc:meta])* $flag:ident, $legal_at_site:ident, $attachment:literal,
+        [$($constant:ident => $kind:ident),+ $(,)?]
+    ) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub struct $flag(AttrKind);
+
+        impl $flag {
+            $(
+                #[doc = concat!("The [`AttrKind::", stringify!($kind), "`] flag.")]
+                pub const $constant: Self = Self(AttrKind::$kind);
+            )+
+
+            /// The underlying LLVM attribute kind.
+            #[inline]
+            pub const fn kind(self) -> AttrKind {
+                self.0
+            }
+        }
+
+        // The names for statically selected flags must agree with the
+        // existing LLVM payload and position tables.
+        const _: () = {
+            $(
+                assert!(AttrKind::$kind.is_enum_kind());
+                assert!(AttrKind::$kind.$legal_at_site());
+            )+
+        };
+
+        impl TryFrom<AttrKind> for $flag {
+            type Error = AttributeFlagError;
+
+            fn try_from(kind: AttrKind) -> Result<Self, Self::Error> {
+                if !kind.is_enum_kind() {
+                    return Err(AttributeFlagError::RequiresPayload(kind));
+                }
+                if !kind.$legal_at_site() {
+                    return Err(AttributeFlagError::WrongAttachment {
+                        kind,
+                        attachment: $attachment,
+                    });
+                }
+                Ok(Self(kind))
+            }
+        }
+    };
+}
+
+value_attribute_flags!(
+    /// Payload-free attribute allowed on a function's return slot.
+    ///
+    /// This establishes the attachment category. Type-specific conditions
+    /// and whether the function fulfills the attribute's promise are separate.
+    ReturnAttributeFlag, can_use_as_ret_attr, "return values",
+    [
+        IN_REG => InReg,
+        NO_ALIAS => NoAlias,
+        NO_EXT => NoExt,
+        NO_UNDEF => NoUndef,
+        NON_NULL => NonNull,
+        SIGN_EXT => Sext,
+        ZERO_EXT => Zext,
+    ]
+);
+
+value_attribute_flags!(
+    /// Payload-free attribute allowed on a function parameter.
+    ///
+    /// This establishes the attachment category. Parameter identity,
+    /// type-specific conditions, and fulfillment of the promise are separate.
+    ParameterAttributeFlag, can_use_as_param_attr, "parameters",
+    [
+        ALLOC_ALIGN => AllocAlign,
+        ALLOCATED_POINTER => AllocatedPointer,
+        DEAD_ON_RETURN => DeadOnReturn,
+        DEAD_ON_UNWIND => DeadOnUnwind,
+        IMM_ARG => ImmArg,
+        IN_REG => InReg,
+        NEST => Nest,
+        NO_ALIAS => NoAlias,
+        NO_EXT => NoExt,
+        NO_FREE => NoFree,
+        NO_UNDEF => NoUndef,
+        NON_NULL => NonNull,
+        READ_NONE => ReadNone,
+        READ_ONLY => ReadOnly,
+        RETURNED => Returned,
+        SIGN_EXT => Sext,
+        SWIFT_ASYNC => SwiftAsync,
+        SWIFT_ERROR => SwiftError,
+        SWIFT_SELF => SwiftSelf,
+        WRITABLE => Writable,
+        WRITE_ONLY => WriteOnly,
+        ZERO_EXT => Zext,
+    ]
+);
 
 // --------------------------------------------------------------------------
 // StrBoolAttrKind
@@ -1855,6 +1971,20 @@ impl AttributeStorage {
         Ok(())
     }
 
+    /// Admit occupied parameter indices against a function's fixed arguments.
+    pub(crate) fn require_parameter_indices(&self, count: usize) -> IrResult<()> {
+        for (index, _) in &self.entries {
+            let AttrIndex::Param(slot) = *index else {
+                continue;
+            };
+            let index = usize::try_from(slot).unwrap_or(usize::MAX);
+            if index >= count {
+                return Err(IrError::ArgumentIndexOutOfRange { index, count });
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn has_passing_attributes(&self) -> bool {
         self.entries.iter().any(|(index, attributes)| {
             *index != AttrIndex::Function
@@ -2170,8 +2300,7 @@ mod tests {
     /// in `lib/IR/Attributes.cpp`, extended for `RangeAttr` and `Memory`.
     #[test]
     fn kind_partition_is_total() {
-        // Every variant is exactly one of
-        // enum/int/type/range/memory/fp-class/range-list.
+        // Check a representative of each payload category.
         let kinds = [
             AttrKind::AlwaysInline,
             AttrKind::Alignment,
@@ -2180,6 +2309,7 @@ mod tests {
             AttrKind::Memory,
             AttrKind::NoFpClass,
             AttrKind::Initializes,
+            AttrKind::Captures,
         ];
         for k in kinds {
             let categories = [
@@ -2190,6 +2320,7 @@ mod tests {
                 k.is_memory_kind(),
                 k.is_fp_class_kind(),
                 k.is_range_list_kind(),
+                matches!(k, AttrKind::Captures),
             ];
             assert_eq!(
                 categories.into_iter().filter(|category| *category).count(),

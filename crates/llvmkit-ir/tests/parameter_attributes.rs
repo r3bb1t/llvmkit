@@ -9,8 +9,8 @@
 //! related `test/Assembler/*-attr*.ll` fixtures. Per-test citations below.
 
 use llvmkit_ir::{
-    AttrIndex, AttrKind, Attribute, IntValue, IrBuilder, IrError, Linkage, StrBoolAttrKind,
-    module_new,
+    AttrIndex, AttrKind, Attribute, AttributeFlagError, IntValue, IrBuilder, IrError, Linkage,
+    ParameterAttributeFlag, ReturnAttributeFlag, StrBoolAttrKind, module_new,
 };
 
 /// llvmkit-specific reader-layer check with `Attribute::getValueAsBool`
@@ -76,8 +76,8 @@ fn function_with_noundef_param_and_return() -> Result<(), IrError> {
         .globals()
         .function_builder::<i32, _>("identity", fn_ty)
         .linkage(Linkage::External)
-        .return_attribute(AttrKind::NoUndef)
-        .param_attribute(0, AttrKind::NoUndef)
+        .return_attribute(ReturnAttributeFlag::NO_UNDEF)
+        .param_attribute(0, ParameterAttributeFlag::NO_UNDEF)
         .param_name(0, "x")
         .build()?;
     let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
@@ -93,6 +93,67 @@ fn function_with_noundef_param_and_return() -> Result<(), IrError> {
         \x20\x20ret i32 %x\n\
         }\n";
     assert_eq!(text, expected, "got:\n{text}");
+    Ok(())
+}
+
+/// llvmkit-specific flag admission over the payload and attachment categories
+/// declared in `llvm/include/llvm/IR/Attributes.td`.
+#[test]
+fn function_attribute_flags_admit_exact_flag_and_site_categories() {
+    assert_eq!(
+        ReturnAttributeFlag::try_from(AttrKind::NoUndef),
+        Ok(ReturnAttributeFlag::NO_UNDEF)
+    );
+    assert_eq!(
+        ParameterAttributeFlag::try_from(AttrKind::NoUndef),
+        Ok(ParameterAttributeFlag::NO_UNDEF)
+    );
+    assert_eq!(
+        ReturnAttributeFlag::try_from(AttrKind::ReadOnly),
+        Err(AttributeFlagError::WrongAttachment {
+            kind: AttrKind::ReadOnly,
+            attachment: "return values",
+        })
+    );
+    assert_eq!(
+        ParameterAttributeFlag::try_from(AttrKind::NoInline),
+        Err(AttributeFlagError::WrongAttachment {
+            kind: AttrKind::NoInline,
+            attachment: "parameters",
+        })
+    );
+    assert_eq!(
+        ReturnAttributeFlag::try_from(AttrKind::Alignment),
+        Err(AttributeFlagError::RequiresPayload(AttrKind::Alignment))
+    );
+    assert_eq!(
+        ParameterAttributeFlag::try_from(AttrKind::ByVal),
+        Err(AttributeFlagError::RequiresPayload(AttrKind::ByVal))
+    );
+    assert_eq!(
+        ParameterAttributeFlag::try_from(AttrKind::Captures),
+        Err(AttributeFlagError::RequiresPayload(AttrKind::Captures))
+    );
+    assert!(Attribute::<llvmkit_ir::DynBrand>::enum_attr(AttrKind::Captures).is_none());
+}
+
+/// llvmkit-specific publication preflight for the argument slots paired with
+/// signature parameters in `llvm/lib/IR/Verifier.cpp::Verifier::verifyFunctionAttrs`.
+#[test]
+fn nonexistent_parameter_attribute_does_not_publish_function() -> Result<(), IrError> {
+    let mut module = module_new!("attributes")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let signature = ir.function_type_no_parameters(ir.i32_type())?;
+    let before = ir.to_string();
+    assert!(matches!(
+        key.globals()
+            .function_builder::<i32, _>("bad", signature)
+            .param_attribute(0, ParameterAttributeFlag::NO_UNDEF)
+            .build(),
+        Err(IrError::ArgumentIndexOutOfRange { index: 0, count: 0 })
+    ));
+    assert_eq!(ir.to_string(), before);
     Ok(())
 }
 

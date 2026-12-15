@@ -36,8 +36,8 @@
 //! ```
 
 use llvmkit_ir::{
-    AttrKind, IntValue, IrBuilder, IrError, LayoutToken, Linkage, ModuleBrand, UnnamedAddr,
-    module_new,
+    IntValue, IrBuilder, IrError, LayoutToken, Linkage, ModuleBrand, ReturnAttributeFlag,
+    UnnamedAddr, module_new,
 };
 
 pub fn build<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<(), IrError> {
@@ -91,7 +91,7 @@ pub fn build<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<(), IrError
         .function_builder::<i32, _>("main", main_sig)
         .linkage(Linkage::External)
         .unnamed_addr(UnnamedAddr::Local)
-        .return_attribute(AttrKind::NoUndef)
+        .return_attribute(ReturnAttributeFlag::NO_UNDEF)
         .build()?;
     let entry = m.resolve(main_fn)?.append_basic_block(key, "entry")?;
     let b = IrBuilder::at_end(key, entry)?;

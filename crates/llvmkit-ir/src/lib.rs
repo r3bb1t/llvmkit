@@ -190,8 +190,9 @@ pub use argument::Argument;
 pub use atomicrmw_binop::AtomicRmwBinOp;
 pub use attribute_mask::AttributeMask;
 pub use attributes::{
-    AllocFnKind, AttrIndex, AttrKind, Attribute, AttributeList, AttributePositions, AttributeSet,
-    AttributeStorage, CaptureComponents, CaptureInfo, MemoryClass, MemoryEffects, ModRefInfo,
+    AllocFnKind, AttrIndex, AttrKind, Attribute, AttributeFlagError, AttributeList,
+    AttributePositions, AttributeSet, AttributeStorage, CaptureComponents, CaptureInfo,
+    MemoryClass, MemoryEffects, ModRefInfo, ParameterAttributeFlag, ReturnAttributeFlag,
     StrBoolAttrKind,
 };
 pub use basic_block::{BasicBlock, BasicBlockLabel, BlockCall, IntoBasicBlockLabel};

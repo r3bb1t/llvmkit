@@ -1,5 +1,25 @@
 # M6 implementation checkpoints
 
+## Function builder attribute flags
+
+`ReturnAttributeFlag` and `ParameterAttributeFlag` select payload-free
+flags at the correct attachment site. Statically selected flags require
+no admission. Dynamic `AttrKind` conversion distinguishes missing payloads
+from an invalid site. A bare `captures` requires a payload. Both typed and
+raw builder attachments admit parameter indices against the fixed
+signature before publication.
+
+Type-specific conditions, attachment conflicts and the general raw
+attribute editor remain in M6. A legal attachment can express a semantic
+promise whose fulfillment is separate from IR structure.
+
+The `crates` tree `45a5f8cc84e44a4208876a087c79ef7173ab3af7` passed
+54 focused IR tests, five attribute unit tests, 145 parser tests, two
+compile-fail doctests, and four downstream compiler suites on Rust
+1.96.0. Workspace Clippy passed for all targets and features with
+`-D warnings`. LLVM 22.1.4 verified llvmkit's `noundef` attachments and use lists.
+Native LLVM refused bare `captures` and a return-slot `noinline`.
+
 ## Exact physical result of scalar indexing
 
 `gep_dynamic_access` accepts a raw scalar pointer and an explicit LLVM
