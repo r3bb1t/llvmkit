@@ -256,6 +256,10 @@ fn caught_unwind_refuses_protected_load_and_store_retries() -> IrResult<()> {
         assert_eq!(emit.positioned_block().instruction_count()?, before + 1);
         catch_partial_insertion(id, || emit.store(value, address));
         assert!(matches!(
+            emit.admit_alloca::<i64>(),
+            Err(IrError::MutationInterrupted)
+        ));
+        assert!(matches!(
             emit.load(address),
             Err(crate::PublicationError::Interrupted)
         ));

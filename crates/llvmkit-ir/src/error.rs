@@ -3024,6 +3024,15 @@ impl From<FieldEmissionError> for IrError {
 /// text the condition was reported with, upstream's own where one exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum BuilderError {
+    /// The stack type is or contains a target extension that cannot be local.
+    #[error("Alloca has illegal target extension type")]
+    AllocaIllegalTargetExtType,
+    /// The data-layout allocation space conflicts with an AMDGPU target.
+    #[error("alloca on amdgpu must be in addrspace(5) (got {got})")]
+    AmdgpuAllocaAddressSpace {
+        /// The allocation address space in the data layout.
+        got: AddressSpace,
+    },
     /// The access and the value carry different nominal interpretations.
     #[error("the value's nominal schema differs from the selected memory access schema")]
     AccessSchemaMismatch,

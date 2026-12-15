@@ -6,8 +6,9 @@
 //! is not an accurate print-form anchor).
 
 use llvmkit_ir::{
-    Analyses, BodyEditor, BuilderError, DynBrand, FunctionView, GepNoWrapFlags, IrBuilder, IrError,
-    IrResult, IrStruct, Linkage, Module, Ptr, inspect_then_patch, module_new, run_function_pass,
+    Analyses, BodyEditor, BuilderError, DataLayout, DynBrand, FunctionView, GepNoWrapFlags,
+    IrBuilder, IrError, IrResult, IrStruct, Linkage, Module, Ptr, address_space,
+    inspect_then_patch, module_new, run_function_pass,
 };
 
 #[derive(IrStruct)]
@@ -169,7 +170,13 @@ fn protected_record_load_and_store_reuse_address_and_value_admission() -> IrResu
     let f = ir.resolve(f)?;
     let entry = f.append_basic_block(&mut layout, "entry")?;
     let mut b = f.builder(&mut layout).try_position_at_end(entry)?;
-    let record = b.typed_alloca::<CpuState, _>("")?;
+    let record = b.with_position(|emit| {
+        let schema = emit.admit_alloca::<CpuState>()?;
+        let record = emit.alloca(schema)?;
+        emit.alloca(schema)?;
+        Ok(record.id())
+    })?;
+    assert_eq!(b.insert_block().instruction_count()?, 2);
     let field = b.field_gep(record, CpuStateFields::PC, "")?;
     b.typed_store(4i64, field)?;
     let initial = b.insert_block().instruction_count()?;
@@ -195,6 +202,44 @@ fn protected_record_load_and_store_reuse_address_and_value_admission() -> IrResu
     })?;
     let result = ir.resolve(id)?.erase_nominal();
     b.ret(result)?;
+    module.verify_borrowed()
+}
+
+/// llvmkit-specific admission of the target address-space rule exercised in
+/// `test/Verifier/AMDGPU/alloca.ll`.
+#[test]
+fn protected_stack_checks_the_amdgpu_allocation_space_before_registration() -> IrResult<()> {
+    let mut module = Module::dynamic("amdgpu-stack")?;
+    let mut key = module.layout_token();
+    key.set_target_triple("amdgcn-amd-amdhsa")?;
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let mut b = IrBuilder::at_end(&mut key, entry)?;
+    let result = b.with_position(|emit| {
+        let schema = emit.admit_alloca::<CpuState>()?;
+        Ok(emit.alloca(schema)?.id())
+    });
+    assert!(matches!(
+        result,
+        Err(IrError::Builder(BuilderError::AmdgpuAllocaAddressSpace { got }))
+            if got == address_space::<0>()
+    ));
+    assert!(ir.named_struct("CpuState").is_none());
+    assert!(b.insert_block().is_empty()?);
+    let entry = b.into_insert_block();
+
+    key.set_data_layout(DataLayout::parse("A5")?)?;
+    let mut b = IrBuilder::at_end(&mut key, entry)?;
+    let record = b.with_position(|emit| {
+        let schema = emit.admit_alloca::<CpuState>()?;
+        Ok(emit.alloca(schema)?.id())
+    })?;
+    let pointer = ir.resolve(record)?.as_pointer_value();
+    assert_eq!(pointer.ty().address_space(), address_space::<5>());
+    b.ret_void()?;
     module.verify_borrowed()
 }
 

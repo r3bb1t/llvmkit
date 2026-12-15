@@ -7,13 +7,15 @@ use super::{
     ModuleRef, OrdinaryPosition, Positioning, ReadOnly, ReturnMarker, TypeSlotAccess, Value,
     ValueKindData, ValueSlotAccess, ViewIn, state_sealed,
 };
-use crate::instr_types::{LoadInstData, Opcode, StoreInstData};
+use crate::instr_types::{AllocaFlags, AllocaInstData, LoadInstData, Opcode, StoreInstData};
 use crate::instruction::InstructionKindData;
 use crate::support::alignment::MaybeAlign;
 use crate::support::atomic_ordering::AtomicOrdering;
+use crate::r#type::TypeSlot;
 use crate::{
-    AddrSpace, Branded, Capability, DominatorTree, FloatKind, FloatValueId, InstructionView,
-    IrField, PointerValueId, PublicationError, StaticAccessValue, StaticAccessValueId, SyncScope,
+    AddrSpace, AddressSpace, Branded, Capability, DominatorTree, FloatKind, FloatValueId,
+    InstructionView, IrField, PointerValue, PointerValueId, PublicationError, SpaceDyn,
+    StaticAccessValue, StaticAccessValueId, SyncScope, Type, TypedPointerValue,
     TypedPointerValueId, ValueId,
 };
 use core::marker::PhantomData;
@@ -64,6 +66,20 @@ impl<T: IrField, A: AddrSpace, B: ModuleBrand> AvailableAddress<'_, T, A, B> {
     pub fn id(self) -> TypedPointerValueId<T, A, B> {
         self.address.id()
     }
+}
+
+/// A registered stack allocation layout in a protected writer. It can
+/// be used for multiple unnamed allocations in that writer.
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy)]
+pub struct StackSchema<'point, T: IrField, B: ModuleBrand> {
+    layout: TypeSlot,
+    pointer_type: TypeSlot,
+    address_space: AddressSpace,
+    preferred_align: MaybeAlign,
+    abi_align: MaybeAlign,
+    schema: crate::module::Invariant<(T, B)>,
+    point: Invariant<'point>,
 }
 
 /// The temporary insertion state inside `IrBuilder::with_position`.
@@ -434,6 +450,61 @@ where
     S: Positioning,
     R: ReturnMarker,
 {
+    /// Register a schema and admit its stack allocation layout and default
+    /// alignments at this position. Registration can change the type table
+    /// before any allocation is published.
+    pub fn admit_alloca<T: IrField>(&self) -> IrResult<StackSchema<'point, T, B>> {
+        self.module.require_coherent()?;
+        let address_space = self.alloca_addr_space();
+        if address_space != crate::address_space::<5>() && self.module.is_amdgpu_target() {
+            return Err(BuilderError::AmdgpuAllocaAddressSpace { got: address_space }.into());
+        }
+        let ty = self.schema_ir_type::<T>()?;
+        let layout = ty.slot_trusting_same_module();
+        let sized = self.sized(layout)?;
+        if ty.contains_non_local_target_ext_type() {
+            return Err(BuilderError::AllocaIllegalTargetExtType.into());
+        }
+        let pointer_type = self
+            .mutable_ref()
+            .ptr_type(address_space)
+            .as_type()
+            .slot_trusting_same_module();
+        Ok(StackSchema {
+            layout,
+            pointer_type,
+            address_space,
+            preferred_align: self.default_pref_align(sized),
+            abi_align: self.default_abi_align(sized),
+            schema: PhantomData,
+            point: PhantomData,
+        })
+    }
+
+    /// Publish an unnamed allocation. Its result has the declared schema
+    /// and is immediately available for memory access at this point.
+    pub fn alloca<T: IrField>(
+        &self,
+        schema: StackSchema<'point, T, B>,
+    ) -> Result<AvailableAddress<'point, T, SpaceDyn, B>, PublicationError> {
+        let data = AllocaInstData::new_with_flags(
+            schema.layout,
+            None,
+            schema.preferred_align,
+            schema.address_space,
+            AllocaFlags::none(),
+        );
+        let allocation =
+            self.append_unnamed_value(schema.pointer_type, InstructionKindData::Alloca(data))?;
+        let pointer = PointerValue::from_value_unchecked(allocation.to_erased());
+        let address =
+            TypedPointerValue::new_admitted(pointer, Type::new(schema.layout, self.mutable_ref()));
+        Ok(AvailableAddress {
+            address: At::<'point, S>::output(address.id(), CrateOnly(())),
+            align: schema.abi_align,
+        })
+    }
+
     /// Admit a typed SSA value ID at this position. Constants, globals,
     /// parameters of the current function, and preceding definitions in
     /// the block are supported. Static access values also qualify as stored

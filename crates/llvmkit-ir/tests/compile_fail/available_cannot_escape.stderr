@@ -51,3 +51,30 @@ help: consider adding 'move' keyword before the nested closure
    |
 18 |     builder.with_position(move |position| position.admit_memory_address(id))
    |                           ++++
+
+error: lifetime may not live long enough
+  --> tests/compile_fail/available_cannot_escape.rs:24:38
+   |
+24 |     builder.with_position(|position| position.admit_alloca::<i32>())
+   |                            --------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ returning this value requires that `'1` must outlive `'2`
+   |                            |       |
+   |                            |       return type of closure is Result<StackSchema<'2, i32, DynBrand>, IrError>
+   |                            has type `&mut IrBuilder<'_, '_, DynBrand, llvmkit_ir::ir_builder::PositionFolder<'_, ConstantFolder>, llvmkit_ir::ir_builder::At<'1, PositionedAtEnd>, Dyn>`
+   |
+   = note: requirement occurs because of the type `StackSchema<'_, i32, DynBrand>`, which makes the generic argument `'_` invariant
+   = note: the struct `StackSchema<'point, T, B>` is invariant over the parameter `'point`
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: lifetime may not live long enough
+  --> tests/compile_fail/available_cannot_escape.rs:24:38
+   |
+21 | fn escape_stack_schema<'context>(
+   |                        -------- lifetime `'context` defined here
+...
+24 |     builder.with_position(|position| position.admit_alloca::<i32>())
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ returning this value requires that `'context` must outlive `'static`
+   |
+help: consider adding 'move' keyword before the nested closure
+   |
+24 |     builder.with_position(move |position| position.admit_alloca::<i32>())
+   |                           ++++

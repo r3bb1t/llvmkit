@@ -320,7 +320,7 @@ pub use ir_builder::{
     AllocaBuilder, Available, AvailableAddress, BuilderPositionState, CallBuilder, CallSiteConfig,
     InPass, InsertPoint, InsertionPlace, IrBuilder, LoadBuilder, OrdinaryPosition, PastAllocas,
     PositionedAtEnd, PositionedBefore, Positioning, Repositionable, SelectArm, SelectNarrow,
-    StoreBuilder, Terminating, Unpositioned,
+    StackSchema, StoreBuilder, Terminating, Unpositioned,
 };
 pub use layout_token::{
     BlockEmission, BlockWriters, BodyOperands, ConstantWriter, ForwardBlocks, FunctionEmission,

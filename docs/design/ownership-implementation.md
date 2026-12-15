@@ -1318,6 +1318,10 @@ and scalar access schemas. The checks below describe the full milestone.
   stores. Check exhaustion and interruption on the shared publication
   path. Compiler coverage rejects proof escape, and the caught-unwind test
   rejects another load or store through the same writer.
+- [x] Admit a stack layout once at the protected point. Reuse it for
+  immediate unnamed allocations with separate ABI and preferred alignment.
+  Preserve the output's address schema and availability. Test coherent
+  refusal after the writer's last revision becomes observable.
 - [ ] Use ordinary admitted methods first. Finalize each signature from the
   M5 audit. Keep narrow errors for any remaining effect, including opt-in
   naming and fallible folders. Defer emit_sequence!. Exercise this **target**

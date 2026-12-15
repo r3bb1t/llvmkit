@@ -1,5 +1,27 @@
 # M6 implementation checkpoints
 
+## Protected stack allocation
+
+`admit_alloca::<T>()` registers the declared layout, checks stack
+eligibility and records the allocation address space, preferred allocation
+alignment and ABI access alignment. It refuses an interrupted owner or an
+AMDGPU allocation space other than 5 before registration. A registration
+can publish a type definition independently of any body instruction.
+
+`alloca(schema)` publishes an unnamed allocation at the protected point
+and returns its available schema-bearing address. The same layout witness
+can be reused throughout that point. Each operation still guards its own
+write and can return `PublicationError`. The revision-exhaustion test
+allows a second allocation to reuse the writer's unobserved body revision
+and refuses the next one after an analysis observation.
+
+The `crates` tree `0665244c838b3d3c6f1d548ec04ec299d143e607` passed
+39 focused runtime tests and all four downstream compiler suites.
+LLVM 22.1.4 verified the Record loop with protected allocation and
+its use-list order. Its emitted IR matched the preceding loop byte for
+byte. The original AMDGPU alloca fixture passed its FileCheck run.
+Workspace Clippy passed with all targets, all features and `-D warnings`.
+
 ## Protected unnamed loads and stores
 
 A protected writer admits an address's live identity, exact access type,

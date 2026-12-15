@@ -6143,6 +6143,15 @@ impl<'ctx> ModuleCore {
         self.target_triple.borrow().clone()
     }
 
+    /// LLVM Triple::isAMDGPU tests the r600 and amdgcn architectures.
+    pub(crate) fn is_amdgpu_target(&self) -> bool {
+        let triple = self.target_triple.borrow();
+        let arch = triple
+            .as_deref()
+            .and_then(|triple| triple.split('-').next());
+        matches!(arch, Some("r600" | "amdgcn"))
+    }
+
     /// Module-level inline assembly. Mirrors
     /// `Module::getModuleInlineAsm`.
     pub fn module_asm(&self) -> String {

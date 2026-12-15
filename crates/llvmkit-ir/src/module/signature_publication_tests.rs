@@ -18,6 +18,38 @@ struct Container {
 #[llvmkit(crate = crate)]
 struct Other {}
 
+/// llvmkit-specific. An admitted stack layout can be reused. A published
+/// analysis identity ends first-write revision reuse, even in one writer.
+#[test]
+fn protected_stack_reuses_layout_and_checks_each_publication() -> IrResult<()> {
+    let mut module = Module::dynamic("stack-writer")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let f = layout
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir.resolve(f)?.append_basic_block(&mut layout, "entry")?;
+    let mut b = crate::IrBuilder::at_end(&mut layout, entry)?;
+    let core = ir.core_ref();
+    b.with_position(|emit| {
+        let schema = emit.admit_alloca::<Container>()?;
+        core.edit_revision.set(u64::MAX - 1);
+        emit.alloca(schema)?;
+        assert_eq!(core.edit_revision.get(), u64::MAX);
+        emit.alloca(schema)?;
+        let revision = ir.as_view().analysis_revision();
+        assert!(matches!(
+            emit.alloca(schema),
+            Err(crate::PublicationError::RevisionExhausted)
+        ));
+        assert!(ir.as_view().matches_analysis_revision(revision));
+        Ok(())
+    })?;
+    assert!(ir.named_struct("Container").is_some());
+    assert_eq!(b.insert_block().instruction_count()?, 2);
+    core.require_coherent()
+}
+
 /// llvmkit-specific. LLVM Function::Function takes a ready FunctionType.
 /// Registration of an identified return type cannot spend the last
 /// revision needed to create the requested function.

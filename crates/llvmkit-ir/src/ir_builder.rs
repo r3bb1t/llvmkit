@@ -553,7 +553,9 @@ impl<P: InsertionPlace> Positioning for InPass<P> {
 mod emission_fault_tests;
 mod position;
 pub use folder::PositionFolder;
-pub use position::{At, AvailabilityValueId, Available, AvailableAddress, IntoPositionedIntValue};
+pub use position::{
+    At, AvailabilityValueId, Available, AvailableAddress, IntoPositionedIntValue, StackSchema,
+};
 
 /// The bound for downstream helpers that use the general instruction
 /// construction surface, including derived aggregate fields.
@@ -2047,17 +2049,6 @@ where
             fmf: self.fmf,
             _state: PhantomData,
         }
-    }
-
-    /// The type of field kind `T`, minted in this builder's module from its
-    /// layout — so it needs no admission.
-    #[inline]
-    fn schema_ir_type<T>(&self) -> IrResult<Type<'ctx, B>>
-    where
-        T: IrField,
-    {
-        self.mutable_ref()
-            .mint_layout::<T::Layout>(self.publication_authority())
     }
 
     /// Check a result name before publishing a schema. Select the actual
@@ -6015,19 +6006,6 @@ where
     }
 
     // ---- Memory: alloca / load / store ----
-
-    /// The DataLayout preferred alignment of a sized type, materialised so
-    /// alloca carries an explicit `align` like upstream
-    /// (`computeAllocaDefaultAlign` = `getPrefTypeAlign`).
-    fn default_pref_align(&self, ty: SizedType<'ctx, B>) -> MaybeAlign {
-        MaybeAlign::new(self.module.data_layout().pref_type_align(ty))
-    }
-
-    /// The DataLayout alloca address space (`IRBuilder::CreateAlloca` uses
-    /// `getAllocaAddrSpace`).
-    fn alloca_addr_space(&self) -> crate::AddressSpace {
-        self.module.data_layout().alloca_addr_space()
-    }
 
     /// Produce `alloca <ty>` in address space `N`, marked
     /// [`Space<N>`](crate::Space). Mirrors `IRBuilder::CreateAlloca`'s
@@ -11724,6 +11702,22 @@ where
     /// `IRBuilderBase::computeLoadStoreDefaultAlign`.
     fn default_abi_align(&self, ty: SizedType<'ctx, B>) -> MaybeAlign {
         MaybeAlign::new(self.module.data_layout().abi_type_align(ty))
+    }
+
+    /// Materialise the preferred alignment on an allocation, like LLVM
+    /// `IRBuilderBase::computeAllocaDefaultAlign`.
+    fn default_pref_align(&self, ty: SizedType<'ctx, B>) -> MaybeAlign {
+        MaybeAlign::new(self.module.data_layout().pref_type_align(ty))
+    }
+
+    fn alloca_addr_space(&self) -> crate::AddressSpace {
+        self.module.data_layout().alloca_addr_space()
+    }
+
+    /// Register the schema's physical type in this writer's owner.
+    fn schema_ir_type<T: IrField>(&self) -> IrResult<Type<'ctx, B>> {
+        self.mutable_ref()
+            .mint_layout::<T::Layout>(self.publication_authority())
     }
 
     fn append_checked_integer<W: IntWidth>(
