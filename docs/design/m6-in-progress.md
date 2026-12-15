@@ -1,5 +1,26 @@
 # M6 implementation checkpoints
 
+## Compare-exchange operands and results
+
+Classified compare-exchange exposes the address and the comparison and
+replacement roles. The two values retain their shared exact LLVM type.
+The pair classifies as scalar integer, scalar pointer or an ineligible
+pair observed before verification. The access type is independent of the
+address operand's pointer type. `result` returns the aggregate SSA value.
+`extract_cmpxchg_success` and `extract_cmpxchg_old` explicitly emit or
+fold unnamed extracts. The success field has an `i1` ID and the old field
+retains its physical access type. A pointer-valued old result retains its
+address space with no additional schema for accesses through that pointer.
+
+On Rust 1.96.0 the `crates` tree
+`79ee2488c4c8fd4425337249a03324432eac0c6f` passed
+`cmpxchg_projections`, `builder_atomic`, `upstream_registry_drift`,
+`instruction_memory`, `parser_function_body`, and `parser_remaining_opcodes`,
+the `CmpXchgOperandPair` compile-fail doctest and workspace Clippy with all
+targets, all features and `-D warnings`. LLVM 22.1.4 verified llvmkit's
+emitted mixed-address-space compare-exchange, both extracts and its use
+lists. Operation-specific RMW value contracts remain open.
+
 ## Verified integer operands at a protected edit point
 
 `operands_target` keeps the classified integer shape in an owned match.

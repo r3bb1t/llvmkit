@@ -107,8 +107,8 @@ use super::instruction::{
 };
 use super::instructions::FenceInst;
 use super::instructions::{
-    CallBrInst, CallInst, CatchPadInst, CatchSwitchInst, CleanupPadInst, IndirectBrInst,
-    InvokeInst, LandingPadInst, ShuffleVectorInst, StoreInst, SwitchInst,
+    AtomicCmpXchgInst, CallBrInst, CallInst, CatchPadInst, CatchSwitchInst, CleanupPadInst,
+    IndirectBrInst, InvokeInst, LandingPadInst, ShuffleVectorInst, StoreInst, SwitchInst,
 };
 use super::int_width::WiderThan;
 use super::int_width::{IntDyn, IntWidth, IntoConstantInt, IntoIntValue, StaticIntWidth};
@@ -5752,7 +5752,7 @@ where
     /// <new-ty> <new> [syncscope("...")] <success> <failure>, align N`.
     /// Mirrors `IRBuilder::CreateAtomicCmpXchg`.
     ///
-    /// Result type is the literal struct `{ <pointee>, i1 }`. Named by the
+    /// Result type is the literal struct `{ <access type>, i1 }`. Named by the
     /// storable [`AtomicCmpXchgInstId<B>`](crate::AtomicCmpXchgInstId).
     ///
     /// The address is a scalar pointer. A vector of pointers cannot occupy
@@ -5827,6 +5827,41 @@ where
             self.module.id(),
             inst.to_erased().slot_trusting_same_module(),
         ))
+    }
+
+    /// Extract the `i1` success field of a compare-exchange result without a name.
+    ///
+    /// The classified instruction fixes the field's index and type.
+    /// This uses ordinary `extractvalue` folding and immediately publishes
+    /// an instruction when folding declines. Owner and liveness admission,
+    /// the configured folder, and publication can fail.
+    pub fn extract_cmpxchg_success(
+        &self,
+        exchange: AtomicCmpXchgInst<'ctx, B, impl Capability>,
+    ) -> IrResult<IntValueId<bool, B>> {
+        let module = self.mutable_ref();
+        let aggregate = exchange.to_erased().admitted_at(module)?;
+        let success_type = module.bool_type().slot_trusting_same_module();
+        let success = self.extract_admitted_value(aggregate, success_type, &[1], "")?;
+        Ok(IntValue::from_value_unchecked(success).id())
+    }
+
+    /// Extract the old value of a compare-exchange at its exact access type.
+    /// A pointer-valued result carries its own address space. The extraction
+    /// establishes no schema for future accesses through that pointer.
+    ///
+    /// Owner and liveness admission, the configured folder, and publication
+    /// can fail. The classified exchange already fixes the field and type.
+    pub fn extract_cmpxchg_old(
+        &self,
+        exchange: AtomicCmpXchgInst<'ctx, B, impl Capability>,
+    ) -> IrResult<crate::DynamicAccessValueId<B>> {
+        let aggregate = exchange.to_erased().admitted_at(self.mutable_ref())?;
+        let ty = exchange.access_type().slot_trusting_same_module();
+        let old = self.extract_admitted_value(aggregate, ty, &[0], "")?;
+        // A compare-exchange result field is a struct element. Its physical
+        // type therefore also belongs to the access-schema domain.
+        Ok(DynamicAccessValue::new_admitted(old, None).id())
     }
 
     /// Produce `atomicrmw [volatile] <op> <ptr-ty> <ptr>, <val-ty> <val>

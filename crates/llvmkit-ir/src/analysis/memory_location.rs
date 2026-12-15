@@ -341,7 +341,7 @@ impl<'read, B: ModuleBrand> MemoryInstruction<'read, B> {
             InstructionKind::Load(load) => (load.pointer(), Some(load.loaded_ty())),
             InstructionKind::Store(store) => (store.pointer(), Some(store.value_operand().ty())),
             InstructionKind::AtomicCmpXchg(cmpxchg) => {
-                (cmpxchg.pointer(), Some(cmpxchg.compare_value().ty()))
+                (cmpxchg.pointer(), Some(cmpxchg.access_type()))
             }
             InstructionKind::AtomicRmw(rmw) => (rmw.pointer(), Some(rmw.value_operand().ty())),
             InstructionKind::VaArg(va_arg) => (va_arg.pointer(), None),

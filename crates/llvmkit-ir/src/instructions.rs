@@ -79,8 +79,8 @@ use super::r#type::{ElementCount, Type, TypeData, TypeSlot, TypeSlotAccess};
 #[cfg(test)]
 use super::value::IntoPointerValue;
 use super::value::{
-    FloatValue, IntValue, IntoErasedValue, IsValue, PointerValue, Value, ValueData, ValueKindData,
-    ValueSlot, ValueSlotAccess, ValueUse, VectorValue,
+    FloatValue, IntValue, IntoErasedValue, IsValue, PointerValue, StructValue, Value, ValueData,
+    ValueKindData, ValueSlot, ValueSlotAccess, ValueUse, VectorValue,
 };
 use super::value_id::{
     AllocaInstId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FnegId, FpPhiInstId,
@@ -3051,9 +3051,64 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> FenceInst<'ctx, B, C> {
     }
 }
 
+/// A compare-exchange's comparison and replacement values. Both have the
+/// same exact LLVM type, including when their shape markers are dynamic.
+///
+/// ```compile_fail,E0451
+/// use llvmkit_ir::{CmpXchgOperandPair, IntDyn, IntValue, ModuleBrand};
+/// fn forge<'ctx, B: ModuleBrand>(
+///     compare: IntValue<'ctx, IntDyn, B>,
+///     replacement: IntValue<'ctx, IntDyn, B>,
+/// ) -> CmpXchgOperandPair<IntValue<'ctx, IntDyn, B>> {
+///     CmpXchgOperandPair { compare, replacement }
+/// }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct CmpXchgOperandPair<V: Copy> {
+    compare: V,
+    replacement: V,
+}
+
+impl<V: Copy> CmpXchgOperandPair<V> {
+    /// Value to compare with the one read from memory.
+    #[inline]
+    pub fn compare(self) -> V {
+        self.compare
+    }
+
+    /// Value to install when the comparison succeeds.
+    #[inline]
+    pub fn replacement(self) -> V {
+        self.replacement
+    }
+
+    /// Project both operands through the category already established for
+    /// their common type.
+    #[inline]
+    fn project<W: Copy>(self, project: impl Fn(V) -> W) -> CmpXchgOperandPair<W> {
+        CmpXchgOperandPair {
+            compare: project(self.compare),
+            replacement: project(self.replacement),
+        }
+    }
+}
+
+/// The operand pair of a classified compare-exchange.
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy)]
+pub enum CmpXchgOperands<'ctx, B: ModuleBrand, C: Capability = Mutable> {
+    /// Two scalar integers of the same exact width.
+    Integer(CmpXchgOperandPair<IntValue<'ctx, IntDyn, B, C>>),
+    /// Two scalar pointers in the same exact address space.
+    Pointer(CmpXchgOperandPair<PointerValue<'ctx, SpaceDyn, B, C>>),
+    /// A shared type outside LLVM's permitted scalar integer and pointer
+    /// domain. This can occur in unverified IR.
+    Ineligible(CmpXchgOperandPair<Value<'ctx, B, C>>),
+}
+
 /// `cmpxchg` atomic compare-and-swap. Mirrors `AtomicCmpXchgInst`
 /// (`Instructions.h`). Result type is the literal struct
-/// `{ <pointee>, i1 }`.
+/// `{ <access type>, i1 }`.
 #[derive(Branded)]
 pub struct AtomicCmpXchgInst<'ctx, B: ModuleBrand, C: Capability = Mutable> {
     id: ValueSlot,
@@ -3082,17 +3137,43 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> AtomicCmpXchgInst<'ctx, B, C> {
         let data = module.context().value_data(id);
         PointerValue::from_value_unchecked(Value::from_parts(id, self.module, data.ty))
     }
-    pub fn compare_value(self) -> Value<'ctx, B, C> {
-        let id = self.payload().cmp.get();
-        let module = self.module.module();
-        let data = module.context().value_data(id);
-        Value::from_parts(id, self.module, data.ty)
+    /// The common type of the comparison, replacement, and old-value result
+    /// field. The access type is independent of the address's pointer type.
+    #[inline]
+    pub fn access_type(self) -> Type<'ctx, B, C> {
+        Type::new(
+            self.module.value_data(self.payload().cmp.get()).ty,
+            self.module,
+        )
     }
-    pub fn new_value(self) -> Value<'ctx, B, C> {
-        let id = self.payload().new_val.get();
-        let module = self.module.module();
-        let data = module.context().value_data(id);
-        Value::from_parts(id, self.module, data.ty)
+
+    /// Project the comparison and replacement at their shared exact type.
+    /// Construction establishes equality, and operand replacement preserves
+    /// it. The category alone does not establish atomic size eligibility.
+    pub fn operands(self) -> CmpXchgOperands<'ctx, B, C> {
+        let payload = self.payload();
+        let compare = payload.cmp.get();
+        let ty = self.module.value_data(compare).ty;
+        let pair = CmpXchgOperandPair {
+            compare: Value::from_parts(compare, self.module, ty),
+            replacement: Value::from_parts(payload.new_val.get(), self.module, ty),
+        };
+        match self.module.type_data(ty) {
+            TypeData::Integer { .. } => {
+                CmpXchgOperands::Integer(pair.project(IntValue::from_value_unchecked))
+            }
+            TypeData::Pointer { .. } => {
+                CmpXchgOperands::Pointer(pair.project(PointerValue::from_value_unchecked))
+            }
+            _ => CmpXchgOperands::Ineligible(pair),
+        }
+    }
+
+    /// The aggregate SSA result `{ old, i1 }`. Reading either SSA component
+    /// separately requires extraction.
+    #[inline]
+    pub fn result(self) -> StructValue<'ctx, B, C> {
+        StructValue::from_value_unchecked(self.to_erased())
     }
     pub fn align(self) -> Option<Align> {
         self.payload().align.align()
@@ -3111,6 +3192,17 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> AtomicCmpXchgInst<'ctx, B, C> {
     }
     pub fn is_volatile(self) -> bool {
         self.payload().volatile
+    }
+}
+
+impl<B: ModuleBrand, C: Capability> InstructionSeal for AtomicCmpXchgInst<'_, B, C> {}
+
+impl<'ctx, B: ModuleBrand, C: Capability> ProducesValue for AtomicCmpXchgInst<'ctx, B, C> {
+    type ResultValue = StructValue<'ctx, B, C>;
+
+    #[inline]
+    fn result(self) -> Self::ResultValue {
+        self.result()
     }
 }
 

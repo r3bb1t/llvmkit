@@ -1384,6 +1384,9 @@ and scalar access schemas. The checks below describe the full milestone.
 - [x] Encode fence and compare-exchange ordering domains in construction,
   storage and observation. Retain the independent LLVM success and failure
   constraints and the parser's diagnostics.
+- [x] Preserve compare-exchange comparison and replacement roles at their
+  shared exact LLVM type. Keep result extraction explicit, with `i1` success
+  and the exact physical old-value type.
 - [x] Encode load, store and RMW ordering domains through construction,
   parsing, storage and observation. Preserve LLVM diagnostic precedence
   and MemorySSA ordering behavior.
