@@ -1845,6 +1845,11 @@ impl<B: ModuleBrand, C: Capability> CapabilityOf for SizedType<'_, B, C> {
 }
 
 impl<'ctx, B: ModuleBrand, C: Capability> SizedType<'ctx, B, C> {
+    /// Reattach sizedness when an enclosing operation has established it.
+    pub(crate) fn from_admitted(ty: Type<'ctx, B, C>) -> Self {
+        Self(ty)
+    }
+
     /// The type, without the proof.
     #[inline]
     pub fn as_type(self) -> Type<'ctx, B, C> {

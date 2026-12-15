@@ -1322,6 +1322,10 @@ and scalar access schemas. The checks below describe the full milestone.
   immediate unnamed allocations with separate ABI and preferred alignment.
   Preserve the output's address schema and availability. Test coherent
   refusal after the writer's last revision becomes observable.
+- [x] Project a protected stack address through a static field selector.
+  Preserve the selected field's schema and ABI alignment, and retain the
+  base's address space. Cover per-write exhaustion, caught interruption,
+  point-proof escape and load/store through the resulting address.
 - [ ] Use ordinary admitted methods first. Finalize each signature from the
   M5 audit. Keep narrow errors for any remaining effect, including opt-in
   naming and fallible folders. Defer emit_sequence!. Exercise this **target**

@@ -156,6 +156,53 @@ fn unnamed_record_construction_retains_the_address_schema_across_a_rust_loop() -
     Ok(())
 }
 
+/// llvmkit-specific. Emit a field GEP and use its schema and point evidence
+/// directly, with the same IR as the ordinary field and load/store paths.
+#[test]
+fn protected_stack_field_preserves_the_access_schema_and_address_space() -> IrResult<()> {
+    let mut module = Module::dynamic("stack-field")?;
+    let mut key = module.layout_token();
+    key.set_data_layout(DataLayout::parse("A5-i32:32-i64:64")?)?;
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<i32, (i32,), _>("f", Linkage::External)?;
+    let f = ir.resolve(f)?;
+    let (param,) = f.params();
+    let entry = f.append_basic_block(&mut key, "entry")?;
+    let mut b = f.builder(&mut key).try_position_at_end(entry)?;
+    let (field, result) = b.with_position(|emit| {
+        let schema = emit.admit_alloca::<CpuState>()?;
+        let stack = emit.alloca(schema)?;
+        assert_eq!(ir.instruction_count()?, 1);
+        let field = emit.field_gep(stack, CpuStateFields::FLAGS)?;
+        assert_eq!(ir.instruction_count()?, 2);
+        let initial = emit
+            .resolve(field.id())?
+            .interpret_value(param.as_erased())?;
+        let initial = emit.available_value(initial.id())?;
+        emit.store(initial, field)?;
+        let result = emit.load(field)?;
+        for _ in 0..3 {
+            emit.store(result, field)?;
+        }
+        Ok((field.id(), result.id()))
+    })?;
+    b.ret(ir.resolve(result)?.erase_nominal())?;
+    let module = module.verify()?;
+    let field = module.resolve(field)?;
+    assert_eq!(
+        field.as_pointer_value().ty().address_space(),
+        address_space::<5>()
+    );
+    assert_eq!(field.access_type().to_string(), "i32");
+    let text = module.to_string();
+    assert!(text.contains("getelementptr %CpuState, ptr addrspace(5) %1, i32 0, i32 0"));
+    assert!(text.contains("load i32, ptr addrspace(5) %2, align 4"));
+    assert!(text.contains("store i32 %0, ptr addrspace(5) %2, align 4"));
+    Ok(())
+}
+
 /// llvmkit-specific. An admitted address and a freshly emitted load carry
 /// layout, owner and point evidence through ordinary Rust control flow.
 #[test]

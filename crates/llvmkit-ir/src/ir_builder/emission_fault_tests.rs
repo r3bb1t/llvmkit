@@ -10,6 +10,12 @@ thread_local! {
     static INTERRUPT_MODULE: Cell<Option<ModuleId>> = const { Cell::new(None) };
 }
 
+#[derive(crate::IrStruct)]
+#[llvmkit(crate = crate)]
+struct Record {
+    x: i32,
+}
+
 pub(super) fn interrupt_publication(id: ModuleId) {
     INTERRUPT_MODULE.with(|armed| {
         if armed.get() == Some(id) {
@@ -17,6 +23,41 @@ pub(super) fn interrupt_publication(id: ModuleId) {
             panic!("test interrupted checked instruction publication");
         }
     });
+}
+
+/// llvmkit-specific. An admitted stack field path still uses independent
+/// interruption protection after the writer's earlier allocation.
+#[test]
+fn caught_field_gep_unwind_refuses_reuse_of_the_same_stack_address() -> IrResult<()> {
+    let mut module = Module::dynamic("interrupted-field-gep")?;
+    let id = module.id();
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let mut b = IrBuilder::at_end(&mut key, entry)?;
+    let result = b.with_position(|emit| {
+        let schema = emit.admit_alloca::<Record>()?;
+        let stack = emit.alloca(schema)?;
+        emit.field_gep(stack, RecordFields::X)?;
+        INTERRUPT_MODULE.with(|armed| armed.set(Some(id)));
+        let interrupted = catch_unwind(AssertUnwindSafe(|| emit.field_gep(stack, RecordFields::X)));
+        let hook_ran = INTERRUPT_MODULE.with(|armed| armed.replace(None).is_none());
+        assert!(interrupted.is_err() && hook_ran);
+        assert!(matches!(
+            emit.field_gep(stack, RecordFields::X),
+            Err(crate::PublicationError::Interrupted)
+        ));
+        Ok(())
+    });
+    assert!(matches!(result, Err(IrError::MutationInterrupted)));
+    assert!(matches!(
+        ir.instruction_count(),
+        Err(IrError::MutationInterrupted)
+    ));
+    Ok(())
 }
 
 /// llvmkit-specific recovery after an actual partial checked insertion.
@@ -281,12 +322,6 @@ fn caught_unwind_refuses_protected_load_and_store_retries() -> IrResult<()> {
 /// insertion before IRBuilderBase::CreateInsertValue reaches its folder.
 #[test]
 fn caught_unwind_during_field_lowering_refuses_trusted_fold() -> IrResult<()> {
-    #[derive(crate::IrStruct)]
-    #[llvmkit(crate = crate)]
-    struct Record {
-        x: i32,
-    }
-
     struct Reenter<F>(i32, F);
     impl<'ctx, B: crate::UniqueBrand, F: FnOnce()> crate::FieldArg<'ctx, i32, B> for Reenter<F> {
         fn lower(self, module: crate::ModuleRef<'ctx, B>) -> crate::LoweredField<'ctx, i32, B> {

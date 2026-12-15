@@ -86,6 +86,7 @@ fn typestate_compile_fail() {
     t.compile_fail("tests/compile_fail/pass_builder_holds_its_context.rs");
     t.compile_fail("tests/compile_fail/availability_requires_its_position.rs");
     t.compile_fail("tests/compile_fail/available_cannot_escape.rs");
+    t.compile_fail("tests/compile_fail/protected_stack_field_evidence.rs");
     t.compile_fail("tests/compile_fail/available_proof_cannot_be_forged.rs");
     t.compile_fail("tests/compile_fail/available_width_cannot_change.rs");
     t.compile_fail("tests/compile_fail/protected_position_refuses_erased_emission.rs");

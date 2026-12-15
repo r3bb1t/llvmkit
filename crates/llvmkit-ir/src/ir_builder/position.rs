@@ -1,22 +1,26 @@
 //! Availability at an insertion point protected by a builder's layout loan.
 
-use super::PositionFolder;
 use super::{
     BasicBlock, BuilderError, BuilderPositionState, CrateOnly, InsertionPlace, IntValue,
     IntValueId, IntWidth, IntoIntValue, IrBuilder, IrBuilderFolder, IrResult, ModuleBrand,
     ModuleRef, OrdinaryPosition, Positioning, ReadOnly, ReturnMarker, TypeSlotAccess, Value,
     ValueKindData, ValueSlotAccess, ViewIn, state_sealed,
 };
-use crate::instr_types::{AllocaFlags, AllocaInstData, LoadInstData, Opcode, StoreInstData};
+use super::{PositionFolder, field_gep_indices};
+use crate::instr_types::{
+    AllocaFlags, AllocaInstData, GepInstData, IntoInstructionKind, LoadInstData, Opcode,
+    StoreInstData,
+};
 use crate::instruction::InstructionKindData;
+use crate::module::PendingSemanticEdit;
 use crate::support::alignment::MaybeAlign;
 use crate::support::atomic_ordering::AtomicOrdering;
 use crate::r#type::TypeSlot;
 use crate::{
-    AddrSpace, AddressSpace, Branded, Capability, DominatorTree, FloatKind, FloatValueId,
-    InstructionView, IrField, PointerValue, PointerValueId, PublicationError, SpaceDyn,
-    StaticAccessValue, StaticAccessValueId, SyncScope, Type, TypedPointerValue,
-    TypedPointerValueId, ValueId,
+    AddrSpace, AddressSpace, Branded, Capability, DominatorTree, FieldOf, FieldSelector, FloatKind,
+    FloatValueId, GepNoWrapFlags, InstructionView, IrField, PointerValue, PointerValueId,
+    PublicationError, SizedType, SpaceDyn, StaticAccessValue, StaticAccessValueId, StructFieldAt,
+    StructSchema, SyncScope, TrustedFolder, Type, TypedPointerValue, TypedPointerValueId, ValueId,
 };
 use core::marker::PhantomData;
 use std::collections::HashSet;
@@ -66,6 +70,61 @@ impl<T: IrField, A: AddrSpace, B: ModuleBrand> AvailableAddress<'_, T, A, B> {
     pub fn id(self) -> TypedPointerValueId<T, A, B> {
         self.address.id()
     }
+}
+
+/// An available address produced by this writer's stack allocation or field
+/// projection. It is an instruction result and does not carry `swifterror`.
+#[derive(Branded)]
+#[branded(Debug, Clone, Copy)]
+pub struct StackAddress<'point, T: IrField, A: AddrSpace, B: ModuleBrand>(
+    AvailableAddress<'point, T, A, B>,
+);
+
+impl<T: IrField, A: AddrSpace, B: ModuleBrand> StackAddress<'_, T, A, B> {
+    /// Keep the schema and the address identity beyond the protected point.
+    pub fn id(self) -> TypedPointerValueId<T, A, B> {
+        self.0.id()
+    }
+}
+
+mod protected_address {
+    use super::*;
+
+    pub trait Sealed<'point, T: IrField, A: AddrSpace, B: ModuleBrand> {
+        fn address(self) -> AvailableAddress<'point, T, A, B>;
+    }
+
+    impl<'point, T: IrField, A: AddrSpace, B: ModuleBrand> Sealed<'point, T, A, B>
+        for AvailableAddress<'point, T, A, B>
+    {
+        fn address(self) -> AvailableAddress<'point, T, A, B> {
+            self
+        }
+    }
+
+    impl<'point, T: IrField, A: AddrSpace, B: ModuleBrand> Sealed<'point, T, A, B>
+        for StackAddress<'point, T, A, B>
+    {
+        fn address(self) -> AvailableAddress<'point, T, A, B> {
+            self.0
+        }
+    }
+}
+
+/// A scalar address already admitted for load and store at this point.
+pub trait ProtectedAddress<'point, T: IrField, A: AddrSpace, B: ModuleBrand>:
+    protected_address::Sealed<'point, T, A, B>
+{
+}
+
+impl<'point, T: IrField, A: AddrSpace, B: ModuleBrand> ProtectedAddress<'point, T, A, B>
+    for AvailableAddress<'point, T, A, B>
+{
+}
+
+impl<'point, T: IrField, A: AddrSpace, B: ModuleBrand> ProtectedAddress<'point, T, A, B>
+    for StackAddress<'point, T, A, B>
+{
 }
 
 /// A registered stack allocation layout in a protected writer. It can
@@ -486,7 +545,7 @@ where
     pub fn alloca<T: IrField>(
         &self,
         schema: StackSchema<'point, T, B>,
-    ) -> Result<AvailableAddress<'point, T, SpaceDyn, B>, PublicationError> {
+    ) -> Result<StackAddress<'point, T, SpaceDyn, B>, PublicationError> {
         let data = AllocaInstData::new_with_flags(
             schema.layout,
             None,
@@ -499,10 +558,10 @@ where
         let pointer = PointerValue::from_value_unchecked(allocation.to_erased());
         let address =
             TypedPointerValue::new_admitted(pointer, Type::new(schema.layout, self.mutable_ref()));
-        Ok(AvailableAddress {
+        Ok(StackAddress(AvailableAddress {
             address: At::<'point, S>::output(address.id(), CrateOnly(())),
             align: schema.abi_align,
-        })
+        }))
     }
 
     /// Admit a typed SSA value ID at this position. Constants, globals,
@@ -538,8 +597,9 @@ where
     /// The result is available immediately and retains the access schema.
     pub fn load<T: IrField, A: AddrSpace>(
         &self,
-        address: AvailableAddress<'point, T, A, B>,
+        address: impl ProtectedAddress<'point, T, A, B>,
     ) -> Result<Available<'point, StaticAccessValueId<T, B>>, PublicationError> {
+        let address = address.address();
         let ty = TypedPointerValueId::access_slot_of_available(address.address, self);
         let ptr = ValueId::slot_of_available(
             address
@@ -565,8 +625,9 @@ where
     pub fn store<T: IrField, A: AddrSpace>(
         &self,
         value: Available<'point, StaticAccessValueId<T, B>>,
-        address: AvailableAddress<'point, T, A, B>,
+        address: impl ProtectedAddress<'point, T, A, B>,
     ) -> Result<(), PublicationError> {
+        let address = address.address();
         let ptr = ValueId::slot_of_available(
             address
                 .address
@@ -587,5 +648,78 @@ where
             InstructionKindData::Store(data),
         )?;
         Ok(())
+    }
+}
+
+impl<'point, 'context, B, F, S, R>
+    IrBuilder<'_, 'context, B, PositionFolder<'_, F>, At<'point, S>, R>
+where
+    B: ModuleBrand,
+    F: TrustedFolder<'context, B>,
+    S: Positioning,
+    R: ReturnMarker,
+{
+    /// Publish an unnamed field address from a stack address in this scope.
+    /// The registered schema and selector establish the indexing path. The
+    /// default folder declines a nonconstant base. The GEP uses no no-wrap
+    /// flags and preserves the base's address space.
+    pub fn field_gep<Schema, A, const I: u32>(
+        &self,
+        base: StackAddress<'point, Schema, A, B>,
+        field: FieldSelector<Schema, I>,
+    ) -> Result<StackAddress<'point, FieldOf<Schema, I>, A, B>, PublicationError>
+    where
+        Schema: StructSchema,
+        A: AddrSpace,
+        Schema::Fields: StructFieldAt<I>,
+    {
+        let source = TypedPointerValueId::access_slot_of_available(base.0.address, self);
+        let source = Type::new(source, self.mutable_ref());
+        let access = field.project(source);
+        // The stack address has a sized layout. A registered static schema
+        // contains no scalable vectors, and each field of its sized body is
+        // sized. The field has its own ABI alignment.
+        let align = self.default_abi_align(SizedType::from_admitted(access));
+        let ptr = ValueId::slot_of_available(
+            base.0
+                .address
+                .project(|id| id.as_pointer_id().erase_shape()),
+            self,
+        );
+        let ty = self.module.context().value_data(ptr).ty;
+        let instruction = self.append_unnamed_value(
+            ty,
+            PreparedFieldGep {
+                source,
+                ptr,
+                field: field.index(),
+            },
+        )?;
+        let pointer = PointerValue::from_value_unchecked(instruction.to_erased());
+        let address = TypedPointerValue::new_admitted(pointer, access);
+        Ok(StackAddress(AvailableAddress {
+            address: At::<'point, S>::output(address.id(), CrateOnly(())),
+            align,
+        }))
+    }
+}
+
+/// Materialize the two integer literals only after publication is admitted.
+struct PreparedFieldGep<'ctx, B: ModuleBrand> {
+    source: Type<'ctx, B>,
+    ptr: crate::value::ValueSlot,
+    field: u32,
+}
+
+impl<B: ModuleBrand> IntoInstructionKind for PreparedFieldGep<'_, B> {
+    fn into_kind(self, _: &PendingSemanticEdit<'_>) -> InstructionKindData {
+        let indices =
+            field_gep_indices(self.source.module, self.field).map(Value::slot_trusting_same_module);
+        InstructionKindData::Gep(GepInstData::new(
+            self.source.slot_trusting_same_module(),
+            self.ptr,
+            indices,
+            GepNoWrapFlags::empty(),
+        ))
     }
 }

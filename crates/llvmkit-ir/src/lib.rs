@@ -319,8 +319,8 @@ pub use ir_builder::no_folder::NoFolder;
 pub use ir_builder::{
     AllocaBuilder, Available, AvailableAddress, BuilderPositionState, CallBuilder, CallSiteConfig,
     InPass, InsertPoint, InsertionPlace, IrBuilder, LoadBuilder, OrdinaryPosition, PastAllocas,
-    PositionedAtEnd, PositionedBefore, Positioning, Repositionable, SelectArm, SelectNarrow,
-    StackSchema, StoreBuilder, Terminating, Unpositioned,
+    PositionedAtEnd, PositionedBefore, Positioning, ProtectedAddress, Repositionable, SelectArm,
+    SelectNarrow, StackAddress, StackSchema, StoreBuilder, Terminating, Unpositioned,
 };
 pub use layout_token::{
     BlockEmission, BlockWriters, BodyOperands, ConstantWriter, ForwardBlocks, FunctionEmission,

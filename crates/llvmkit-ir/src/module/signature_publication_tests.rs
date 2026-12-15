@@ -50,6 +50,39 @@ fn protected_stack_reuses_layout_and_checks_each_publication() -> IrResult<()> {
     core.require_coherent()
 }
 
+/// llvmkit-specific. A field GEP is a separate publication, even after
+/// allocation has established the source layout and availability.
+#[test]
+fn protected_stack_field_refuses_an_exhausted_revision_before_publication() -> IrResult<()> {
+    let mut module = Module::dynamic("stack-field-revision")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let mut b = crate::IrBuilder::at_end(&mut key, entry)?;
+    let core = ir.core_ref();
+    b.with_position(|emit| {
+        let schema = emit.admit_alloca::<Container>()?;
+        core.edit_revision.set(u64::MAX - 1);
+        let stack = emit.alloca(schema)?;
+        emit.field_gep(stack, ContainerFields::LEAF)?;
+        let revision = ir.as_view().analysis_revision();
+        let stack_view = emit.resolve(stack.id())?;
+        assert_eq!(stack_view.as_erased().num_uses()?, 1);
+        assert!(matches!(
+            emit.field_gep(stack, ContainerFields::SAME),
+            Err(crate::PublicationError::RevisionExhausted)
+        ));
+        assert_eq!(stack_view.as_erased().num_uses()?, 1);
+        assert!(ir.as_view().matches_analysis_revision(revision));
+        Ok(())
+    })?;
+    assert_eq!(b.insert_block().instruction_count()?, 2);
+    core.require_coherent()
+}
+
 /// llvmkit-specific. LLVM Function::Function takes a ready FunctionType.
 /// Registration of an identified return type cannot spend the last
 /// revision needed to create the requested function.

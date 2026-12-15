@@ -1,5 +1,45 @@
 # M6 implementation checkpoints
 
+## Protected stack field projection
+
+`alloca(schema)` returns a `StackAddress`. A generated field selector
+projects that address within the writer, keeping the field schema, pointer
+address space, ABI alignment and point availability. The result can feed
+loads, stores or another stack field projection. The sealed
+`ProtectedAddress` capability admits both protected address forms through
+these operations without invoking downstream conversions.
+
+```rust,ignore
+let schema = emit.admit_alloca::<Record>()?;
+let record = emit.alloca(schema)?;
+let offset = emit.field_gep(record, RecordFields::OFFSET)?;
+let literal = ir.i64_type().const_int(0i64);
+let initial = emit.resolve(offset.id())?.interpret_value(literal.as_erased())?;
+emit.store(emit.available_value(initial.id())?, offset)?;
+let old = emit.load(offset)?;
+emit.store(old, offset)?;
+```
+
+The [implementation test](../../crates/llvmkit-ir/tests/builder_typed_memory.rs)
+exercises a runtime loop. Each unnamed emission
+can return `PublicationError` for interruption, an active assembly reader
+or an exhausted revision. The stack base proves this GEP cannot fold with
+either built-in folder. Its index literals are interned after publication
+has been admitted. Selection remains independently total. The GEP uses
+empty no-wrap flags.
+
+An independent address admitted for load/store does not establish
+stack-derived provenance. Its GEP can still need source eligibility and
+constant folding. The next Record slice wires protected operands and
+folding through arithmetic and literal stores.
+
+The `crates` tree `db4589d7341b0da0ea311a76e556a19602012945` passed
+23 focused integration tests, the two stack revision tests, seven
+interruption tests and the four downstream compiler suites on Rust 1.96.0.
+Workspace Clippy passed for all targets and features with `-D warnings`.
+The protected Record loop printed the same IR as the preceding checkpoint
+and passed LLVM 22.1.4 assembly, verification and use-list checks.
+
 ## Classified GEP operands and result identities
 
 `GepInst` exposes its base, indexing path and result as scalar or vector

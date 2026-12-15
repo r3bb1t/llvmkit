@@ -177,6 +177,17 @@ impl<Name: AsRef<str>> AsRef<str> for GepResultName<'_, Name> {
     }
 }
 
+fn field_gep_indices<'ctx, B: ModuleBrand>(
+    module: ModuleRef<'ctx, B>,
+    field: u32,
+) -> [Value<'ctx, B>; 2] {
+    let i32_ty = module.i32_type();
+    [
+        i32_ty.const_zero().as_erased(),
+        i32_ty.const_int(field.cast_signed()).as_erased(),
+    ]
+}
+
 /// What a `ptrtoaddr` source type says about the result: the address space
 /// whose index width the result takes, and the lane count when the source is
 /// a vector of pointers.
@@ -557,7 +568,8 @@ mod emission_fault_tests;
 mod position;
 pub use folder::PositionFolder;
 pub use position::{
-    At, AvailabilityValueId, Available, AvailableAddress, IntoPositionedIntValue, StackSchema,
+    At, AvailabilityValueId, Available, AvailableAddress, IntoPositionedIntValue, ProtectedAddress,
+    StackAddress, StackSchema,
 };
 
 /// The bound for downstream helpers that use the general instruction
@@ -7800,21 +7812,8 @@ where
         let address = ptr.admit_pointer(self.mutable_ref(), CrateOnly(()))?;
         let (source, name) =
             self.gep_source_type::<Schema, _>(address.access, &[address.ptr.as_erased()], &name)?;
-        let structure = StructType::<crate::BodySet, B>::new(
-            source.slot_trusting_same_module(),
-            self.mutable_ref(),
-        );
-        // Schema registration fixed this body and the selector proves its
-        // ordinal is present. Neither depends on the base pointer's bits.
-        let index = field.index();
-        let access = structure
-            .field_type(index as usize)
-            .expect("an admitted schema contains its selected field");
-        let i32_ty = self.mutable_ref().i32_type();
-        let indices = [
-            i32_ty.const_zero().as_erased(),
-            i32_ty.const_int(index.cast_signed()).as_erased(),
-        ];
+        let access = field.project(source);
+        let indices = field_gep_indices(self.mutable_ref(), field.index());
         let ptr = self.emit_scalar_gep(source, address.ptr, &indices, flags, name)?;
         Ok(TypedPointerValue::new_admitted(ptr, access))
     }

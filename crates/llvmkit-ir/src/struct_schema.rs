@@ -1759,6 +1759,18 @@ where
     pub const fn index(self) -> u32 {
         I
     }
+
+    /// The field slot in a registered body for this selector's schema.
+    pub(crate) fn project<'ctx, B: ModuleBrand, C: Capability>(
+        self,
+        source: Type<'ctx, B, C>,
+    ) -> Type<'ctx, B, C> {
+        let structure =
+            StructType::<BodySet, B, C>::new(source.slot_trusting_same_module(), source.module);
+        structure
+            .field_type(I as usize)
+            .expect("an admitted schema contains its selected field")
+    }
 }
 
 // `$generics` / `$tuple` are matched as single opaque token trees (each a
