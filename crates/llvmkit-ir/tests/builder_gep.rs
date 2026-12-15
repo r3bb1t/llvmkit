@@ -8,9 +8,9 @@
 //! or mirrors a `test/Assembler/getelementptr*.ll` fixture.
 
 use llvmkit_ir::{
-    BuilderError, Dyn, GepIndex, GepNoWrapFlags, GepPointer, InstructionKind, InstructionView,
-    IrBuilder, IrError, Linkage, Module, VectorType, address_space, indexed_gep_type, lanes,
-    module_new,
+    BuilderError, Dyn, DynBrand, GepAccess, GepIndex, GepNoWrapFlags, GepPointer, InstructionKind,
+    InstructionView, IrBuilder, IrError, Linkage, Module, ReadOnly, VectorType, address_space,
+    indexed_gep_type, lanes, module_new,
 };
 
 /// Port of `unittests/IR/InstructionsTest.cpp::TEST(InstructionsTest, GEPIndices)`
@@ -298,6 +298,188 @@ fn classified_gep_fold_keeps_the_base_identity() -> Result<(), IrError> {
     assert_eq!(result.ty().address_space(), address_space::<5>());
     assert!(!format!("{module}").contains("getelementptr"));
     Ok(())
+}
+
+/// LLVM's getIndexedType and getGEPReturnType determine independent
+/// parts of the result. llvmkit retains both in the persistent ID.
+#[test]
+fn vector_gep_access_preserves_terminal_type_across_resolution() -> Result<(), IrError> {
+    for scalable in [false, true] {
+        let mut module = Module::dynamic("vector-gep-schema")?;
+        let mut key = module.layout_token();
+        let m = key.module();
+        let pointer = m.ptr_type_in::<5>();
+        let integer = m.int_type_n::<37>();
+        let (pointers, indices) = if scalable {
+            (
+                VectorType::scalable_of(pointer, lanes::<2>()).as_type(),
+                VectorType::scalable_of(integer, lanes::<2>()).as_type(),
+            )
+        } else {
+            (
+                VectorType::of(pointer, lanes::<2>()).as_type(),
+                VectorType::of(integer, lanes::<2>()).as_type(),
+            )
+        };
+        let source = m.array_type(integer, 4)?;
+        let f = key.globals().add_function_dyn(
+            "f",
+            m.function_type(m.void_type(), [pointer.as_type(), pointers, indices])?,
+            Linkage::External,
+        )?;
+        let f = m.resolve(f)?;
+        let entry = f.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
+        let scalar = GepPointer::try_from(f.param(0)?.as_erased())?;
+        let vector = GepPointer::try_from(f.param(1)?.as_erased())?;
+        let index = GepIndex::try_from(f.param(2)?.as_erased())?;
+        let zero = GepIndex::try_from(integer.const_zero().as_erased())?;
+        let scalar_base =
+            b.gep_access_with_indices(source, scalar, [zero, index], GepNoWrapFlags::empty(), "")?;
+        let vector_base =
+            b.gep_access_with_indices(source, vector, [zero, zero], GepNoWrapFlags::empty(), "")?;
+        assert_eq!(b.insert_block().instruction_count()?, 2);
+        b.ret_void()?;
+        let module = module.verify()?;
+        let foreign = Module::dynamic("foreign")?;
+        assert!(matches!(
+            foreign.resolve(vector_base),
+            Err(IrError::ForeignValueId)
+        ));
+        for id in [scalar_base, vector_base] {
+            let view: GepAccess<'_, DynBrand, ReadOnly> = module.resolve(id)?;
+            assert_eq!(
+                view.id().erase_schema().as_value_id(),
+                id.erase_schema().as_value_id()
+            );
+            assert_eq!(
+                view.access_type(),
+                module.as_view().int_type_n::<37>().as_type()
+            );
+            let GepAccess::Vector(vector) = view else {
+                panic!("expected a vector address");
+            };
+            let resolved = module.resolve(vector.id())?;
+            assert_eq!(resolved.access_type(), view.access_type());
+            assert_eq!(resolved.ty().element_count().known_min(), lanes::<2>());
+            assert_eq!(resolved.ty().element_count().is_scalable(), scalable);
+            assert_eq!(
+                resolved.ty().pointer_element().address_space(),
+                address_space::<5>()
+            );
+            let pointer_id = id.erase_schema().as_value_id();
+            let inst = InstructionView::try_from(module.resolve(pointer_id)?)?;
+            let Some(InstructionKind::Gep(gep)) = inst.kind() else {
+                panic!("expected an immediately published GEP");
+            };
+            assert_eq!(
+                gep.result().id().as_value_id(),
+                vector.erase_schema().as_erased().id()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// LLVM folds the zero offset to the vector base. The selected access
+/// type remains separate from the shared underlying pointer identity.
+#[test]
+fn vector_gep_access_preserves_selected_type_after_folding() -> Result<(), IrError> {
+    let mut module = module_new!("vector-gep-fold")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let f = m.resolve(f)?;
+    let entry = f.append_basic_block(&mut key, "entry")?;
+    let b = f.builder(&mut key).position_at_end(entry)?;
+    let pointers = VectorType::of(m.ptr_type_in::<7>(), lanes::<2>())
+        .as_type()
+        .null_value()
+        .expect("pointer vectors have a zero constant")
+        .as_erased();
+    let scalar_pointer = m.ptr_type_in::<7>().const_null().as_erased();
+    let i64_ty = m.i64_type();
+    let zero = GepIndex::try_from(i64_ty.const_zero().as_erased())?;
+    for (base, vector) in [(pointers, true), (scalar_pointer, false)] {
+        let base_pointer = GepPointer::try_from(base)?;
+        for source in [m.i32_type().as_type(), m.f64_type().as_type()] {
+            let id = b.gep_access_with_indices(
+                source,
+                base_pointer,
+                [zero],
+                GepNoWrapFlags::empty(),
+                "",
+            )?;
+            assert_eq!(id.erase_schema().as_value_id(), base.id());
+            let result = m.resolve(id)?;
+            assert_eq!(result.access_type(), source);
+            assert_eq!(matches!(result, GepAccess::Vector(_)), vector);
+        }
+    }
+    assert!(b.insert_block().is_empty()?);
+    b.ret_void()?;
+    module.verify_borrowed()
+}
+
+/// LLVM's verifier requires agreement in the entire element count, even
+/// when two vector types have the same known minimum lane count. It also
+/// rejects scalable structs as GEP sources.
+#[test]
+fn vector_gep_access_refuses_invalid_inputs_before_folding() -> Result<(), IrError> {
+    let mut module = module_new!("vector-gep-incompatible-counts")?;
+    let mut key = module.layout_token();
+    let m = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let f = m.resolve(f)?;
+    let entry = f.append_basic_block(&mut key, "entry")?;
+    let b = f.builder(&mut key).position_at_end(entry)?;
+    let pointer = VectorType::of(m.ptr_type_in::<5>(), lanes::<2>())
+        .as_type()
+        .null_value()
+        .expect("pointer vectors have a zero constant")
+        .as_erased();
+    let base = GepPointer::try_from(pointer)?;
+    let integer = m.i32_type();
+    for index_ty in [
+        VectorType::of(integer, lanes::<4>()).as_type(),
+        VectorType::scalable_of(integer, lanes::<2>()).as_type(),
+    ] {
+        let offset = index_ty
+            .null_value()
+            .expect("integer vectors have a zero constant")
+            .as_erased();
+        assert!(matches!(
+            b.gep_access_with_indices(
+                integer,
+                base,
+                [GepIndex::try_from(offset)?],
+                GepNoWrapFlags::empty(),
+                ""
+            ),
+            Err(IrError::Builder(BuilderError::GepVectorWidthMismatch))
+        ));
+        assert_eq!(offset.num_uses()?, 0);
+    }
+    let scalable_vector = VectorType::scalable_of(integer, lanes::<2>()).as_type();
+    let scalable_struct = m.struct_type([scalable_vector, scalable_vector])?;
+    assert!(matches!(
+        b.gep_access_with_indices(
+            scalable_struct,
+            base,
+            [GepIndex::try_from(integer.const_zero().as_erased())?],
+            GepNoWrapFlags::empty(),
+            ""
+        ),
+        Err(IrError::Builder(BuilderError::GepScalableStructSource))
+    ));
+    assert_eq!(pointer.num_uses()?, 0);
+    assert!(b.insert_block().is_empty()?);
+    b.ret_void()?;
+    module.verify_borrowed()
 }
 
 /// llvmkit-specific. Dynamic branding does not imply the type and the

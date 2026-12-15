@@ -211,16 +211,17 @@ impl<Name: AsRef<str>> AsRef<str> for GepResultName<'_, Name> {
     }
 }
 
-/// One admitted scalar indexing path, retaining its exact physical result.
-/// The path and projected type travel with the source, base and flags
-/// until publication or folding consumes them.
-struct AdmittedScalarGep<'ctx, A: crate::AddrSpace, B: ModuleBrand> {
+/// An indexing path through an already admitted source type and operands.
+/// Retains the result until publication or folding consumes the path.
+struct AdmittedGep<'ctx, B: ModuleBrand, Base = Value<'ctx, B>> {
     source: Type<'ctx, B>,
     indexed_type: Type<'ctx, B>,
-    base: PointerValue<'ctx, A, B>,
+    base: Base,
     indices: Vec<Value<'ctx, B>>,
     flags: GepNoWrapFlags,
 }
+
+type AdmittedScalarGep<'ctx, A, B> = AdmittedGep<'ctx, B, PointerValue<'ctx, A, B>>;
 
 fn field_gep_indices<'ctx, B: ModuleBrand>(
     module: ModuleRef<'ctx, B>,
@@ -8053,42 +8054,22 @@ where
         self.gep_inner(source_ty, ptr, indices, flags, name)
     }
 
-    /// The IR type a `getelementptr` produces. Port of
-    /// `GetElementPtrInst::getGEPReturnType` (`IR/Instructions.h`), branch
-    /// for branch and in upstream's order.
-    ///
-    /// `index_tys` carries the index operands' *types* rather than the
-    /// operands: the routine reads nothing but `Index->getType()`, so hoisting
-    /// that projection is a spelling change, and it lets the caller pass the
-    /// values it has already lifted without a second borrow.
-    fn gep_return_type<Indices>(
+    /// The IR result type of a GEP, following `getGEPReturnType`.
+    fn gep_return_type(
         &self,
         pointer_ty: Type<'ctx, B>,
-        index_tys: Indices,
-    ) -> Type<'ctx, B>
-    where
-        Indices: IntoIterator<Item = Type<'ctx, B>>,
-    {
-        // Vector GEP
-        let ty = pointer_ty;
-        if ty.data().as_vector().is_some() {
-            return ty;
+        base_lanes: Option<ElementCount>,
+        result_lanes: Option<ElementCount>,
+    ) -> Type<'ctx, B> {
+        if let (None, Some(lanes)) = (base_lanes, result_lanes) {
+            let id = self.module.context().vector_type_with_scalability(
+                pointer_ty.slot_trusting_same_module(),
+                lanes.known_min(),
+                lanes.is_scalable(),
+            );
+            return Type::new(id, self.mutable_ref());
         }
-        for index_ty in index_tys {
-            if let Some((_, lanes, scalable)) = index_ty.data().as_vector() {
-                // `ElementCount EltCount = IndexVTy->getElementCount();`
-                // `return VectorType::get(Ty, EltCount);` -- `ElementCount` is
-                // the (minimum lane count, scalable) pair destructured above.
-                let id = self.module.context().vector_type_with_scalability(
-                    ty.slot_trusting_same_module(),
-                    lanes,
-                    scalable,
-                );
-                return Type::new(id, self.mutable_ref());
-            }
-        }
-        // Scalar GEP
-        ty
+        pointer_ty
     }
 
     /// `getelementptr FLAGS <source-ty>, <base>, <indices>` on erased
@@ -8143,8 +8124,8 @@ where
                 Ok(value)
             })
             .collect::<IrResult<Vec<_>>>()?;
-        self.emit_admitted_gep(source_ty, ptr_value, &index_values, flags, name)
-            .map(Value::id)
+        let path = self.admit_gep_path(source_ty, ptr_value, index_values, flags)?;
+        self.emit_raw_gep(path, name).map(Value::id)
     }
 
     /// Emit or fold a GEP whose operand categories are already established.
@@ -8158,65 +8139,149 @@ where
         flags: GepNoWrapFlags,
         name: impl AsRef<str>,
     ) -> IrResult<GepPointerId<B>> {
-        let source_ty = self.admit_type(source_ty)?;
+        let source = self.admit_type(source_ty)?;
+        let path = self.admit_classified_gep(source, ptr, indices, flags)?;
+        let result = self.emit_raw_gep(path, name)?;
+        Ok(GepPointer::from_admitted_pointer(result).id())
+    }
+
+    /// Emit or fold a GEP, retaining its exact physical access type.
+    ///
+    /// The selected source type must be eligible for GEP and the indices
+    /// must select a valid access type. Vector base and index operands must
+    /// agree on the exact element count, including scalability. The result
+    /// retains that count and the base address space.
+    ///
+    /// A trusted folder may return an existing value with the same address
+    /// type. The result still carries the selected access type; no nominal
+    /// schema or object bounds are inferred from the physical indexing path.
+    pub fn gep_access_with_indices(
+        &self,
+        source_ty: impl IrType<'ctx, B>,
+        ptr: GepPointer<'ctx, B, impl Capability>,
+        indices: impl IntoIterator<Item = GepIndex<'ctx, B, impl Capability>>,
+        flags: GepNoWrapFlags,
+        name: impl AsRef<str>,
+    ) -> IrResult<crate::GepAccessId<B>>
+    where
+        F: TrustedFolder<'ctx, B>,
+    {
+        let source = self.admit_type(source_ty)?;
+        Self::require_gep_source(source)?;
+        let path = self.admit_classified_gep(source, ptr, indices, flags)?;
+        let projected = path.indexed_type;
+        crate::type_components::require_component(crate::TypePosition::AccessSchema, projected)?;
+        let base_ty = path.base.ty();
+        let base_lanes = base_ty.data().element_count();
+        let lanes = crate::constants::gep_lane_count(
+            base_lanes,
+            path.indices
+                .iter()
+                .map(|index| index.ty().data().element_count()),
+        )
+        .map_err(|_| BuilderError::GepVectorWidthMismatch)?;
+        let result_ty = self.gep_return_type(base_ty, base_lanes, lanes);
+        let result = self.emit_admitted_gep(path, result_ty, name)?;
+        Ok(match GepPointer::from_admitted_pointer(result) {
+            GepPointer::Scalar(pointer) => crate::GepAccessId::Scalar(
+                DynamicPointerValue::new_admitted(pointer, projected, None).id(),
+            ),
+            GepPointer::Vector(pointers) => crate::GepAccessId::Vector(
+                crate::DynamicVectorPointerValue::new_admitted(pointers, projected).id(),
+            ),
+        })
+    }
+
+    fn admit_classified_gep(
+        &self,
+        source: Type<'ctx, B>,
+        ptr: GepPointer<'ctx, B, impl Capability>,
+        indices: impl IntoIterator<Item = GepIndex<'ctx, B, impl Capability>>,
+        flags: GepNoWrapFlags,
+    ) -> IrResult<AdmittedGep<'ctx, B>> {
         let owner = self.mutable_ref();
-        let ptr = ptr.as_erased().admitted_at(owner)?;
+        let base = ptr.as_erased().admitted_at(owner)?;
         let indices = indices
             .into_iter()
             .map(|index| index.as_erased().admitted_at(owner))
             .collect::<IrResult<Vec<_>>>()?;
-        let result = self.emit_admitted_gep(source_ty, ptr, &indices, flags, name)?;
-        Ok(GepPointer::from_admitted_pointer(result).id())
+        self.admit_gep_path(source, base, indices, flags)
+    }
+
+    fn admit_gep_path<Base>(
+        &self,
+        source: Type<'ctx, B>,
+        base: Base,
+        indices: Vec<Value<'ctx, B>>,
+        flags: GepNoWrapFlags,
+    ) -> IrResult<AdmittedGep<'ctx, B, Base>> {
+        let indexed_type = crate::constants::gep_indexed_type(
+            self.module,
+            source.slot_trusting_same_module(),
+            indices
+                .iter()
+                .map(|value| value.slot_trusting_same_module()),
+        )
+        .ok_or(IrError::GepInvalidIndices)?;
+        Ok(AdmittedGep {
+            source,
+            indexed_type: Type::new(indexed_type, self.mutable_ref()),
+            base,
+            indices,
+            flags,
+        })
+    }
+
+    fn emit_raw_gep(
+        &self,
+        path: AdmittedGep<'ctx, B>,
+        name: impl AsRef<str>,
+    ) -> IrResult<Value<'ctx, B>> {
+        let base_ty = path.base.ty();
+        // Preserve the verifier-staged entry point's precedence: the base
+        // determines the result count if vector, otherwise the first
+        // vector index. Verification checks agreement among all operands.
+        let base_lanes = base_ty.data().element_count();
+        let lanes = base_lanes.or_else(|| {
+            path.indices
+                .iter()
+                .find_map(|index| index.ty().data().element_count())
+        });
+        let result_ty = self.gep_return_type(base_ty, base_lanes, lanes);
+        self.emit_admitted_gep(path, result_ty, name)
     }
 
     fn emit_admitted_gep(
         &self,
-        source_ty: Type<'ctx, B>,
-        ptr_value: Value<'ctx, B>,
-        index_values: &[Value<'ctx, B>],
-        flags: GepNoWrapFlags,
+        path: AdmittedGep<'ctx, B>,
+        result_ty: Type<'ctx, B>,
         name: impl AsRef<str>,
     ) -> IrResult<Value<'ctx, B>> {
-        let source_ty_id = source_ty.slot_trusting_same_module();
-        let index_slots = || {
-            index_values
-                .iter()
-                .map(|value| value.slot_trusting_same_module())
-        };
-        // `ResultElementType(getIndexedType(PointeeType, IdxList))`. Upstream
-        // stores the null and lets `Verifier::visitGetElementPtrInst`'s
-        // `Check(ElTy, "Invalid indices for GEP pointer type!")` report it;
-        // llvmkit has no null type to store, so the null is spelled as a
-        // rejection here -- the same substitution `Self::gep_inner` makes.
-        if crate::constants::gep_indexed_type(self.module, source_ty_id, index_slots()).is_none() {
-            return Err(IrError::GepInvalidIndices);
-        }
-        // `Instruction(getGEPReturnType(Ptr, IdxList), GetElementPtr, ...)`.
-        let result_ty =
-            self.gep_return_type(ptr_value.ty(), index_values.iter().map(|index| index.ty()));
-        if self
-            .fold_operands_resolved(core::iter::once(ptr_value).chain(index_values.iter().copied()))
-            && let Some(folded) = self.folder.fold_gep_dyn(
-                self.fold_writer(),
-                source_ty,
-                ptr_value,
-                index_values,
-                flags,
-            )?
+        let AdmittedGep {
+            source,
+            base,
+            indices,
+            flags,
+            ..
+        } = path;
+        let result_slot = result_ty.slot_trusting_same_module();
+        if self.fold_operands_resolved(core::iter::once(base).chain(indices.iter().copied()))
+            && let Some(folded) =
+                self.folder
+                    .fold_gep_dyn(self.fold_writer(), source, base, &indices, flags)?
         {
-            return self.checked_folded_value(folded, result_ty.slot_trusting_same_module());
+            return self.checked_folded_value(folded, result_slot);
         }
         let payload = GepInstData::new(
-            source_ty_id,
-            ptr_value.slot_trusting_same_module(),
-            index_slots(),
+            source.slot_trusting_same_module(),
+            base.slot_trusting_same_module(),
+            indices
+                .iter()
+                .map(|value| value.slot_trusting_same_module()),
             flags,
         );
-        let inst = self.publish_instruction(
-            result_ty.slot_trusting_same_module(),
-            InstructionKindData::Gep(payload),
-            name,
-        )?;
+        let inst =
+            self.publish_instruction(result_slot, InstructionKindData::Gep(payload), name)?;
         Ok(inst.to_erased())
     }
 
@@ -8259,23 +8324,7 @@ where
             .into_iter()
             .map(|index| index.into_int_value(owner).map(IntValue::as_erased))
             .collect::<IrResult<Vec<_>>>()?;
-        // GetIndexedType skips the first index, which already carries the
-        // scalar integer invariant from the operand lift.
-        let indexed_type = crate::constants::gep_indexed_type(
-            self.module,
-            source.slot_trusting_same_module(),
-            indices
-                .iter()
-                .map(|index| index.slot_trusting_same_module()),
-        )
-        .ok_or(IrError::GepInvalidIndices)?;
-        Ok(AdmittedScalarGep {
-            source,
-            indexed_type: Type::new(indexed_type, owner),
-            base,
-            indices,
-            flags,
-        })
+        self.admit_gep_path(source, base, indices, flags)
     }
 
     fn emit_indexed_scalar_gep<A: crate::AddrSpace>(

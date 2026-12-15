@@ -3047,6 +3047,9 @@ pub enum BuilderError {
     /// The GEP source is a struct that contains a scalable vector.
     #[error("getelementptr cannot target a structure that contains a scalable vector type")]
     GepScalableStructSource,
+    /// Two vector operands differ in fixed or scalable element count.
+    #[error("getelementptr vector operands must have the same element count")]
+    GepVectorWidthMismatch,
     /// The stack type is or contains a target extension that cannot be local.
     #[error("Alloca has illegal target extension type")]
     AllocaIllegalTargetExtType,

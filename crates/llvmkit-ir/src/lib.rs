@@ -84,6 +84,7 @@ pub mod float_kind;
 pub mod fmf;
 pub mod function;
 pub mod function_signature;
+mod gep_access;
 pub mod gep_no_wrap_flags;
 pub mod global_alias;
 pub mod global_ifunc;
@@ -433,6 +434,9 @@ pub use access_schema::{
 pub use analysis::target_library_info::{LibFunc, TargetLibraryInfo};
 pub use dynamic_pointer_value::{
     DynamicAccessValue, DynamicAccessValueId, DynamicPointerValue, DynamicPointerValueId,
+};
+pub use gep_access::{
+    DynamicVectorPointerValue, DynamicVectorPointerValueId, GepAccess, GepAccessId,
 };
 #[doc(hidden)]
 pub use phi_check::{PhiCoherenceError, check_function_phi_coherence};

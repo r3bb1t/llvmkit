@@ -763,6 +763,8 @@ impl<T: crate::IrField, A: AddrSpace, B: ModuleBrand> sealed::Sealed<B>
 }
 impl<A: AddrSpace, B: ModuleBrand> sealed::Sealed<B> for crate::DynamicPointerValueId<A, B> {}
 impl<B: ModuleBrand> sealed::Sealed<B> for crate::DynamicAccessValueId<B> {}
+impl<B: ModuleBrand> sealed::Sealed<B> for crate::DynamicVectorPointerValueId<B> {}
+impl<B: ModuleBrand> sealed::Sealed<B> for crate::GepAccessId<B> {}
 impl<T: crate::IrField, B: ModuleBrand> sealed::Sealed<B> for crate::StaticAccessValueId<T, B> {}
 
 /// Resolve a value id back into its borrowing handle within a module.

@@ -1,5 +1,28 @@
 # M6 implementation checkpoints
 
+## Vector GEP physical access schemas
+
+`gep_access_with_indices` carries the selected physical LLVM type
+through folding, emission and owner/liveness admission. A vector
+address also retains its address space and exact fixed or scalable
+count. It supports explicit schema erasure and has no ordinary scalar
+load or store capability. The new route checks lane agreement and
+source eligibility. Raw scalar and classified builders share its
+indexing step and retain their existing construction boundaries.
+Parsed access-schema observations and the complete transient proof
+through the constant-expression folder remain open.
+
+The `crates` tree `5b79f6fe02d0a20b0e85ae91722581db56c126f4` passed
+48 focused IR tests, 144 parser tests and the compile-fail scalar
+load/store doctest on Rust 1.96.0. LLVM 22.1.4 verified llvmkit's
+fixed and scalable i37 indexing paths in address space 5 and their
+use lists. Workspace Clippy passed for all targets and features with
+`-D warnings`.
+
+On x86-64, a raw dynamic pointer vector view and ID occupy 24 and 16
+bytes. The schema-bearing forms occupy 32 and 24 bytes. The general
+scalar-or-vector access view and ID occupy 56 and 48 bytes.
+
 ## Integer division, remainder, shifts and bitwise operators
 
 The remaining integer binary instructions resolve to concrete scalar or

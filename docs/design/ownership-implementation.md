@@ -1319,6 +1319,9 @@ and scalar access schemas. The checks below describe the full milestone.
 - [x] Share struct field-index admission across instructions and constants.
   Reject invalid constant field types before folding or use registration.
   Preserve the parser's LLVM diagnostics without walking the path twice.
+- [x] Retain the selected physical type through fixed and scalable vector
+  GEP emission, folding and address ID resolution. Reject mismatched lane
+  counts and keep scalar memory operations unavailable on these addresses.
 - [x] Admit scalar load/store addresses at a protected point. Retain
   schema and availability through immediate unnamed loads and compatible
   stores. Check exhaustion and interruption on the shared publication
