@@ -28,7 +28,8 @@ use super::float_kind::FloatKind;
 use super::{IrError, IrResult};
 use crate::support::alignment::Align;
 use crate::support::atomic_ordering::{
-    AtomicOrdering, CmpXchgFailureOrdering, CmpXchgSuccessOrdering, FenceOrdering,
+    AtomicLoadOrdering, AtomicRmwOrdering, AtomicStoreOrdering, CmpXchgFailureOrdering,
+    CmpXchgSuccessOrdering, FenceOrdering,
 };
 // Only the crate-internal raw-phi authoring surface lifts through these, and
 // that surface is `#[cfg(test)]` — block arguments are the public way to
@@ -500,9 +501,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> LoadInst<'ctx, B, C> {
     pub fn is_volatile(self) -> bool {
         self.payload().volatile
     }
-    /// Atomic-ordering on this load. Mirrors `LoadInst::getOrdering`
-    /// in `Instructions.h`. Returns `NotAtomic` for ordinary non-atomic loads.
-    pub fn ordering(self) -> AtomicOrdering {
+    /// Atomic ordering on this load, or `None` if it is non-atomic.
+    pub fn ordering(self) -> Option<AtomicLoadOrdering> {
         self.payload().ordering
     }
     /// Synchronization scope on this load. Mirrors
@@ -510,7 +510,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> LoadInst<'ctx, B, C> {
     pub fn sync_scope(self) -> SyncScope {
         self.payload().sync_scope.clone()
     }
-    /// `true` when this load carries a non-`NotAtomic` ordering. Mirrors
+    /// `true` when this load carries an atomic ordering. Mirrors
     /// `LoadInst::isAtomic` in `Instructions.h`.
     pub fn is_atomic(self) -> bool {
         self.payload().is_atomic()
@@ -564,9 +564,8 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> StoreInst<'ctx, B, C> {
     pub fn is_volatile(self) -> bool {
         self.payload().volatile
     }
-    /// Atomic-ordering on this store. Mirrors `StoreInst::getOrdering`
-    /// in `Instructions.h`. Returns `NotAtomic` for ordinary non-atomic stores.
-    pub fn ordering(self) -> AtomicOrdering {
+    /// Atomic ordering on this store, or `None` if it is non-atomic.
+    pub fn ordering(self) -> Option<AtomicStoreOrdering> {
         self.payload().ordering
     }
     /// Synchronization scope on this store. Mirrors
@@ -574,10 +573,15 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> StoreInst<'ctx, B, C> {
     pub fn sync_scope(self) -> SyncScope {
         self.payload().sync_scope.clone()
     }
-    /// `true` when this store carries a non-`NotAtomic` ordering. Mirrors
+    /// `true` when this store carries an atomic ordering. Mirrors
     /// `StoreInst::isAtomic` in `Instructions.h`.
     pub fn is_atomic(self) -> bool {
         self.payload().is_atomic()
+    }
+    /// Whether this store is non-volatile and either non-atomic or
+    /// unordered. Mirrors `StoreInst::isUnordered` in `Instructions.h`.
+    pub fn is_unordered(self) -> bool {
+        self.payload().is_unordered()
     }
 }
 
@@ -3171,7 +3175,7 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> AtomicRmwInst<'ctx, B, C> {
     pub fn align(self) -> Option<Align> {
         self.payload().align.align()
     }
-    pub fn ordering(self) -> AtomicOrdering {
+    pub fn ordering(self) -> AtomicRmwOrdering {
         self.payload().ordering
     }
     pub fn sync_scope(self) -> SyncScope {

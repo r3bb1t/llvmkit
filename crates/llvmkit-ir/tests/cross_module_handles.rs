@@ -20,7 +20,7 @@
 //! llvmkit gives each module its own type arena.
 
 use llvmkit_ir::{
-    AddressSpace, Align, Analyses, ArrayType, AtomicOrdering, AtomicRmwBinOp, AtomicRmwConfig,
+    AddressSpace, Align, Analyses, ArrayType, AtomicRmwBinOp, AtomicRmwConfig, AtomicRmwOrdering,
     BasicBlock, CallInst, CallSiteConfig, CastOpcode, CastOperation, DominatorTreeAnalysis, Dyn,
     DynBrand, FastMathFlags, FloatDyn, FloatValue, FnCx, FnReport, FunctionId, FunctionPass,
     GepNoWrapFlags, InlineAsmOptions, InstructionView, IntDyn, IntValue, InvokeInst, IrBuilder,
@@ -3828,7 +3828,7 @@ fn an_operand_or_clause_setter_rejects_a_handle_from_another_module() {
             AtomicRmwBinOp::Add,
             pointer,
             narrow,
-            AtomicRmwConfig::new(AtomicOrdering::Monotonic, SyncScope::System),
+            AtomicRmwConfig::new(AtomicRmwOrdering::Monotonic, SyncScope::System),
             "old",
         )
         .expect("atomicrmw");

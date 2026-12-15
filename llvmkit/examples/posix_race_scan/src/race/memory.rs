@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use llvmkit::ir::{
-    AddressSpace, AtomicOrdering, GlobalId, GlobalVariable, InstructionKind, InstructionView,
-    IrResult, LocationExtent, ModRefInfo, ModuleBrand, ReadOnly, SyncScope, ThreadLocalMode, Value,
+    AddressSpace, GlobalId, GlobalVariable, InstructionKind, InstructionView, IrResult,
+    LocationExtent, ModRefInfo, ModuleBrand, ReadOnly, SyncScope, ThreadLocalMode, Value,
     VerifiedRead, pointer_base_with_constant_offset,
 };
 use llvmkit::transforms::is_alloca_promotable;
@@ -22,8 +22,8 @@ pub(super) enum Atomicity {
 }
 
 impl Atomicity {
-    fn from_ir(ordering: AtomicOrdering, scope: SyncScope) -> Result<Self, MemoryGap> {
-        if ordering == AtomicOrdering::NotAtomic {
+    fn from_ir(is_atomic: bool, scope: SyncScope) -> Result<Self, MemoryGap> {
+        if !is_atomic {
             Ok(Self::Ordinary)
         } else if scope == SyncScope::System {
             Ok(Self::SystemAtomic)
@@ -107,10 +107,10 @@ pub(super) fn effect<'read, B: ModuleBrand>(
     let memory = read.memory_instruction(instruction)?;
     let operation = match instruction.kind() {
         Some(InstructionKind::Load(load)) => {
-            Atomicity::from_ir(load.ordering(), load.sync_scope()).map(Operation::Read)
+            Atomicity::from_ir(load.is_atomic(), load.sync_scope()).map(Operation::Read)
         }
         Some(InstructionKind::Store(store)) => {
-            Atomicity::from_ir(store.ordering(), store.sync_scope()).map(Operation::Write)
+            Atomicity::from_ir(store.is_atomic(), store.sync_scope()).map(Operation::Write)
         }
         Some(InstructionKind::AtomicRmw(update)) if update.sync_scope() == SyncScope::System => {
             Ok(Operation::AtomicUpdate)

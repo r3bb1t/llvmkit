@@ -143,6 +143,18 @@ ordering_domain!(
 );
 
 ordering_domain!(
+    /// Ordering for an atomic load. Mirrors the ordering domain in
+    /// `LLParser::parseLoad` and `Verifier::visitLoadInst`.
+    AtomicLoadOrdering, "atomic load", [Unordered, Monotonic, Acquire, SequentiallyConsistent]
+);
+
+ordering_domain!(
+    /// Ordering for an atomic store. Mirrors the ordering domain in
+    /// `LLParser::parseStore` and `Verifier::visitStoreInst`.
+    AtomicStoreOrdering, "atomic store", [Unordered, Monotonic, Release, SequentiallyConsistent]
+);
+
+ordering_domain!(
     /// Ordering for a successful compare-exchange. Mirrors
     /// `AtomicCmpXchgInst::isValidSuccessOrdering`.
     CmpXchgSuccessOrdering, "cmpxchg success", [
@@ -156,6 +168,14 @@ ordering_domain!(
     ///
     /// This ordering is independent of the success ordering.
     CmpXchgFailureOrdering, "cmpxchg failure", [Monotonic, Acquire, SequentiallyConsistent]
+);
+
+ordering_domain!(
+    /// Ordering for atomic read-modify-write. Mirrors the ordering
+    /// requirements of `AtomicRMWInst::Init`.
+    AtomicRmwOrdering, "atomicrmw", [
+        Monotonic, Acquire, Release, AcquireRelease, SequentiallyConsistent,
+    ]
 );
 
 /// Upstream provenance: mirrors `enum class AtomicOrdering` and `toIRString`
@@ -201,8 +221,42 @@ mod tests {
         );
     }
 
+    /// llvmkit-specific admission coverage over `LLParser::parseLoad`,
+    /// `LLParser::parseStore`, `Verifier::visitLoadInst`, and
+    /// `Verifier::visitStoreInst`.
+    #[test]
+    fn memory_ordering_admission_preserves_llvm_domains() {
+        use AtomicOrdering::*;
+
+        for ordering in AtomicOrdering::VARIANTS {
+            let load = AtomicLoadOrdering::try_from(ordering)
+                .ok()
+                .map(AtomicOrdering::from);
+            assert_eq!(
+                load,
+                matches!(
+                    ordering,
+                    Unordered | Monotonic | Acquire | SequentiallyConsistent
+                )
+                .then_some(ordering)
+            );
+            let store = AtomicStoreOrdering::try_from(ordering)
+                .ok()
+                .map(AtomicOrdering::from);
+            assert_eq!(
+                store,
+                matches!(
+                    ordering,
+                    Unordered | Monotonic | Release | SequentiallyConsistent
+                )
+                .then_some(ordering)
+            );
+        }
+    }
+
     /// llvmkit-specific admission coverage over `Verifier::visitFenceInst`
-    /// and `AtomicCmpXchgInst::isValidSuccessOrdering/isValidFailureOrdering`.
+    /// `AtomicCmpXchgInst::isValidSuccessOrdering/isValidFailureOrdering` and
+    /// `AtomicRMWInst::Init`.
     #[test]
     fn operation_ordering_admission_preserves_llvm_domains() {
         use AtomicOrdering::*;
@@ -224,6 +278,13 @@ mod tests {
                 .map(AtomicOrdering::from);
             assert_eq!(
                 success,
+                (!matches!(ordering, NotAtomic | Unordered)).then_some(ordering)
+            );
+            let rmw = AtomicRmwOrdering::try_from(ordering)
+                .ok()
+                .map(AtomicOrdering::from);
+            assert_eq!(
+                rmw,
                 (!matches!(ordering, NotAtomic | Unordered)).then_some(ordering)
             );
             let failure = CmpXchgFailureOrdering::try_from(ordering)

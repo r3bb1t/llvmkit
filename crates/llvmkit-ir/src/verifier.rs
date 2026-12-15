@@ -2537,7 +2537,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         inst: &InstructionView<'ctx, B, ReadOnly>,
         d: &AtomicRmwInstData,
     ) -> IrResult<()> {
-        use crate::support::atomic_ordering::AtomicOrdering as AO;
         let ptr_ty = self.value_type(d.ptr.get());
         if !self.module.context().type_data(ptr_ty).is_pointer_data() {
             return Err(self.fail(
@@ -2551,24 +2550,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             ));
         }
         let val_ty = self.value_type(d.value.get());
-        if !matches!(
-            d.ordering,
-            AO::Monotonic
-                | AO::Acquire
-                | AO::Release
-                | AO::AcquireRelease
-                | AO::SequentiallyConsistent
-        ) {
-            return Err(self.fail(
-                f,
-                bb,
-                VerifierRule::AtomicInvalidOrdering,
-                format!(
-                    "atomicrmw instructions cannot be unordered. (got {})",
-                    d.ordering
-                ),
-            ));
-        }
         let val_type = Type::<B, ReadOnly>::new(val_ty, self.module);
         let invalid_type = match d.op {
             crate::AtomicRmwBinOp::Xchg => {
@@ -3229,18 +3210,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         }
         // Atomic-specific rules. Mirrors `Verifier::visitLoadInst`.
         if l.is_atomic() {
-            use crate::support::atomic_ordering::AtomicOrdering;
-            if matches!(
-                l.ordering,
-                AtomicOrdering::Release | AtomicOrdering::AcquireRelease
-            ) {
-                return Err(self.fail(
-                    f,
-                    bb,
-                    VerifierRule::AtomicLoadInvalidOrdering,
-                    format!("Load cannot have Release ordering (got {})", l.ordering),
-                ));
-            }
             self.check_atomic_access_type(
                 f,
                 bb,
@@ -3293,18 +3262,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         };
         // Atomic-specific rules. Mirrors `Verifier::visitStoreInst`.
         if s.is_atomic() {
-            use crate::support::atomic_ordering::AtomicOrdering;
-            if matches!(
-                s.ordering,
-                AtomicOrdering::Acquire | AtomicOrdering::AcquireRelease
-            ) {
-                return Err(self.fail(
-                    f,
-                    bb,
-                    VerifierRule::AtomicStoreInvalidOrdering,
-                    format!("Store cannot have Acquire ordering (got {})", s.ordering),
-                ));
-            }
             self.check_atomic_access_type(
                 f,
                 bb,

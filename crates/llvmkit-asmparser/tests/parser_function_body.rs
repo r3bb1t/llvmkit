@@ -1376,6 +1376,50 @@ fn load_and_store_validate_their_operands() {
     }
 }
 
+/// llvmkit-specific location and precedence checks for
+/// `llvm/lib/AsmParser/LLParser.cpp::LLParser::parseLoad` and `parseStore`.
+#[test]
+fn atomic_load_store_ordering_refusals_preserve_diagnostic_precedence() {
+    for (body, expected, column) in [
+        (
+            "%v = load atomic i32, i32 0 release, align 4",
+            "load operand must be a pointer to a first class type",
+            25,
+        ),
+        (
+            "%v = load atomic i32, ptr %p release",
+            "atomic load must have explicit non-zero alignment",
+            25,
+        ),
+        (
+            "%v = load atomic i32, ptr %p acq_rel, align 4",
+            "atomic load cannot use Release ordering",
+            25,
+        ),
+        (
+            "store atomic i32 0, i32 0 acquire, align 4",
+            "store operand must be a pointer",
+            23,
+        ),
+        (
+            "store atomic i32 0, ptr %p acquire",
+            "atomic store must have explicit non-zero alignment",
+            16,
+        ),
+        (
+            "store atomic i32 0, ptr %p acq_rel, align 4",
+            "atomic store cannot use Acquire ordering",
+            16,
+        ),
+    ] {
+        let src = format!("define void @f(ptr %p) {{\n  {body}\n  ret void\n}}\n");
+        assert_eq!(
+            parse_expect_error_at(&src),
+            (expected.to_owned(), (2, column))
+        );
+    }
+}
+
 /// Ports the whole upstream `atomicrmw` negative family verbatim —
 /// `invalid-atomicrmw-add-must-be-integer-type.ll`,
 /// `invalid-atomicrmw-fadd-must-be-fp-type.ll`,
@@ -1466,6 +1510,31 @@ fn atomicrmw_validates_its_operand_per_operation() {
     );
     parse_and_print(
         "define void @f(ptr %p) {\nentry:\n  atomicrmw add ptr %p, i4 1 seq_cst\n  ret void\n}\n",
+    );
+}
+
+/// llvmkit-specific diagnostic cases from
+/// `llvm/lib/AsmParser/LLParser.cpp::LLParser::parseAtomicRMW` and
+/// `LLParser::parseOrdering`.
+#[test]
+fn atomicrmw_preserves_ordering_diagnostic_precedence() {
+    let unordered = "define void @f() {\n  %old = atomicrmw add i32 0, i32 1 unordered, align 4\n  ret void\n}\n";
+    assert_eq!(
+        parse_expect_error_at(unordered),
+        ("atomicrmw cannot be unordered".to_owned(), (3, 3))
+    );
+    let before_metadata = "define void @f(ptr %p) {\n  %old = atomicrmw add ptr %p, i32 1 unordered, align 4, !tag !0\n  ret void\n}\n!0 = !{}\n";
+    assert_eq!(
+        parse_expect_error_at(before_metadata),
+        ("atomicrmw cannot be unordered".to_owned(), (2, 58))
+    );
+    let not_atomic = "define void @f(ptr %p) {\n  %old = atomicrmw add ptr %p, i32 1 not_atomic\n  ret void\n}\n";
+    assert_eq!(
+        parse_expect_error_at(not_atomic),
+        (
+            "Expected ordering on atomic instruction".to_owned(),
+            (2, 38)
+        )
     );
 }
 

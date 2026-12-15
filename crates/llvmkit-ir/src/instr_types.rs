@@ -35,7 +35,8 @@ use crate::marker::Dyn;
 use crate::module::{ModuleBrand, ModuleCore, ModuleId, ModuleRef, PendingSemanticEdit};
 use crate::support::alignment::MaybeAlign;
 use crate::support::atomic_ordering::{
-    AtomicOrdering, CmpXchgFailureOrdering, CmpXchgSuccessOrdering, FenceOrdering,
+    AtomicLoadOrdering, AtomicRmwOrdering, AtomicStoreOrdering, CmpXchgFailureOrdering,
+    CmpXchgSuccessOrdering, FenceOrdering,
 };
 use crate::support::known_fp_class::FpClassTest;
 use crate::sync_scope::SyncScope;
@@ -1970,15 +1971,14 @@ impl core::hash::Hash for AllocaInstData {
 /// Storage payload for `load`. Mirrors `LoadInst`
 /// (`Instructions.h`). Atomic ordering and sync-scope mirror the
 /// `OrderingField` / `SSID` slots on the upstream class; the default
-/// (`AtomicOrdering::NotAtomic`, `SyncScope::System`) reproduces the
-/// non-atomic load.
+/// (`None`, `SyncScope::System`) represents an ordinary non-atomic load.
 #[derive(Debug)]
 pub(crate) struct LoadInstData {
     pub(crate) pointee_ty: crate::r#type::TypeSlot,
     pub(crate) ptr: PublicationCell<ValueSlot>,
     pub(crate) align: MaybeAlign,
     pub(crate) volatile: bool,
-    pub(crate) ordering: AtomicOrdering,
+    pub(crate) ordering: Option<AtomicLoadOrdering>,
     pub(crate) sync_scope: SyncScope,
 }
 
@@ -1988,7 +1988,7 @@ impl LoadInstData {
         ptr: ValueSlot,
         align: MaybeAlign,
         volatile: bool,
-        ordering: AtomicOrdering,
+        ordering: Option<AtomicLoadOrdering>,
         sync_scope: SyncScope,
     ) -> Self {
         Self {
@@ -2001,16 +2001,16 @@ impl LoadInstData {
         }
     }
 
-    /// `true` when the load carries a non-`NotAtomic` ordering. Mirrors
+    /// `true` when the load carries an atomic ordering. Mirrors
     /// `LoadInst::isAtomic` in `Instructions.h`.
     pub(crate) fn is_atomic(&self) -> bool {
-        !matches!(self.ordering, AtomicOrdering::NotAtomic,)
+        self.ordering.is_some()
     }
 
     /// `true` when the load has no memory-ordering side effects: non-volatile
     /// and either non-atomic or `unordered`. Mirrors `LoadInst::isUnordered`.
     pub(crate) fn is_unordered(&self) -> bool {
-        is_unordered_access(self.ordering, self.volatile)
+        !self.volatile && matches!(self.ordering, None | Some(AtomicLoadOrdering::Unordered))
     }
 }
 impl Clone for LoadInstData {
@@ -2050,15 +2050,14 @@ impl core::hash::Hash for LoadInstData {
 /// Storage payload for `store`. Mirrors `StoreInst`
 /// (`Instructions.h`). Atomic ordering and sync-scope mirror the
 /// `OrderingField` / `SSID` slots on the upstream class; the default
-/// (`AtomicOrdering::NotAtomic`, `SyncScope::System`) reproduces the
-/// non-atomic store.
+/// (`None`, `SyncScope::System`) represents an ordinary non-atomic store.
 #[derive(Debug)]
 pub(crate) struct StoreInstData {
     pub(crate) value: PublicationCell<ValueSlot>,
     pub(crate) ptr: PublicationCell<ValueSlot>,
     pub(crate) align: MaybeAlign,
     pub(crate) volatile: bool,
-    pub(crate) ordering: AtomicOrdering,
+    pub(crate) ordering: Option<AtomicStoreOrdering>,
     pub(crate) sync_scope: SyncScope,
 }
 
@@ -2068,7 +2067,7 @@ impl StoreInstData {
         ptr: ValueSlot,
         align: MaybeAlign,
         volatile: bool,
-        ordering: AtomicOrdering,
+        ordering: Option<AtomicStoreOrdering>,
         sync_scope: SyncScope,
     ) -> Self {
         Self {
@@ -2081,24 +2080,16 @@ impl StoreInstData {
         }
     }
 
-    /// `true` when the store carries a non-`NotAtomic` ordering. Mirrors
+    /// `true` when the store carries an atomic ordering. Mirrors
     /// `StoreInst::isAtomic` in `Instructions.h`.
     pub(crate) fn is_atomic(&self) -> bool {
-        !matches!(self.ordering, AtomicOrdering::NotAtomic,)
+        self.ordering.is_some()
     }
 
     /// Mirrors `StoreInst::isUnordered`.
     pub(crate) fn is_unordered(&self) -> bool {
-        is_unordered_access(self.ordering, self.volatile)
+        !self.volatile && matches!(self.ordering, None | Some(AtomicStoreOrdering::Unordered))
     }
-}
-
-fn is_unordered_access(ordering: AtomicOrdering, volatile: bool) -> bool {
-    !volatile
-        && matches!(
-            ordering,
-            AtomicOrdering::NotAtomic | AtomicOrdering::Unordered
-        )
 }
 
 impl Clone for StoreInstData {
@@ -4145,7 +4136,7 @@ pub(crate) struct AtomicRmwInstData {
     pub(crate) ptr: PublicationCell<ValueSlot>,
     pub(crate) value: PublicationCell<ValueSlot>,
     pub(crate) align: MaybeAlign,
-    pub(crate) ordering: AtomicOrdering,
+    pub(crate) ordering: AtomicRmwOrdering,
     pub(crate) sync_scope: SyncScope,
     pub(crate) volatile: bool,
 }
@@ -4948,14 +4939,20 @@ impl AtomicCmpXchgConfig {
 /// Mirrors the per-instruction state stored on `AtomicRMWInst`.
 #[derive(Debug, Clone)]
 pub struct AtomicRmwConfig {
-    ordering: AtomicOrdering,
+    ordering: AtomicRmwOrdering,
     sync_scope: SyncScope,
     flags: AtomicRmwFlags,
     align: MaybeAlign,
 }
 
 impl AtomicRmwConfig {
-    pub fn new(ordering: AtomicOrdering, sync_scope: SyncScope) -> Self {
+    /// Configure an atomic read-modify-write.
+    ///
+    /// ```compile_fail,E0308
+    /// use llvmkit_ir::{AtomicOrdering, AtomicRmwConfig, SyncScope};
+    /// let _ = AtomicRmwConfig::new(AtomicOrdering::Unordered, SyncScope::System);
+    /// ```
+    pub fn new(ordering: AtomicRmwOrdering, sync_scope: SyncScope) -> Self {
         Self {
             ordering,
             sync_scope,
@@ -4965,7 +4962,7 @@ impl AtomicRmwConfig {
     }
 
     #[must_use]
-    pub fn ordering(mut self, ordering: AtomicOrdering) -> Self {
+    pub fn ordering(mut self, ordering: AtomicRmwOrdering) -> Self {
         self.ordering = ordering;
         self
     }
@@ -4994,7 +4991,7 @@ impl AtomicRmwConfig {
         self
     }
 
-    pub fn ordering_value(&self) -> AtomicOrdering {
+    pub fn ordering_value(&self) -> AtomicRmwOrdering {
         self.ordering
     }
 

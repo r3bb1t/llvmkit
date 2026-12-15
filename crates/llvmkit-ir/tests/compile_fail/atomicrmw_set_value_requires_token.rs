@@ -8,7 +8,7 @@
 
 use llvmkit_ir::atomicrmw_binop::AtomicRmwBinOp;
 use llvmkit_ir::{
-    AtomicOrdering, AtomicRmwConfig, IrBuilder, IrResult, Linkage, Module, PointerValue, SyncScope,
+    AtomicRmwOrdering, AtomicRmwConfig, IrBuilder, IrResult, Linkage, Module, PointerValue, SyncScope,
 };
 
 fn main() -> IrResult<()> {
@@ -30,7 +30,7 @@ fn main() -> IrResult<()> {
         AtomicRmwBinOp::Xchg,
         word,
         twelve,
-        AtomicRmwConfig::new(AtomicOrdering::Monotonic, SyncScope::System),
+        AtomicRmwConfig::new(AtomicRmwOrdering::Monotonic, SyncScope::System),
         "armw",
     )?;
     // `atomicrmw` hands back the storable `AtomicRmwInstId`, so one

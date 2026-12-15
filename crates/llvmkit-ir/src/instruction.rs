@@ -3935,7 +3935,7 @@ impl<'ctx, S: state::InstructionState, B: ModuleBrand + 'ctx> core::fmt::Display
 #[cfg(test)]
 mod tests {
     use crate::{
-        AtomicOrdering, AtomicRmwBinOp, AtomicRmwConfig, BlockError, Dyn, IrBuilder, IrError,
+        AtomicRmwBinOp, AtomicRmwConfig, AtomicRmwOrdering, BlockError, Dyn, IrBuilder, IrError,
         IrResult, Linkage, Module, SyncScope,
     };
 
@@ -3965,7 +3965,7 @@ mod tests {
             AtomicRmwBinOp::Xchg,
             address,
             original,
-            AtomicRmwConfig::new(AtomicOrdering::Monotonic, SyncScope::System),
+            AtomicRmwConfig::new(AtomicRmwOrdering::Monotonic, SyncScope::System),
             "exchange",
         )?;
         builder.ret_void()?;

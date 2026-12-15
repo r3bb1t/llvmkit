@@ -21,7 +21,6 @@ use crate::pass_manager::analysis_manager::{
     FunctionAnalysisVacancy, PrefetchableAnalysis, PreservedAnalyses,
 };
 use crate::slot_hash::SlotMap;
-use crate::support::atomic_ordering::AtomicOrdering::{NotAtomic, Unordered};
 use crate::r#type::TypeSlotAccess;
 use crate::value::{ValueSlot, ValueSlotAccess};
 use crate::{
@@ -299,7 +298,7 @@ impl<'read, B: ModuleBrand> MemorySsaRead<'read, B> {
             return Ok(None);
         };
         if load.is_volatile()
-            || load.ordering() != NotAtomic
+            || load.is_atomic()
             || instruction
                 .parent_slot()
                 .is_none_or(|block| self.dominators.dominator_depth(block).is_none())
@@ -334,7 +333,7 @@ impl<'read, B: ModuleBrand> MemorySsaRead<'read, B> {
                 break;
             };
             if store.is_volatile()
-                || store.ordering() != NotAtomic
+                || store.is_atomic()
                 || self
                     .alias
                     .mod_ref_at(&self.alias.memory_instruction(definition)?, &location)?
@@ -752,10 +751,8 @@ fn classify_access<B: ModuleBrand>(
         return Ok(None);
     }
     let ordered = match instruction.classify() {
-        Inst(Load(load)) => load.is_volatile() || !matches!(load.ordering(), NotAtomic | Unordered),
-        Inst(Store(store)) => {
-            store.is_volatile() || !matches!(store.ordering(), NotAtomic | Unordered)
-        }
+        Inst(Load(load)) => !load.is_unordered(),
+        Inst(Store(store)) => !store.is_unordered(),
         _ => false,
     };
     let effect = alias.mod_ref(&alias.memory_instruction(instruction)?)?;

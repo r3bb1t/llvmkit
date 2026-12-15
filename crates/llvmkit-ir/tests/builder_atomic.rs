@@ -3,9 +3,9 @@
 //! Every test cites its upstream source per Doctrine D11.
 
 use llvmkit_ir::{
-    AtomicCmpXchgConfig, AtomicOrdering, AtomicRmwBinOp, AtomicRmwConfig, CmpXchgFailureOrdering,
-    CmpXchgSuccessOrdering, DataLayout, Dyn, FenceOrdering, IrBuilder, IrError, Linkage,
-    PointerValue, SyncScope, VectorType, VerifierRule, lanes, module_new,
+    AtomicCmpXchgConfig, AtomicRmwBinOp, AtomicRmwConfig, AtomicRmwOrdering,
+    CmpXchgFailureOrdering, CmpXchgSuccessOrdering, DataLayout, Dyn, FenceOrdering, IrBuilder,
+    IrError, Linkage, PointerValue, SyncScope, VectorType, VerifierRule, lanes, module_new,
 };
 
 // --------------------------------------------------------------------------
@@ -219,13 +219,14 @@ fn atomicrmw_xchg_monotonic() -> Result<(), IrError> {
     let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
     let word: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
     let twelve = i32_ty.const_int(12_i32);
-    let _ = b.atomicrmw(
+    let rmw = b.atomicrmw(
         AtomicRmwBinOp::Xchg,
         word,
         twelve,
-        llvmkit_ir::AtomicRmwConfig::new(AtomicOrdering::Monotonic, SyncScope::System),
+        llvmkit_ir::AtomicRmwConfig::new(AtomicRmwOrdering::Monotonic, SyncScope::System),
         "atomicrmw_no_align.xchg",
     )?;
+    assert_eq!(b.resolve(rmw)?.ordering(), AtomicRmwOrdering::Monotonic);
     let _ = b.ret_void()?;
     let text = format!("{m}");
     assert!(
@@ -258,7 +259,8 @@ fn atomicrmw_volatile_min_monotonic() -> Result<(), IrError> {
         AtomicRmwBinOp::Min,
         word,
         twenty,
-        llvmkit_ir::AtomicRmwConfig::new(AtomicOrdering::Monotonic, SyncScope::System).volatile(),
+        llvmkit_ir::AtomicRmwConfig::new(AtomicRmwOrdering::Monotonic, SyncScope::System)
+            .volatile(),
         "amin",
     )?;
     let _ = b.ret_void()?;
@@ -293,7 +295,7 @@ fn atomicrmw_umax_singlethread() -> Result<(), IrError> {
         AtomicRmwBinOp::Umax,
         word,
         twenty_one,
-        llvmkit_ir::AtomicRmwConfig::new(AtomicOrdering::Monotonic, SyncScope::SingleThread),
+        llvmkit_ir::AtomicRmwConfig::new(AtomicRmwOrdering::Monotonic, SyncScope::SingleThread),
         "u",
     )?;
     let _ = b.ret_void()?;
@@ -331,7 +333,7 @@ fn atomicrmw_fmaximum_monotonic() -> Result<(), IrError> {
         AtomicRmwBinOp::Fmaximum,
         word,
         one,
-        llvmkit_ir::AtomicRmwConfig::new(AtomicOrdering::Monotonic, SyncScope::System),
+        llvmkit_ir::AtomicRmwConfig::new(AtomicRmwOrdering::Monotonic, SyncScope::System),
         "atomicrmw.fmaximum",
     )?;
     let _ = b.ret_void()?;
@@ -370,7 +372,7 @@ fn atomicrmw_fminimum_monotonic() -> Result<(), IrError> {
         AtomicRmwBinOp::Fminimum,
         word,
         one,
-        llvmkit_ir::AtomicRmwConfig::new(AtomicOrdering::Monotonic, SyncScope::System),
+        llvmkit_ir::AtomicRmwConfig::new(AtomicRmwOrdering::Monotonic, SyncScope::System),
         "atomicrmw.fminimum",
     )?;
     let _ = b.ret_void()?;
@@ -442,7 +444,7 @@ fn verifier_enforces_atomicrmw_operand_families() -> Result<(), IrError> {
             operation,
             address,
             function.param(1)?,
-            AtomicRmwConfig::new(AtomicOrdering::SequentiallyConsistent, SyncScope::System),
+            AtomicRmwConfig::new(AtomicRmwOrdering::SequentiallyConsistent, SyncScope::System),
             "old",
         )?;
         b.ret_void()?;
@@ -518,7 +520,7 @@ fn verifier_checks_atomicrmw_data_layout_bit_size() -> Result<(), IrError> {
             AtomicRmwBinOp::Xchg,
             address,
             function.param(1)?,
-            AtomicRmwConfig::new(AtomicOrdering::SequentiallyConsistent, SyncScope::System),
+            AtomicRmwConfig::new(AtomicRmwOrdering::SequentiallyConsistent, SyncScope::System),
             "old",
         )?;
         b.ret_void()?;

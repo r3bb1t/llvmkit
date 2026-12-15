@@ -1,5 +1,29 @@
 # M6 implementation checkpoints
 
+## Load, store and RMW ordering domains
+
+`AtomicLoadOrdering`, `AtomicStoreOrdering` and `AtomicRmwOrdering`
+preserve applicable orderings from admission through construction,
+storage and classified observations. A non-atomic load or store
+carries no ordering. The parser retains LLVM's error precedence and
+reports unordered RMW at the metadata token when an attachment
+follows. Type, alignment and scope remain independent conditions.
+MemorySSA uses the classified ordering predicates, including the
+distinction between unordered and non-atomic accesses.
+
+The `crates` tree `706e8a229251d4cd865fc4eb211d668031c42f3c` passed
+387 unit tests, 110 focused IR tests, 127 parser and analysis tests,
+four compile-fail doctests, four downstream compiler suites and seven
+provenance checks on Rust 1.96.0. The `posix_race_scan` tree
+`1f6b868bf5465808fab3d1a35b696e8a5d0262a8` passed nine tests.
+LLVM 22.1.4 verified llvmkit's round-trip of all thirteen legal load,
+store and RMW ordering combinations and their use lists. Bitcode
+matched native LLVM under `llvm-diff`. Workspace Clippy passed for
+all targets and features with `-D warnings`.
+
+The optional load and store ordering fields and the RMW ordering
+field each occupy one byte on x86-64.
+
 ## Vector GEP physical access schemas
 
 `gep_access_with_indices` carries the selected physical LLVM type

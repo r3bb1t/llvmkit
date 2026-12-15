@@ -15,7 +15,6 @@ use crate::pass_manager::analysis_manager::{
     FunctionAnalysis, FunctionAnalysisQueries, FunctionAnalysisResult, FunctionAnalysisVacancy,
     PrefetchableAnalysis,
 };
-use crate::support::atomic_ordering::AtomicOrdering::{Monotonic, NotAtomic, Unordered};
 use crate::value_id::FunctionId;
 use crate::{AddrSpace, Branded, Dyn, InstructionView, ModRefInfo, ReadOnly, SpaceDyn};
 
@@ -299,8 +298,20 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
     ) -> IrResult<ModRefInfo> {
         let instruction = access.instruction();
         let effects = match instruction.classify() {
-            Inst(Load(load)) if matches!(load.ordering(), NotAtomic | Unordered) => ModRefInfo::Ref,
-            Inst(Store(store)) if matches!(store.ordering(), NotAtomic | Unordered) => {
+            Inst(Load(load))
+                if matches!(
+                    load.ordering(),
+                    None | Some(crate::AtomicLoadOrdering::Unordered)
+                ) =>
+            {
+                ModRefInfo::Ref
+            }
+            Inst(Store(store))
+                if matches!(
+                    store.ordering(),
+                    None | Some(crate::AtomicStoreOrdering::Unordered)
+                ) =>
+            {
                 ModRefInfo::Mod
             }
             Inst(VaArg(_)) => ModRefInfo::ModRef,
@@ -309,7 +320,7 @@ impl<'read, B: ModuleBrand> AAResults<'read, B> {
             {
                 ModRefInfo::ModRef
             }
-            Inst(AtomicRmw(rmw)) if matches!(rmw.ordering(), NotAtomic | Unordered | Monotonic) => {
+            Inst(AtomicRmw(rmw)) if rmw.ordering() == crate::AtomicRmwOrdering::Monotonic => {
                 ModRefInfo::ModRef
             }
             Inst(Call(_)) | Term(Invoke(_) | CallBr(_)) => {

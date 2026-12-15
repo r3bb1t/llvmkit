@@ -2257,7 +2257,7 @@ fn fmt_atomicrmw(
     let val = Value::from_parts(val_id, module, val_data.ty);
     write!(f, "{} ", val.ty())?;
     fmt_operand_ref(f, val, Some(slots))?;
-    write_atomic_suffix(f, d.ordering, &d.sync_scope)?;
+    write_atomic_suffix(f, d.ordering.into(), &d.sync_scope)?;
     if let Some(a) = d.align.align() {
         write!(f, ", align {}", a.value())?;
     }
@@ -2389,7 +2389,9 @@ fn fmt_load(
     let pv = Value::from_parts(l.ptr.get(), module, pd.ty);
     write!(f, "{} ", pv.ty())?;
     fmt_operand_ref(f, pv, Some(slots))?;
-    write_atomic_suffix(f, l.ordering, &l.sync_scope)?;
+    if let Some(ordering) = l.ordering {
+        write_atomic_suffix(f, ordering.into(), &l.sync_scope)?;
+    }
     if let Some(al) = l.align.align() {
         write!(f, ", align {}", al.value())?;
     }
@@ -2423,7 +2425,9 @@ fn fmt_store(
     let pv = Value::from_parts(s.ptr.get(), module, pd.ty);
     write!(f, "{} ", pv.ty())?;
     fmt_operand_ref(f, pv, Some(slots))?;
-    write_atomic_suffix(f, s.ordering, &s.sync_scope)?;
+    if let Some(ordering) = s.ordering {
+        write_atomic_suffix(f, ordering.into(), &s.sync_scope)?;
+    }
     if let Some(al) = s.align.align() {
         write!(f, ", align {}", al.value())?;
     }

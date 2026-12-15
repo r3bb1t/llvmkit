@@ -15,7 +15,6 @@ use crate::layout_token::ConstantPublication;
 use crate::module::PendingSemanticEdit;
 use crate::support::alignment::MaybeAlign;
 use crate::support::ap_int::ApInt;
-use crate::support::atomic_ordering::AtomicOrdering;
 use crate::r#type::TypeSlot;
 use crate::value::ValueSlot;
 use crate::{
@@ -854,14 +853,7 @@ where
                 .project(|id| id.as_pointer_id().erase_shape()),
             self,
         );
-        let data = LoadInstData::new(
-            ty,
-            ptr,
-            address.align,
-            false,
-            AtomicOrdering::NotAtomic,
-            SyncScope::System,
-        );
+        let data = LoadInstData::new(ty, ptr, address.align, false, None, SyncScope::System);
         let load = self.append_unnamed_value(ty, InstructionKindData::Load(data))?;
         let value = StaticAccessValue::new_admitted(load.to_erased());
         Ok(At::<'point, S>::output(value.id(), CrateOnly(())))
@@ -891,7 +883,7 @@ where
                     ptr,
                     address.align,
                     false,
-                    AtomicOrdering::NotAtomic,
+                    None,
                     SyncScope::System,
                 ))
             },

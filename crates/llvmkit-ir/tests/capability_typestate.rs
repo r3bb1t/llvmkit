@@ -6,8 +6,8 @@
 
 use core::any::TypeId;
 use llvmkit_ir::{
-    AddFlags, AtomicCmpXchgConfig, AtomicCmpXchgInstId, AtomicOrdering, AtomicRmwBinOp,
-    AtomicRmwConfig, AtomicRmwInstId, BlockId, CallInstId, Callee, CapabilityOf,
+    AddFlags, AtomicCmpXchgConfig, AtomicCmpXchgInstId, AtomicRmwBinOp, AtomicRmwConfig,
+    AtomicRmwInstId, AtomicRmwOrdering, BlockId, CallInstId, Callee, CapabilityOf,
     CmpXchgFailureOrdering, CmpXchgSuccessOrdering, Dyn, DynBrand, FloatDyn, FpPhiInstId,
     FreezeInstId, FunctionId, FunctionValue, InstructionKind, InstructionView, IntDyn, IntValue,
     IntrinsicDescriptor, IntrinsicId, IntrinsicInstId, IrBuilder, IrError, Linkage, Module,
@@ -758,7 +758,7 @@ fn a_verified_modules_blocks_and_instructions_are_read_only() -> Result<(), IrEr
         AtomicRmwBinOp::Xchg,
         pointer,
         i32_ty.const_int(1_i32),
-        AtomicRmwConfig::new(AtomicOrdering::Monotonic, SyncScope::System),
+        AtomicRmwConfig::new(AtomicRmwOrdering::Monotonic, SyncScope::System),
         "rmw",
     )?;
     let cmpxchg = b.atomic_cmpxchg(

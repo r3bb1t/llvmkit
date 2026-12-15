@@ -49,11 +49,12 @@ use llvmkit_ir::{
     IsValue, LayoutToken,
 };
 use llvmkit_ir::{
-    Align, AnyTypeEnum, ApFloat, ApFloatSemantics, ApFloatSign, ApInt, AtomicOrdering,
-    AtomicRmwBinOp, CallingConv, CastOperation, CmpXchgFailureOrdering, CmpXchgSuccessOrdering,
-    Constant, ConstantError, ConstantExprError, ConstantExprFlags, ConstantExprInRange,
-    ConstantExprOpcode, ConstantExprOptions, DllStorageClass, Dyn, FastMathFlags, FenceOrdering,
-    FloatPredicate, FpClassTest, GepConstantError, GepNoWrapFlags, IntDyn, IntType, IntValue,
+    Align, AnyTypeEnum, ApFloat, ApFloatSemantics, ApFloatSign, ApInt, AtomicLoadOrdering,
+    AtomicOrdering, AtomicRmwBinOp, AtomicRmwOrdering, AtomicStoreOrdering, CallingConv,
+    CastOperation, CmpXchgFailureOrdering, CmpXchgSuccessOrdering, Constant, ConstantError,
+    ConstantExprError, ConstantExprFlags, ConstantExprInRange, ConstantExprOpcode,
+    ConstantExprOptions, DllStorageClass, Dyn, FastMathFlags, FenceOrdering, FloatPredicate,
+    FpClassTest, GepConstantError, GepNoWrapFlags, IntDyn, IntType, IntValue,
     IntrinsicNameResolution, IrBuilder, IrError, IrResult, Linkage, MaybeAlign, Module,
     ModuleBrand, NoFolder, OperandBundleTag, PointerValue, PositionedAtEnd, RoundingMode,
     SelectionKind, Signedness, StructType, SyncScope, ThreadLocalMode, TruncFlags, Type, TypeKind,
@@ -13810,14 +13811,15 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 "atomic load must have explicit non-zero alignment",
             ));
         }
-        if let Some((_, ordering)) = scope_and_ordering
-            && matches!(
-                ordering,
-                AtomicOrdering::Release | AtomicOrdering::AcquireRelease
-            )
-        {
-            return Err(self.message_at(operand_loc, "atomic load cannot use Release ordering"));
-        }
+        let scope_and_ordering = scope_and_ordering
+            .map(|(scope, ordering)| {
+                AtomicLoadOrdering::try_from(ordering)
+                    .map(|ordering| (scope, ordering))
+                    .map_err(|_| {
+                        self.message_at(operand_loc, "atomic load cannot use Release ordering")
+                    })
+            })
+            .transpose()?;
         if align.is_none() && !ty.is_sized() {
             return Err(self.message_at(explicit_type_loc, "loading unsized types is not allowed"));
         }
@@ -13886,14 +13888,15 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                 "atomic store must have explicit non-zero alignment",
             ));
         }
-        if let Some((_, ordering)) = scope_and_ordering
-            && matches!(
-                ordering,
-                AtomicOrdering::Acquire | AtomicOrdering::AcquireRelease
-            )
-        {
-            return Err(self.message_at(value_loc, "atomic store cannot use Acquire ordering"));
-        }
+        let scope_and_ordering = scope_and_ordering
+            .map(|(scope, ordering)| {
+                AtomicStoreOrdering::try_from(ordering)
+                    .map(|ordering| (scope, ordering))
+                    .map_err(|_| {
+                        self.message_at(value_loc, "atomic store cannot use Acquire ordering")
+                    })
+            })
+            .transpose()?;
         if align.is_none() && !val_ty.is_sized() {
             return Err(self.message_at(value_loc, "storing unsized types is not allowed"));
         }
@@ -15527,10 +15530,14 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
         let ordering = self.parse_atomic_ordering()?;
         let align = self.parse_optional_comma_align_strict()?;
 
-        // `parseAtomicRMW`'s checks, in its order. llvmkit had none of them.
-        if ordering == AtomicOrdering::Unordered {
+        // `parseAtomicRMW` reports unordered after parsing alignment and
+        // before it validates pointer and value types. Upstream's alignment
+        // parser consumes the metadata comma. Our shared parser keeps it
+        // for attachment handling, so pass it only on this error path.
+        let Ok(ordering) = AtomicRmwOrdering::try_from(ordering) else {
+            self.eat_punct(PunctKind::Comma)?;
             return Err(self.message("atomicrmw cannot be unordered"));
-        }
+        };
         let ptr: llvmkit_ir::PointerValue<'ctx, llvmkit_ir::SpaceDyn, B> = ptr_v
             .try_into()
             .map_err(|_| self.message_at(ptr_loc, "atomicrmw operand must be a pointer"))?;

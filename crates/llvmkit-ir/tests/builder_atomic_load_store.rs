@@ -7,8 +7,9 @@
 //! atomic-rule rejection paths.
 
 use llvmkit_ir::{
-    Align, AtomicOrdering, Constant, ConstantFloatValue, Dyn, IntValue, IrBuilder, IrError,
-    Linkage, SyncScope, VerifierRule, module_new,
+    Align, AtomicLoadOrdering, AtomicOrdering, AtomicStoreOrdering, Constant, ConstantFloatValue,
+    Dyn, InstructionKind, InstructionView, IntValue, IrBuilder, IrError, Linkage, SyncScope,
+    VerifierRule, module_new,
 };
 
 // --- Atomic load shapes (compatibility.ll's `@atomics`, `%ld.1`-`%ld.3`) ---
@@ -34,10 +35,15 @@ fn load_atomic_monotonic_align4() -> Result<(), IrError> {
         m.resolve(f)?.param(0)?.try_into()?;
     let ld = b
         .load_from(word)
-        .atomic(AtomicOrdering::Monotonic)
+        .atomic(AtomicLoadOrdering::Monotonic)
         .sync_scope(SyncScope::System)
         .align(Align::new(4).expect("align 4"))
         .int::<i32>("ld.1")?;
+    let instruction = InstructionView::try_from(m.resolve(ld)?.as_erased())?;
+    let Some(InstructionKind::Load(load)) = instruction.kind() else {
+        panic!("expected classified load");
+    };
+    assert_eq!(load.ordering(), Some(AtomicLoadOrdering::Monotonic));
     b.ret(ld)?;
     let text = format!("{m}");
     assert!(
@@ -69,7 +75,7 @@ fn load_atomic_volatile_acquire_align8() -> Result<(), IrError> {
     let ld = b
         .load_from(word)
         .volatile()
-        .atomic(AtomicOrdering::Acquire)
+        .atomic(AtomicLoadOrdering::Acquire)
         .sync_scope(SyncScope::System)
         .align(Align::new(8).expect("align 8"))
         .int::<i32>("ld.2")?;
@@ -104,7 +110,7 @@ fn load_atomic_volatile_singlethread_seq_cst_align16() -> Result<(), IrError> {
     let ld = b
         .load_from(word)
         .volatile()
-        .atomic(AtomicOrdering::SequentiallyConsistent)
+        .atomic(AtomicLoadOrdering::SequentiallyConsistent)
         .sync_scope(SyncScope::SingleThread)
         .align(Align::new(16).expect("align 16"))
         .int::<i32>("ld.3")?;
@@ -142,11 +148,13 @@ fn store_atomic_monotonic_align4() -> Result<(), IrError> {
     let word: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
         m.resolve(f)?.param(0)?.try_into()?;
     let val = i32_ty.const_int(23_i32);
-    b.store_to(val, word)
-        .atomic(AtomicOrdering::Monotonic)
+    let store = b
+        .store_to(val, word)
+        .atomic(AtomicStoreOrdering::Monotonic)
         .sync_scope(SyncScope::System)
         .align(Align::new(4).expect("align 4"))
         .build()?;
+    assert_eq!(store.ordering(), Some(AtomicStoreOrdering::Monotonic));
     b.ret_void()?;
     let text = format!("{m}");
     assert!(
@@ -179,7 +187,7 @@ fn store_atomic_volatile_monotonic_align4() -> Result<(), IrError> {
     let val = i32_ty.const_int(24_i32);
     b.store_to(val, word)
         .volatile()
-        .atomic(AtomicOrdering::Monotonic)
+        .atomic(AtomicStoreOrdering::Monotonic)
         .sync_scope(SyncScope::System)
         .align(Align::new(4).expect("align 4"))
         .build()?;
@@ -215,7 +223,7 @@ fn store_atomic_volatile_singlethread_monotonic() -> Result<(), IrError> {
     let val = i32_ty.const_int(25_i32);
     b.store_to(val, word)
         .volatile()
-        .atomic(AtomicOrdering::Monotonic)
+        .atomic(AtomicStoreOrdering::Monotonic)
         .sync_scope(SyncScope::SingleThread)
         .align(Align::new(4).expect("align 4"))
         .build()?;
@@ -232,73 +240,32 @@ fn store_atomic_volatile_singlethread_monotonic() -> Result<(), IrError> {
 
 // --- Verifier-rule rejections (Verifier.cpp visit{Load,Store}Inst) -----
 
-/// Mirrors `Verifier::visitLoadInst` ("Load cannot have Release ordering").
-/// Negative test: builder allows construction; verifier rejects.
-/// Constructed through the [`llvmkit_ir::LoadBuilder`] chain.
+/// llvmkit-specific admission of the forbidden load orderings covered by
+/// `LLParser::parseLoad` and `Verifier::visitLoadInst`.
 #[test]
-fn verifier_rejects_atomic_load_release_ordering() -> Result<(), IrError> {
-    let mut module = module_new!("a")?;
-    let mut key = module.layout_token();
-    let m = key.module();
-    let i32_ty = m.i32_type();
-    let ptr_ty = m.ptr_type_in::<0>();
-    let fn_ty = m.function_type(i32_ty, [ptr_ty.as_type()])?;
-    let f = key
-        .globals()
-        .add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
-    let word: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.resolve(f)?.param(0)?.try_into()?;
-    let ld = b
-        .load_from(word)
-        .atomic(AtomicOrdering::Release)
-        .sync_scope(SyncScope::System)
-        .align(Align::new(4).expect("align 4"))
-        .int::<i32>("ld")?;
-    b.ret(ld)?;
-    let err = m
-        .verify_borrowed()
-        .expect_err("verifier must reject release-ordered atomic load");
-    let IrError::VerifierFailure { rule, .. } = err else {
-        panic!("expected IrError::VerifierFailure, got {err:?}");
-    };
-    assert_eq!(rule, VerifierRule::AtomicLoadInvalidOrdering);
-    Ok(())
+fn atomic_load_admission_rejects_release_ordering() {
+    for rejected in [AtomicOrdering::Release, AtomicOrdering::AcquireRelease] {
+        let error = AtomicLoadOrdering::try_from(rejected)
+            .expect_err("release semantics are invalid for an atomic load");
+        assert_eq!(
+            error.to_string(),
+            format!("invalid atomic load ordering: {rejected}")
+        );
+    }
 }
 
-/// Mirrors `Verifier::visitStoreInst` ("Store cannot have Acquire ordering").
-/// Constructed through the [`llvmkit_ir::StoreBuilder`] chain.
+/// llvmkit-specific admission of the forbidden store orderings covered by
+/// `LLParser::parseStore` and `Verifier::visitStoreInst`.
 #[test]
-fn verifier_rejects_atomic_store_acquire_ordering() -> Result<(), IrError> {
-    let mut module = module_new!("a")?;
-    let mut key = module.layout_token();
-    let m = key.module();
-    let i32_ty = m.i32_type();
-    let ptr_ty = m.ptr_type_in::<0>();
-    let fn_ty = m.function_type(m.void_type(), [ptr_ty.as_type()])?;
-    let f = key
-        .globals()
-        .add_function_dyn("f", fn_ty, Linkage::External)?;
-    let entry = m.resolve(f)?.append_basic_block(&mut key, "entry")?;
-    let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
-    let word: llvmkit_ir::PointerValue<'_, llvmkit_ir::SpaceDyn, _> =
-        m.resolve(f)?.param(0)?.try_into()?;
-    let val = i32_ty.const_int(42_i32);
-    b.store_to(val, word)
-        .atomic(AtomicOrdering::Acquire)
-        .sync_scope(SyncScope::System)
-        .align(Align::new(4).expect("align 4"))
-        .build()?;
-    b.ret_void()?;
-    let err = m
-        .verify_borrowed()
-        .expect_err("verifier must reject acquire-ordered atomic store");
-    let IrError::VerifierFailure { rule, .. } = err else {
-        panic!("expected IrError::VerifierFailure, got {err:?}");
-    };
-    assert_eq!(rule, VerifierRule::AtomicStoreInvalidOrdering);
-    Ok(())
+fn atomic_store_admission_rejects_acquire_ordering() {
+    for rejected in [AtomicOrdering::Acquire, AtomicOrdering::AcquireRelease] {
+        let error = AtomicStoreOrdering::try_from(rejected)
+            .expect_err("acquire semantics are invalid for an atomic store");
+        assert_eq!(
+            error.to_string(),
+            format!("invalid atomic store ordering: {rejected}")
+        );
+    }
 }
 
 /// Mirrors `Verifier::checkAtomicMemAccessSize` ("atomic memory access'
@@ -324,7 +291,7 @@ fn verifier_rejects_atomic_load_non_power_of_two_size() -> Result<(), IrError> {
     // i17 → bit width 17, not power-of-two.
     let _ = b
         .load_from(word)
-        .atomic(AtomicOrdering::Monotonic)
+        .atomic(AtomicLoadOrdering::Monotonic)
         .sync_scope(SyncScope::System)
         .align(Align::new(4).expect("align 4"))
         .int::<llvmkit_ir::Width<17>>("ld")?;
@@ -362,7 +329,7 @@ fn verifier_rejects_atomic_load_struct_operand() -> Result<(), IrError> {
         m.resolve(f)?.param(0)?.try_into()?;
     let _ = b
         .load_from(ptr)
-        .atomic(AtomicOrdering::Unordered)
+        .atomic(AtomicLoadOrdering::Unordered)
         .sync_scope(SyncScope::System)
         .align(Align::new(8).expect("align 8"))
         .erased(struct_ty, "v")?;

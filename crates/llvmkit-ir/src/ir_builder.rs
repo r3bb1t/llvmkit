@@ -149,7 +149,7 @@ use super::value_symbol_table::PreparedLocalName;
 use super::vec_len::{LenDyn, StaticVecLen, VecLen};
 use super::{DynamicAccessValue, DynamicPointerValue};
 use crate::support::alignment::{Align, MaybeAlign};
-use crate::support::atomic_ordering::{AtomicOrdering, FenceOrdering};
+use crate::support::atomic_ordering::{AtomicLoadOrdering, AtomicStoreOrdering, FenceOrdering};
 
 type IntegerEmission<'ctx, W, B> = Emission<IntValue<'ctx, W, B>, IntValue<'ctx, W, B>>;
 
@@ -5729,7 +5729,7 @@ where
     ///
     /// ```compile_fail,E0277
     /// use llvmkit_ir::{
-    ///     AtomicOrdering, AtomicRmwBinOp, AtomicRmwConfig, IntValue, IrBuilder,
+    ///     AtomicRmwBinOp, AtomicRmwConfig, AtomicRmwOrdering, IntValue, IrBuilder,
     ///     IrBuilderFolder, ModuleBrand, OrdinaryPosition, ReturnMarker, SyncScope,
     /// };
     ///
@@ -5743,7 +5743,7 @@ where
     ///     S: OrdinaryPosition,
     ///     R: ReturnMarker,
     /// {
-    ///     let config = AtomicRmwConfig::new(AtomicOrdering::Monotonic, SyncScope::System);
+    ///     let config = AtomicRmwConfig::new(AtomicRmwOrdering::Monotonic, SyncScope::System);
     ///     let _ = builder.atomicrmw(AtomicRmwBinOp::Xchg, word, word, config, "old");
     /// }
     /// ```
@@ -6393,7 +6393,7 @@ where
             p.slot_trusting_same_module(),
             MaybeAlign::NONE,
             false,
-            AtomicOrdering::NotAtomic,
+            None,
             SyncScope::System,
         );
         let inst = self.load_inner(payload, name)?;
@@ -6422,7 +6422,7 @@ where
             p.slot_trusting_same_module(),
             MaybeAlign::new(align),
             false,
-            AtomicOrdering::NotAtomic,
+            None,
             SyncScope::System,
         );
         let inst = self.load_inner(payload, name)?;
@@ -6445,7 +6445,7 @@ where
             p.slot_trusting_same_module(),
             MaybeAlign::NONE,
             false,
-            AtomicOrdering::NotAtomic,
+            None,
             SyncScope::System,
         );
         Ok(self.append_int_load(ty, payload, name)?.id())
@@ -6473,7 +6473,7 @@ where
             p.slot_trusting_same_module(),
             MaybeAlign::NONE,
             false,
-            AtomicOrdering::NotAtomic,
+            None,
             SyncScope::System,
         );
         Ok(self.append_int_load(ty, payload, name)?.id())
@@ -6493,7 +6493,7 @@ where
             p.slot_trusting_same_module(),
             MaybeAlign::NONE,
             false,
-            AtomicOrdering::NotAtomic,
+            None,
             SyncScope::System,
         );
         Ok(self.append_fp_load(ty, payload, name)?.id())
@@ -6521,7 +6521,7 @@ where
             p.slot_trusting_same_module(),
             MaybeAlign::NONE,
             false,
-            AtomicOrdering::NotAtomic,
+            None,
             SyncScope::System,
         );
         Ok(self.append_fp_load(ty, payload, name)?.id())
@@ -6560,7 +6560,7 @@ where
             p.slot_trusting_same_module(),
             MaybeAlign::NONE,
             false,
-            AtomicOrdering::NotAtomic,
+            None,
             SyncScope::System,
         );
         Ok(self.append_ptr_load(ty, payload, name)?.id())
@@ -6585,7 +6585,7 @@ where
             p.slot_trusting_same_module(),
             MaybeAlign::new(align),
             false,
-            AtomicOrdering::NotAtomic,
+            None,
             SyncScope::System,
         );
         Ok(self.append_int_load(ty, payload, name)?.id())
@@ -6677,14 +6677,7 @@ where
         name: impl AsRef<str>,
     ) -> IrResult<Instruction<'ctx, Attached, B>> {
         self.load_inner(
-            LoadInstData::new(
-                ty,
-                ptr,
-                align,
-                false,
-                AtomicOrdering::NotAtomic,
-                SyncScope::System,
-            ),
+            LoadInstData::new(ty, ptr, align, false, None, SyncScope::System),
             name,
         )
     }
@@ -6755,7 +6748,7 @@ where
     /// family remains for the plain non-volatile non-atomic case.
     ///
     /// ```
-    /// use llvmkit_ir::{Align, AtomicOrdering, Dyn, IrBuilder, IrError, Linkage, module_new};
+    /// use llvmkit_ir::{Align, AtomicLoadOrdering, Dyn, IrBuilder, IrError, Linkage, module_new};
     ///
     /// let mut module = module_new!("loads")?;
     /// let mut key = module.layout_token();
@@ -6772,7 +6765,7 @@ where
     /// let n = b
     ///     .load_from(p)
     ///     .volatile()
-    ///     .atomic(AtomicOrdering::Acquire)
+    ///     .atomic(AtomicLoadOrdering::Acquire)
     ///     .align(Align::new(4)?)
     ///     .int::<i32>("n")?;
     /// let x = b.load_from(p).fp::<f32>("x")?;
@@ -6801,7 +6794,7 @@ where
                 .map(|p| p.slot_trusting_same_module()),
             align: MaybeAlign::NONE,
             volatile: false,
-            ordering: AtomicOrdering::NotAtomic,
+            ordering: None,
             sync_scope: SyncScope::System,
         }
     }
@@ -6813,14 +6806,8 @@ where
         V: IntoErasedValue<'ctx, B>,
         P: IntoPointerValue<'ctx, B>,
     {
-        let payload = self.store_payload(
-            value,
-            ptr,
-            MaybeAlign::NONE,
-            false,
-            AtomicOrdering::NotAtomic,
-            SyncScope::System,
-        )?;
+        let payload =
+            self.store_payload(value, ptr, MaybeAlign::NONE, false, None, SyncScope::System)?;
         self.store_inner(payload)
     }
 
@@ -6840,7 +6827,7 @@ where
             ptr,
             MaybeAlign::new(align),
             false,
-            AtomicOrdering::NotAtomic,
+            None,
             SyncScope::System,
         )?;
         self.store_inner(payload)
@@ -6890,7 +6877,7 @@ where
             address.ptr.slot_trusting_same_module(),
             align,
             false,
-            AtomicOrdering::NotAtomic,
+            None,
             SyncScope::System,
         )?;
         self.store_inner(payload)
@@ -6931,7 +6918,7 @@ where
             ptr.slot_trusting_same_module(),
             MaybeAlign::NONE,
             false,
-            AtomicOrdering::NotAtomic,
+            None,
             SyncScope::System,
         )?;
         self.store_inner(payload)
@@ -6950,7 +6937,7 @@ where
     ///
     /// ```
     /// use llvmkit_ir::{
-    ///     Align, AtomicOrdering, Dyn, IrBuilder, IrError, Linkage, SyncScope, module_new,
+    ///     Align, AtomicStoreOrdering, Dyn, IrBuilder, IrError, Linkage, SyncScope, module_new,
     /// };
     ///
     /// let mut module = module_new!("stores")?;
@@ -6967,7 +6954,7 @@ where
     ///
     /// b.store_to(i32_ty.const_int(7_i32), p)
     ///     .volatile()
-    ///     .atomic(AtomicOrdering::Release)
+    ///     .atomic(AtomicStoreOrdering::Release)
     ///     .sync_scope(SyncScope::SingleThread)
     ///     .align(Align::new(4)?)
     ///     .build()?;
@@ -6992,7 +6979,7 @@ where
             }),
             align: MaybeAlign::NONE,
             volatile: false,
-            ordering: AtomicOrdering::NotAtomic,
+            ordering: None,
             sync_scope: SyncScope::System,
         }
     }
@@ -7020,7 +7007,7 @@ where
         ptr: P,
         align: MaybeAlign,
         volatile: bool,
-        ordering: AtomicOrdering,
+        ordering: Option<AtomicStoreOrdering>,
         sync_scope: SyncScope,
     ) -> IrResult<StoreInstData>
     where
@@ -7048,7 +7035,7 @@ where
         ptr: ValueSlot,
         align: MaybeAlign,
         volatile: bool,
-        ordering: AtomicOrdering,
+        ordering: Option<AtomicStoreOrdering>,
         sync_scope: SyncScope,
     ) -> IrResult<StoreInstData> {
         // Materialise the DataLayout default off the stored value's type,
@@ -13340,7 +13327,7 @@ where
     ptr: IrResult<ValueSlot>,
     align: MaybeAlign,
     volatile: bool,
-    ordering: AtomicOrdering,
+    ordering: Option<AtomicLoadOrdering>,
     sync_scope: SyncScope,
 }
 
@@ -13397,8 +13384,23 @@ where
     /// own builder path produces for an atomic load
     /// (`computeLoadStoreDefaultAlign` at construction, `setAtomic`
     /// leaving the alignment alone).
-    pub fn atomic(mut self, ordering: AtomicOrdering) -> Self {
-        self.ordering = ordering;
+    ///
+    /// ```compile_fail,E0308
+    /// use llvmkit_ir::{
+    ///     AtomicStoreOrdering, LoadBuilder, IrBuilderFolder, ModuleBrand, OrdinaryPosition, ReturnMarker,
+    /// };
+    /// fn wrong_order<'ctx, B, F, S, R>(load: LoadBuilder<'_, '_, 'ctx, B, F, S, R>)
+    /// where
+    ///     B: ModuleBrand,
+    ///     F: IrBuilderFolder<'ctx, B>,
+    ///     S: OrdinaryPosition,
+    ///     R: ReturnMarker,
+    /// {
+    ///     let _ = load.atomic(AtomicStoreOrdering::Release);
+    /// }
+    /// ```
+    pub fn atomic(mut self, ordering: AtomicLoadOrdering) -> Self {
+        self.ordering = Some(ordering);
         self
     }
 
@@ -13521,7 +13523,7 @@ where
     operands: IrResult<(Value<'ctx, B>, ValueSlot)>,
     align: MaybeAlign,
     volatile: bool,
-    ordering: AtomicOrdering,
+    ordering: Option<AtomicStoreOrdering>,
     sync_scope: SyncScope,
 }
 
@@ -13573,8 +13575,23 @@ where
     /// [`sync_scope`](Self::sync_scope) overrides it, in either chain
     /// order. The alignment rule is
     /// [`LoadBuilder::atomic`]'s, applied to the stored value's type.
-    pub fn atomic(mut self, ordering: AtomicOrdering) -> Self {
-        self.ordering = ordering;
+    ///
+    /// ```compile_fail,E0308
+    /// use llvmkit_ir::{
+    ///     AtomicLoadOrdering, StoreBuilder, IrBuilderFolder, ModuleBrand, OrdinaryPosition, ReturnMarker,
+    /// };
+    /// fn wrong_order<'ctx, B, F, S, R>(store: StoreBuilder<'_, '_, 'ctx, B, F, S, R>)
+    /// where
+    ///     B: ModuleBrand,
+    ///     F: IrBuilderFolder<'ctx, B>,
+    ///     S: OrdinaryPosition,
+    ///     R: ReturnMarker,
+    /// {
+    ///     let _ = store.atomic(AtomicLoadOrdering::Acquire);
+    /// }
+    /// ```
+    pub fn atomic(mut self, ordering: AtomicStoreOrdering) -> Self {
+        self.ordering = Some(ordering);
         self
     }
 

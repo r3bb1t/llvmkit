@@ -672,12 +672,6 @@ pub enum VerifierRule {
     /// `store` value-operand type is unsized.
     /// Mirrors `Verifier::visitStoreInst`.
     StoreUnsizedType,
-    /// Atomic `load` carries `Release` or `AcquireRelease` ordering.
-    /// Mirrors `Verifier::visitLoadInst` ("Load cannot have Release ordering").
-    AtomicLoadInvalidOrdering,
-    /// Atomic `store` carries `Acquire` or `AcquireRelease` ordering.
-    /// Mirrors `Verifier::visitStoreInst` ("Store cannot have Acquire ordering").
-    AtomicStoreInvalidOrdering,
     /// Atomic load/store operand type is not integer / pointer / floating-point.
     /// Mirrors `Verifier::visitLoadInst` / `visitStoreInst` ("atomic load/store
     /// operand must have integer, pointer, floating point, or vector type!").
@@ -737,11 +731,6 @@ pub enum VerifierRule {
     /// with the operands or the mask length. Mirrors
     /// `Verifier::visitShuffleVectorInst`.
     ShuffleVectorTypeMismatch,
-    /// Atomic op (`fence`, `cmpxchg`, `atomicrmw`, `load atomic`, `store
-    /// atomic`) given an invalid memory ordering. Mirrors
-    /// `Verifier::visitFenceInst` / `visitAtomicCmpXchgInst` /
-    /// `visitAtomicRMWInst`.
-    AtomicInvalidOrdering,
     /// `cmpxchg` / `atomicrmw` pointer operand is not a pointer.
     AtomicNonPointerOperand,
     /// `cmpxchg` compare operand is neither a scalar integer nor a pointer.
@@ -998,8 +987,6 @@ impl fmt::Display for VerifierRule {
             Self::LoadUnsizedType => "loading unsized types is not allowed",
             Self::StoreNonPointer => "store pointer operand is not a pointer",
             Self::StoreUnsizedType => "storing unsized types is not allowed",
-            Self::AtomicLoadInvalidOrdering => "atomic load cannot have Release ordering",
-            Self::AtomicStoreInvalidOrdering => "atomic store cannot have Acquire ordering",
             Self::AtomicLoadStoreInvalidType => {
                 "atomic load/store operand must have integer, pointer, floating point, or vector type"
             }
@@ -1031,7 +1018,6 @@ impl fmt::Display for VerifierRule {
             Self::ShuffleVectorTypeMismatch => {
                 "shufflevector operand or result type does not match mask"
             }
-            Self::AtomicInvalidOrdering => "atomic op given an invalid memory ordering",
             Self::AtomicNonPointerOperand => "atomic op pointer operand is not a pointer",
             Self::AtomicCmpXchgInvalidOperandType => {
                 "cmpxchg operand type is not a scalar integer or pointer"

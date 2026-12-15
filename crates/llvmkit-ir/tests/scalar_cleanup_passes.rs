@@ -1,5 +1,5 @@
 use llvmkit_ir::{
-    Align, Analyses, AtomicOrdering, Dyn, FenceOrdering, IntPredicate, IntValue, IrBuilder,
+    Align, Analyses, AtomicLoadOrdering, Dyn, FenceOrdering, IntPredicate, IntValue, IrBuilder,
     IrError, Linkage, NoFolder, PointerValue, SyncScope, Value, module_new, run_function_pass,
 };
 use llvmkit_transforms::{InstSimplifyPass, dce};
@@ -249,13 +249,13 @@ fn dce_removes_unordered_atomic_load_keeps_ordered_and_volatile() -> Result<(), 
     let p: PointerValue<'_, llvmkit_ir::SpaceDyn, _> = m.resolve(f)?.param(0)?.try_into()?;
     let _u = b
         .load_from(p)
-        .atomic(AtomicOrdering::Unordered)
+        .atomic(AtomicLoadOrdering::Unordered)
         .sync_scope(SyncScope::System)
         .align(Align::new(4)?)
         .int::<i32>("u")?;
     let _mo = b
         .load_from(p)
-        .atomic(AtomicOrdering::Monotonic)
+        .atomic(AtomicLoadOrdering::Monotonic)
         .sync_scope(SyncScope::System)
         .align(Align::new(4)?)
         .int::<i32>("mo")?;
@@ -343,7 +343,7 @@ fn instsimplify_terminates_on_ordered_atomic_load_from_constant() -> Result<(), 
     )?;
     let s = b
         .load_from(gp)
-        .atomic(AtomicOrdering::Monotonic)
+        .atomic(AtomicLoadOrdering::Monotonic)
         .sync_scope(SyncScope::System)
         .align(Align::new(4)?)
         .int::<i32>("s")?;

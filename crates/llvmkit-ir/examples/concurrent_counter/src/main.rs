@@ -45,8 +45,8 @@
 //! ```
 
 use llvmkit_ir::{
-    AtomicOrdering, AtomicRmwBinOp, AtomicRmwConfig, FenceOrdering, IntValue, IrBuilder, IrError,
-    LayoutToken, Linkage, ModuleBrand, Ptr, SyncScope, module_new,
+    AtomicRmwBinOp, AtomicRmwConfig, AtomicRmwOrdering, FenceOrdering, IntValue, IrBuilder,
+    IrError, LayoutToken, Linkage, ModuleBrand, Ptr, SyncScope, module_new,
 };
 
 pub fn main() -> Result<(), IrError> {
@@ -98,7 +98,7 @@ pub fn build_atomic_inc<B: ModuleBrand>(key: &mut LayoutToken<'_, B>) -> Result<
         AtomicRmwBinOp::Add,
         counter,
         one,
-        AtomicRmwConfig::new(AtomicOrdering::Monotonic, SyncScope::System),
+        AtomicRmwConfig::new(AtomicRmwOrdering::Monotonic, SyncScope::System),
         "old",
     )?;
 
