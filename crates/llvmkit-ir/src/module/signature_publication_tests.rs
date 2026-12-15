@@ -48,6 +48,9 @@ fn protected_add_folds_symbolic_operands_at_body_revision_exhaustion() -> IrResu
     )?;
     let symbol_id = IntValue::<i64, _>::try_from(symbol)?.id();
     let flag_id = IntValue::<bool, _>::try_from(flag)?.id();
+    let seven = IntValue::<i64, _>::try_from(ir.i64_type().const_int(7i64).as_erased())?
+        .id()
+        .as_dyn();
     let f = layout
         .globals()
         .add_typed_function::<(), (i64,), _>("f", Linkage::External)?;
@@ -103,6 +106,21 @@ fn protected_add_folds_symbolic_operands_at_body_revision_exhaustion() -> IrResu
         parity.kind(),
         ConstantKind::Expr(ConstantExprOpcode::Xor)
     ));
+    let before_dynamic = ir.as_view().analysis_revision();
+    let dynamic = builder.with_position(|emit| {
+        let pair = emit.admit_integer_pair(
+            emit.available_value(symbol_id.as_dyn())?,
+            emit.available_value(seven)?,
+        )?;
+        Ok(emit.int_add_pair(pair)?.rhs().id())
+    })?;
+    assert_eq!(core.edit_revision.get(), u64::MAX);
+    assert!(before_dynamic != ir.as_view().analysis_revision());
+    assert_eq!(symbol.as_erased().num_uses()?, symbol_uses + 3);
+    assert_eq!(
+        dynamic,
+        builder.int_add(symbol_id, 7i64, "folded")?.as_dyn()
+    );
     assert_eq!(builder.into_insert_block().instruction_count()?, 0);
     Ok(())
 }

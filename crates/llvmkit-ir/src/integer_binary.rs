@@ -161,7 +161,7 @@ impl<'ctx, E: VecElem + IntWidth, L: VecLen, B: ModuleBrand, C: Capability> Inte
     }
 }
 
-/// The operands of a locally admitted same-type binary instruction.
+/// A pair with an established exact LLVM type relationship.
 ///
 /// Both values have the same exact LLVM type, including with dynamic markers.
 /// This does not grant insertion-point availability.
@@ -172,7 +172,7 @@ pub struct SameOperands<V: Copy> {
 }
 
 impl<V: Copy> SameOperands<V> {
-    /// Both values are operands of the same admitted exact-type instruction.
+    /// The caller has established that both values have the same exact type.
     #[inline]
     pub(super) fn from_admitted(left: V, right: V) -> Self {
         Self { left, right }

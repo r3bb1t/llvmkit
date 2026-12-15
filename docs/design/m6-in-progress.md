@@ -1,5 +1,28 @@
 # M6 implementation checkpoints
 
+## Scoped exact dynamic integer pairs
+
+`admit_integer_pair` compares the exact type slots of two integers whose
+availability is already established in the same scope. The comparison
+refuses an i37 and an i64 before publication. `int_add_pair` accepts
+that pair and relates the original left operand to the immediately
+available sum. Subsequent additions consume the resulting relation
+without another width comparison. Extracting a persistent ID drops the
+pair and point evidence.
+
+`PublicationError` still reports interference from an assembly reader,
+interruption or body revision exhaustion. The ordinary folder can
+publish a symbolic constant user independently of the body counter.
+The exhaustion regression asserts its reverse-use edge and its change
+to the constant-domain revision. The caught-unwind test exercises both
+body and folded retry paths through the same writer.
+
+The `crates` tree `91ab1f37cbe0a6aefe77acef0f8482db4be86fa6` passed
+386 unit tests, 26 focused integration tests and a private-pair
+compile-fail doctest on Rust 1.96.0. LLVM 22.1.4 verified llvmkit's
+two derived i37 additions and their use lists. Workspace Clippy passed
+for all targets and features with `-D warnings`.
+
 ## Classified integer multiplication
 
 `MulInst<S>` uses the same shape projection and sealed `IntegerBinary`

@@ -249,9 +249,9 @@ pub use error::{
     AggregateInstruction, ArithmeticFamily, Blame, BlockError, BlockSplit, BrandError,
     BuilderError, CfgEditError, ConstantError, ConstantExprError, DataLayoutError,
     EditedTerminator, FieldEmissionError, GepConstantError, InstructionCloneError,
-    InvalidValueNameReason, IrError, IrResult, ModuleIdExhausted, NamedPublicationError,
-    OperandCheck, OperandEditError, PhiCoherenceViolation, PhiEditError, PhiInsertionError,
-    PtrAuthRequirement, PublicationError, RenderedType, SwitchSuccessorEdit,
+    IntegerPairTypeMismatch, InvalidValueNameReason, IrError, IrResult, ModuleIdExhausted,
+    NamedPublicationError, OperandCheck, OperandEditError, PhiCoherenceViolation, PhiEditError,
+    PhiInsertionError, PtrAuthRequirement, PublicationError, RenderedType, SwitchSuccessorEdit,
     TargetExtParameterRule, TypeKindLabel, TypePosition, ValueCategoryLabel, VerifierRule,
     VerifierSubject,
 };

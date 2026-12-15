@@ -1,6 +1,7 @@
 use llvmkit_ir::{
-    Analyses, Dyn, DynBrand, Emission, FunctionPhases, IntValue, IrBuilder, IrError, IrResult,
-    Linkage, Module, PatchBody, iterative_patch, run_function_pass,
+    Analyses, ApInt, Dyn, DynBrand, Emission, FunctionPhases, IntDyn, IntValue,
+    IntegerPairTypeMismatch, IrBuilder, IrError, IrResult, Linkage, Module, PatchBody,
+    iterative_patch, run_function_pass,
 };
 
 /// llvmkit-specific persistent receipt and liveness checks. The arithmetic
@@ -83,6 +84,72 @@ fn arithmetic_outcomes_preserve_shape_and_admit_identity() -> IrResult<()> {
         Err(IrError::ErasedValueId)
     ));
     assert_eq!(module.resolve(sub)?.result().id(), sub.result_id());
+    Ok(())
+}
+
+/// llvmkit-specific pair admission and scoped derivation. The exact operand
+/// and result type rule is LLVM's `Verifier::visitBinaryOperator`, and the
+/// fold-or-insert behavior follows `IRBuilderBase::CreateAdd`.
+#[test]
+fn protected_dynamic_integer_pairs_compose_after_one_width_check() -> IrResult<()> {
+    let mut module = Module::dynamic("dynamic pairs")?;
+    let mut layout = module.layout_token();
+    let ir = layout.module();
+    let integer = ir.int_type_n::<37>();
+    let signature = ir.function_type(
+        integer,
+        [
+            integer.as_type(),
+            integer.as_type(),
+            ir.i64_type().as_type(),
+        ],
+    )?;
+    let function = layout
+        .globals()
+        .add_function_dyn("accumulate", signature, Linkage::External)?;
+    let function = ir.resolve(function)?;
+    let parameter = |index| {
+        Ok::<_, IrError>(IntValue::<IntDyn, _>::try_from(function.param(index)?.as_erased())?.id())
+    };
+    let (left, right, wide) = (parameter(0)?, parameter(1)?, parameter(2)?);
+    let literal = |bits| {
+        Ok::<_, IrError>(
+            IntValue::<IntDyn, _>::try_from(
+                integer
+                    .const_ap_int(&ApInt::from_words(37, &[bits]))?
+                    .as_erased(),
+            )?
+            .id(),
+        )
+    };
+    let (one, two, three) = (literal(1)?, literal(2)?, literal(3)?);
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let mut builder = IrBuilder::at_end(&mut layout, entry)?;
+    let sum = builder.with_position(|emit| {
+        let left = emit.available_value(left)?;
+        let right = emit.available_value(right)?;
+        let wide = emit.available_value(wide)?;
+        assert_eq!(
+            emit.admit_integer_pair(left, wide)
+                .expect_err("i37 and i64 differ"),
+            IntegerPairTypeMismatch
+        );
+        let pair = emit.admit_integer_pair(left, right)?;
+        let combined = emit.int_add_pair(pair)?;
+        assert_eq!(combined.lhs().id(), left.id());
+        assert_eq!(emit.resolve(combined.rhs().id())?.ty().bit_width(), 37);
+        let twice = emit.int_add_pair(combined.swapped())?;
+        assert_eq!(twice.lhs().id(), combined.rhs().id());
+        assert_eq!(emit.resolve(twice.rhs().id())?.ty().bit_width(), 37);
+        let constant_pair =
+            emit.admit_integer_pair(emit.available_value(one)?, emit.available_value(two)?)?;
+        assert_eq!(emit.int_add_pair(constant_pair)?.rhs().id(), three);
+        Ok(twice.rhs().id())
+    })?;
+    builder.ret(sum)?;
+    let ir = module.verify()?.to_string();
+    assert_eq!(ir.matches(" = add i37").count(), 2);
+    assert!(!ir.contains(" = add i64"));
     Ok(())
 }
 

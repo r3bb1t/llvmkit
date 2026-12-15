@@ -17,12 +17,13 @@ use crate::support::alignment::MaybeAlign;
 use crate::support::ap_int::ApInt;
 use crate::support::atomic_ordering::AtomicOrdering;
 use crate::r#type::TypeSlot;
+use crate::value::ValueSlot;
 use crate::{
     AddrSpace, AddressSpace, Branded, Capability, Constant, DominatorTree, FieldOf, FieldSelector,
-    FloatKind, FloatValueId, GepNoWrapFlags, InstructionView, IntType, IrField, PointerValue,
-    PointerValueId, PublicationError, SizedType, SpaceDyn, StaticAccessValue, StaticAccessValueId,
-    StaticIntWidth, StructFieldAt, StructSchema, SyncScope, TrustedFolder, Type, TypedPointerValue,
-    TypedPointerValueId, ValueId,
+    FloatKind, FloatValueId, GepNoWrapFlags, InstructionView, IntDyn, IntType,
+    IntegerPairTypeMismatch, IrField, PointerValue, PointerValueId, PublicationError, SameOperands,
+    SizedType, SpaceDyn, StaticAccessValue, StaticAccessValueId, StaticIntWidth, StructFieldAt,
+    StructSchema, SyncScope, TrustedFolder, Type, TypedPointerValue, TypedPointerValueId, ValueId,
 };
 use core::marker::PhantomData;
 use std::collections::HashSet;
@@ -282,6 +283,17 @@ fn materialize_int_literal<'context, W: StaticIntWidth, B: ModuleBrand>(
     ty.const_ap_int_admitted(&value).as_constant()
 }
 
+/// A point-admitted identity remains live for the scope. Only its constant
+/// category is unknown here.
+fn available_constant<'context, B: ModuleBrand>(
+    owner: ModuleRef<'context, B>,
+    slot: ValueSlot,
+) -> Option<Constant<'context, B>> {
+    let data = owner.value_data(slot);
+    matches!(data.kind, ValueKindData::Constant(_))
+        .then(|| Constant::from_parts(Value::from_parts(slot, owner, data.ty)))
+}
+
 impl<'point, W: StaticIntWidth, B: ModuleBrand> protected_int::Operand<'point, W, B> {
     fn planned_constant<'context, F, S, R>(
         &self,
@@ -296,13 +308,7 @@ impl<'point, W: StaticIntWidth, B: ModuleBrand> protected_int::Operand<'point, W
             Self::Available(value) => {
                 let slot =
                     ValueId::slot_of_available(value.project(IntValueId::erase_shape), builder);
-                let owner = builder.mutable_ref();
-                let data = owner.value_data(slot);
-                matches!(data.kind, ValueKindData::Constant(_)).then(|| {
-                    PlannedIntConstant::Existing(Constant::from_parts(Value::from_parts(
-                        slot, owner, data.ty,
-                    )))
-                })
+                available_constant(builder.mutable_ref(), slot).map(PlannedIntConstant::Existing)
             }
             Self::Literal(bits) => Some(PlannedIntConstant::Literal(*bits)),
         }
@@ -788,6 +794,37 @@ where
         Ok(At::<'point, S>::output(id, CrateOnly(())))
     }
 
+    /// Pair two available scalar integers of the same exact LLVM type.
+    /// Their types and liveness are stable for this protected position.
+    /// Only the equality of the two independently obtained types is checked.
+    ///
+    /// The relationship cannot be assembled from arbitrary separately
+    /// available values without this admission.
+    ///
+    /// ```compile_fail,E0451
+    /// use llvmkit_ir::{Available, IntDyn, IntValueId, ModuleBrand, SameOperands};
+    /// fn forge<'point, B: ModuleBrand>(
+    ///     left: Available<'point, IntValueId<IntDyn, B>>,
+    ///     right: Available<'point, IntValueId<IntDyn, B>>,
+    /// ) -> SameOperands<Available<'point, IntValueId<IntDyn, B>>> {
+    ///     SameOperands { left, right }
+    /// }
+    /// ```
+    pub fn admit_integer_pair(
+        &self,
+        lhs: Available<'point, IntValueId<IntDyn, B>>,
+        rhs: Available<'point, IntValueId<IntDyn, B>>,
+    ) -> Result<SameOperands<Available<'point, IntValueId<IntDyn, B>>>, IntegerPairTypeMismatch>
+    {
+        let context = self.module.context();
+        let lhs_slot = ValueId::slot_of_available(lhs.project(IntValueId::erase_shape), self);
+        let rhs_slot = ValueId::slot_of_available(rhs.project(IntValueId::erase_shape), self);
+        if context.value_data(lhs_slot).ty != context.value_data(rhs_slot).ty {
+            return Err(IntegerPairTypeMismatch);
+        }
+        Ok(SameOperands::from_admitted(lhs, rhs))
+    }
+
     /// Admit a live scalar address and its load/store layout at this point.
     /// Owner, liveness, availability and default alignment are checked here.
     pub fn admit_memory_address<T: IrField, A: AddrSpace>(
@@ -887,7 +924,7 @@ where
         let lhs = lhs.prepare(CrateOnly(()));
         let rhs = rhs.prepare(CrateOnly(()));
         let owner = self.mutable_ref();
-        let slot = if F::FOLD_STATIC_INT_ADD
+        let slot = if F::FOLD_SCALAR_INT_ADD
             && let Some(lhs) = lhs.planned_constant(self)
             && let Some(rhs) = rhs.planned_constant(self)
         {
@@ -914,6 +951,39 @@ where
         };
         let id = IntValueId::from_raw(owner.id(), slot);
         Ok(At::<'point, S>::output(id, CrateOnly(())))
+    }
+
+    /// Add an admitted same-width pair without requesting a result name.
+    /// The output pair consists of the original left operand and the sum,
+    /// so they can be used together again without another width check.
+    /// Both are immediately available at this point.
+    pub fn int_add_pair(
+        &self,
+        pair: SameOperands<Available<'point, IntValueId<IntDyn, B>>>,
+    ) -> Result<SameOperands<Available<'point, IntValueId<IntDyn, B>>>, PublicationError> {
+        let lhs = pair.lhs();
+        let left = ValueId::slot_of_available(lhs.project(IntValueId::erase_shape), self);
+        let right = ValueId::slot_of_available(pair.rhs().project(IntValueId::erase_shape), self);
+        let owner = self.mutable_ref();
+        let slot = if F::FOLD_SCALAR_INT_ADD
+            && let Some(left) = available_constant(owner, left)
+            && let Some(right) = available_constant(owner, right)
+        {
+            self.module.require_publishable()?;
+            let publication = ConstantPublication::from_folder(self.fold_writer());
+            crate::constant_fold::constant_add_admitted(publication, left, right)
+                .slot_trusting_same_module()
+        } else {
+            let ty = self.module.context().value_data(left).ty;
+            let data = BinaryOpData::new(left, right);
+            self.append_unnamed_value(ty, InstructionKindData::Add(data))?
+                .slot_trusting_same_module()
+        };
+        let id = IntValueId::from_raw(owner.id(), slot);
+        Ok(SameOperands::from_admitted(
+            lhs,
+            At::<'point, S>::output(id, CrateOnly(())),
+        ))
     }
 
     /// Publish an unnamed field address from a stack address in this scope.

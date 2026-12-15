@@ -1337,6 +1337,10 @@ and scalar access schemas. The checks below describe the full milestone.
 - [x] Use the unnamed protected addition path for admitted exact static
   widths. Preserve constant-user publication separately from body
   revisions and keep a narrow `PublicationError` on addition.
+- [x] Admit and reuse the exact type relationship of independent protected
+  scalar integer operands. Propagate it through unnamed additions, reject
+  width mismatch before emission and exercise folded constant-user
+  publication and caught interruption.
 - [ ] Use ordinary admitted methods first. Finalize each signature from the
   M5 audit. Keep narrow errors for any remaining effect, including opt-in
   naming and fallible folders. Defer `emit_sequence!`. The Record slice

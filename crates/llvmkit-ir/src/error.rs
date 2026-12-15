@@ -2969,6 +2969,20 @@ impl From<PublicationError> for IrError {
     }
 }
 
+/// Two independently available scalar integers have different LLVM widths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+#[error("integer operands have different types")]
+pub struct IntegerPairTypeMismatch;
+
+impl From<IntegerPairTypeMismatch> for IrError {
+    fn from(_: IntegerPairTypeMismatch) -> Self {
+        BuilderError::OperandTypesDiffer {
+            operation: OperandCheck::IntegerBinaryOperator,
+        }
+        .into()
+    }
+}
+
 /// Failures when choosing and publishing a value name.
 /// A folded result never requests a binding.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

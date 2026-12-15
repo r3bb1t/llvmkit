@@ -588,7 +588,7 @@ where
 /// folder modules, which implement it; unnameable outside the crate.
 pub(super) mod trusted_folder_sealed {
     pub trait Sealed {
-        const FOLD_STATIC_INT_ADD: bool;
+        const FOLD_SCALAR_INT_ADD: bool;
     }
 }
 

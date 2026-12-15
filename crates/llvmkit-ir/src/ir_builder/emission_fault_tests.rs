@@ -136,6 +136,11 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
     let mut builder = IrBuilder::at_end(&mut layout, entry)?;
     let result = builder.with_position(|position| {
         let input = position.available_value(param.id())?;
+        let dynamic = position.available_value(param.id().as_dyn())?;
+        let one = crate::IntValue::<i32, _>::try_from(ir.i32_type().const_int(1i32).as_erased())?;
+        let one = position.available_value(one.id().as_dyn())?;
+        let body_pair = position.admit_integer_pair(dynamic, one)?;
+        let fold_pair = position.admit_integer_pair(one, one)?;
         let first = position.int_add_with_flags(input, 1i32, crate::AddFlags::new(), "first")?;
         let first_value = position.resolve(first.id())?.as_erased();
         let first_view = crate::InstructionView::try_from(first_value)?;
@@ -247,6 +252,14 @@ fn caught_unwind_cannot_resume_position() -> IrResult<()> {
         // A folded result would not visit the instruction insertion path.
         assert!(matches!(
             position.int_add(1i32, 2i32),
+            Err(crate::PublicationError::Interrupted)
+        ));
+        assert!(matches!(
+            position.int_add_pair(body_pair),
+            Err(crate::PublicationError::Interrupted)
+        ));
+        assert!(matches!(
+            position.int_add_pair(fold_pair),
             Err(crate::PublicationError::Interrupted)
         ));
         assert!(matches!(

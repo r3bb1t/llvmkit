@@ -673,7 +673,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> IrBuilderFolder<'ctx, B> for ConstantFolder {
 }
 
 impl trusted_folder_sealed::Sealed for ConstantFolder {
-    const FOLD_STATIC_INT_ADD: bool = true;
+    const FOLD_SCALAR_INT_ADD: bool = true;
 }
 
 impl<'ctx, B: ModuleBrand + 'ctx> TrustedFolder<'ctx, B> for ConstantFolder {

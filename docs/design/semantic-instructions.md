@@ -532,24 +532,25 @@ return an already-existing result. Per-write interruption guards remain
 independent. Finalize every direct-return signature only after auditing the
 code for recoverable preflight, representation limits, publication and
 folder substitutions. Wherever a genuine effect survives, use its narrow
-error at that call. The direct-result form below is conditional on the
-specific emission audits, while the static selector is already specified
-as total. It describes no promise that an arbitrary callback can write an
-unbounded number of times without a real recoverable effect.
+error at that call. In the implemented Record path, the selector and its
+index are infallible. Immediate emission retains `PublicationError` for
+an interrupted owner, an active assembly reader or exhausted body
+revisions. Addition can also fold in the constant domain without a new
+body revision.
 
 ```rust,ignore
 #[derive(IrStruct)]
 struct Record { count: i32, offset: i64 }
 
-let next_id = builder.with_position(|position| {
-    let mut emit = position.admit_body_writes()?;
+let next_id = builder.with_position(|emit| {
     let schema = emit.admit_alloca::<Record>()?;
-    let record = emit.typed_alloca(schema);
-    let offset = emit.field_gep(record, RecordFields::OFFSET);
-    emit.store(0i64, offset);
-    let old = emit.load(offset);
-    let next = emit.int_add(old, 4i64);
-    emit.store(next, offset);
+    let field = RecordFields::OFFSET;
+    let record = emit.alloca(schema)?;
+    let offset = emit.field_gep(record, field)?;
+    emit.store(0i64, offset)?;
+    let old = emit.load(offset)?;
+    let next = emit.int_add(old, 4i64)?;
+    emit.store(next, offset)?;
     Ok(next.id())
 })?;
 ```
@@ -562,9 +563,9 @@ helper or choose an increment in a conditional.
 
 ```rust,ignore
 for _ in 0..steps {
-    let old = emit.load(offset);
-    let next = emit.int_add(old, 4i64);
-    emit.store(next, offset);
+    let old = emit.load(offset)?;
+    let next = emit.int_add(old, 4i64)?;
+    emit.store(next, offset)?;
 }
 ```
 
@@ -573,6 +574,7 @@ emission is involved. Keep the occurrence of each instruction immediate
 and inspect the final emitted IR against the same dynamic workload. If an
 operation retains a real effect, its narrow error must work in the loop
 and leave earlier successful iterations published.
+See the [runnable Record loop](ownership-implementation/record-protected.rs).
 
 | Step | Excluded by types | Established once or by earlier operations | Remaining effects to audit |
 | --- | --- | --- | --- |
@@ -605,18 +607,24 @@ fallible extensions preserve their real admission and extension errors.
 A realistic dynamic call uses the checked path explicitly:
 
 ```rust,ignore
-let sum_id = builder.with_position(|position| {
-    let mut emit = position.admit_body_writes()?;
+let sum_id = builder.with_position(|emit| {
     let lhs = emit.available_value(lhs_id)?;
     let rhs = emit.available_value(rhs_id)?;
-    let pair = emit.admit_integer_pair(lhs, rhs)?; // exact type of unrelated IntDyn inputs
-    let sum = emit.int_add_pair(pair);             // retains pair's exact type
-    Ok(sum.id())
+    let pair = emit.admit_integer_pair(lhs, rhs)?;
+    let derived = emit.int_add_pair(pair)?;
+    let next = emit.int_add_pair(derived.swapped())?;
+    Ok(next.rhs().id())
 })?;
 ```
 
-A mismatch or stale input refuses before this sum emits. Scope entry
-failure is distinct from a later fallible publication. No placeholders,
+A width mismatch returns `IntegerPairTypeMismatch` before emission.
+The first derived pair relates the original left operand and the sum.
+Its exact runtime type and availability evidence support the next
+operation without another type-equality check. Taking an ID out of the
+scope keeps its identity and runtime type, and drops the pair relation
+and point proof. Independently supplied stale IDs fail at availability
+admission. Scope entry failure is distinct from a later fallible
+publication. No placeholders,
 ignored writes, deferred emission, synthetic successes or cached errors
 that let later calls appear to succeed. Owned IDs leave the scope without
 its borrowed authority. An ordinary builder or parser can still construct
