@@ -18,6 +18,7 @@ use crate::CrateOnly;
 use crate::addr_space::Space;
 use crate::argument::Argument;
 use crate::basic_block::BasicBlock;
+use crate::block_params::BlockParamsSeal;
 use crate::block_state::Unterminated;
 use crate::capability::{CanMutate, Capability, CapabilityOf, Mutable, ReadOnly};
 use crate::derived_types::PointerType;
@@ -1420,6 +1421,10 @@ impl FunctionParamList for () {
 
 macro_rules! impl_param_list_tuple {
     ($arity:literal; $($param:ident: $slot:literal),+) => {
+        impl<$($param: FunctionParam),+> BlockParamsSeal for ($($param,)+) {
+            const TYPED_ARITY: Option<u8> = Some($arity);
+        }
+
         impl<$($param),+> FunctionParamList for ($($param,)+)
         where
             $($param: FunctionParam,)+

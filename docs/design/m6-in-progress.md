@@ -1,5 +1,21 @@
 # M6 implementation checkpoints
 
+## Typed block parameter coverage
+
+Typed blocks use the same tuple definitions as typed function
+signatures, through sixteen parameters. A schema marker's formatting
+and copying implementations do not limit block typing. Block handles
+and persistent IDs retain the invariant parameter marker. The dynamic
+block API still supports parameter lists discovered at runtime.
+
+The `crates` tree `370016a6ca64f8a694a8e5a7633610b5647cac0f` passed
+56 block, call, SSA and signature integration tests, three marker
+tests, and the four downstream compiler suites on Rust 1.96.0.
+LLVM 22.1.4 verified llvmkit's sixteen-parameter output and use lists.
+The example includes a non-`Copy` derived schema and retains its exact
+type through branch construction and verified ID resolution.
+Workspace Clippy passed for all targets and features with `-D warnings`.
+
 ## Classified allocations and exact dynamic sequential addressing
 
 `AllocaInst` exposes its optional scalar integer count with the exact

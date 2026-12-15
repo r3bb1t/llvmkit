@@ -378,7 +378,7 @@ pub struct BlockId<R: ReturnMarker, B: ModuleBrand, Params: BlockParams = BlockP
     tag: ModuleId,
     slot: ValueSlot,
     _r: PhantomData<R>,
-    _params: PhantomData<Params>,
+    _params: Invariant<Params>,
     _brand: Invariant<B>,
 }
 

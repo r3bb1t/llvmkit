@@ -2704,7 +2704,8 @@ a `Params`-stamped block with typed head-phi parameter handles; and the
 `br_call`/`cond_br_call`) makes a wrong-arity or wrong-typed
 block-argument a *compile* error. The erased surface
 (`append_block_with_params`, `br_with_args`, `cond_br_with_args`) is
-untouched. Two follow-ups remain deferred:
+untouched. Typed blocks support the same tuple arities through sixteen as
+typed function signatures. One follow-up remains deferred:
 
 - **Edit-surface `BlockCall` integration.** The reshape edit surface's typed
   `redirect_*` phi-seeds stay erased (`&[Value]`): passes operate on `Dyn`
@@ -2714,14 +2715,6 @@ untouched. Two follow-ups remain deferred:
   threads typed labels through, the typed `BlockCall` edge is a construction-time
   (`IrBuilder`) convenience only, and the edit surface keeps taking erased
   per-parameter value slices.
-- **Typed params beyond arity 12.** `BlockParams` has a `Debug` supertrait and
-  the standard library stops deriving `Debug` on tuples past arity 12, so a
-  `>12`-arity typed parameter tuple cannot satisfy `BlockParams` even though it
-  is a valid `FunctionParamList`; a block with more than twelve typed parameters
-  must fall back to the erased `BlockParamsDyn` form. Lifting the ceiling needs a
-  `Debug` path for larger tuples (drop the supertrait, or supply a manual `Debug`
-  for a fixed-shape wrapper) — the same std-tuple `Debug` wall that caps typed
-  function parameters.
 
 **Typed terminator operands** have also shipped
 (`feature-21/typed-terminator-operands`) — the program's move from a

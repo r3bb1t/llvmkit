@@ -6,8 +6,8 @@
 //! producing the parameter-erased `Vec<Value>` form, unchanged.
 
 use llvmkit_ir::{
-    BasicBlock, BasicBlockLabel, BlockId, BlockParamsDyn, IntValue, IrBuilder, IrError, Linkage,
-    PointerValue, Ptr, Unterminated, Value, module_new,
+    BasicBlock, BasicBlockLabel, BlockId, BlockParamsDyn, FloatValue, IntValue, IrBuilder, IrError,
+    IrStruct, Linkage, PointerValue, Ptr, ReadOnly, Space, Unterminated, Value, module_new,
 };
 
 /// `append_block_typed::<(i32, Ptr)>` returns a `BasicBlock<…, (i32, Ptr)>` and
@@ -61,6 +61,90 @@ fn append_block_typed_yields_typed_params_from_head_phis() -> Result<(), IrError
         i32_pos < ptr_pos,
         "head-phis must print in schema order (i32 before ptr), got:\n{text}"
     );
+    Ok(())
+}
+
+/// llvmkit-specific. Exercise the widest signature tuple through typed
+/// construction, branch seeding, and a fresh verified label.
+#[test]
+fn wide_typed_block_parameters_survive_id_resolution_and_branching() -> Result<(), IrError> {
+    #[derive(IrStruct)]
+    #[allow(dead_code)]
+    struct Packet {
+        count: i32,
+    }
+
+    type Params = (
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i64,
+        Ptr<3>,
+        f32,
+        Packet,
+    );
+
+    let mut module = module_new!("wide_block_parameters")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let function = key
+        .globals()
+        .add_typed_function::<(), (Packet,), _>("f", Linkage::External)?;
+    let (packet,) = ir.resolve(function)?.params();
+    let function = ir.resolve(function.as_function())?;
+    let entry = function.append_basic_block(&mut key, "entry")?;
+    let builder = IrBuilder::new_for::<()>(&mut key);
+    let (head, params) = builder.append_block_typed::<Params, _, _>(function, "head")?;
+    let head: BasicBlock<'_, (), Unterminated, _, Params> = head;
+    let integer: IntValue<'_, i64, _> = params.12;
+    let pointer: PointerValue<'_, Space<3>, _> = params.13;
+    let float: FloatValue<'_, f32, _> = params.14;
+    let aggregate: PacketValue<'_, _> = params.15;
+    assert_eq!(integer.ty(), ir.i64_type());
+    assert_eq!(pointer.ty(), ir.ptr_type_in::<3>());
+    assert_eq!(float.ty(), ir.f32_type());
+    assert_eq!(aggregate.as_erased().ty(), packet.as_erased().ty());
+
+    let id: BlockId<(), _, Params> = head.id();
+    let label: BasicBlockLabel<'_, (), _, Params> = ir.resolve(id)?;
+    let edge = label.call((
+        0i32,
+        1i32,
+        2i32,
+        3i32,
+        4i32,
+        5i32,
+        6i32,
+        7i32,
+        8i32,
+        9i32,
+        10i32,
+        11i32,
+        17i64,
+        ir.ptr_type_in::<3>().const_null(),
+        1f32,
+        packet,
+    ));
+    builder.try_position_at_end(entry)?.br_call(edge)?;
+    IrBuilder::at_end(&mut key, head)?.ret_void()?;
+
+    let module = module.verify()?;
+    let label: BasicBlockLabel<'_, (), _, Params, ReadOnly> = module.resolve(id)?;
+    assert_eq!(label.id(), id);
+    let text = module.to_string();
+    assert_eq!(text.matches(" = phi ").count(), 16);
+    assert!(text.contains("phi i64 [ 17, %entry ]"));
+    assert!(text.contains("phi ptr addrspace(3) [ null, %entry ]"));
+    assert!(text.contains("phi %Packet [ %0, %entry ]"));
     Ok(())
 }
 

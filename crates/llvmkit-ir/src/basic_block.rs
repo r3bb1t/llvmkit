@@ -39,7 +39,7 @@ use super::metadata::{
     MetadataAttachmentKind, MetadataField, MetadataFieldValue, MetadataId, MetadataKind,
     SpecializedMetadataKind, SpecializedMetadataNode, StoredBrand,
 };
-use super::module::{ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit};
+use super::module::{Invariant, ModuleBrand, ModuleRef, ModuleView, PendingSemanticEdit};
 use super::r#type::{TypeSlot, TypeSlotAccess};
 use super::value::{
     HasDebugLoc, HasName, SetName, Typed, UseListStorage, Value, ValueData, ValueKindData,
@@ -222,7 +222,7 @@ pub struct BasicBlock<
     ty: TypeSlot,
     pub(super) _r: PhantomData<R>,
     pub(super) _term: PhantomData<Term>,
-    pub(super) _params: PhantomData<Params>,
+    pub(super) _params: Invariant<Params>,
 }
 
 impl<
@@ -308,7 +308,7 @@ pub struct BasicBlockLabel<
     pub(super) module: ModuleRef<'ctx, B, C>,
     ty: TypeSlot,
     pub(super) _r: PhantomData<R>,
-    pub(super) _params: PhantomData<Params>,
+    pub(super) _params: Invariant<Params>,
 }
 
 impl<'ctx, R: ReturnMarker, B: ModuleBrand, Params: BlockParams, C: Capability> Clone

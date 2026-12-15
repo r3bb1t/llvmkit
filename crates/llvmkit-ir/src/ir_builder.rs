@@ -1988,13 +1988,9 @@ where
     /// built before the block is appended, so a construction failure leaves no
     /// half-built block behind.
     ///
-    /// Typed parameter tuples are capped at arity 12: a `Params` tuple with
-    /// more than twelve entries does not implement [`BlockParams`] (the standard
-    /// library stops deriving `Debug` past arity 12) and so is rejected with a
-    /// `BlockParams`-unsatisfied trait-bound error. A block with more than twelve
-    /// parameters must use the erased
-    /// [`BlockParamsDyn`] form via
-    /// [`append_block_with_params`](Self::append_block_with_params).
+    /// Typed tuples hold up to sixteen parameters, matching
+    /// [`FunctionParamList`]. Use [`Self::append_block_with_params`] for
+    /// a parameter list discovered at runtime.
     pub fn append_block_typed<Params, Name, C: Capability>(
         &self,
         function: FunctionValue<'ctx, R, B, C>,
