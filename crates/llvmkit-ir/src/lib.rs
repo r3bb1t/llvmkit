@@ -43,6 +43,7 @@
 //! in [`passes::pass_pipeline`].
 
 mod abstract_call_site;
+mod access_schema;
 pub mod addr_space;
 mod adt;
 pub mod analysis;
@@ -420,6 +421,9 @@ pub use passes::pass_pipeline::{
 // Internal contract for llvmkit-asmparser; not public API, may change
 // without notice. The parser runs the verifier's phi-coherence algorithm
 // via this shared helper so the two cannot drift.
+pub use access_schema::{
+    AccessSchema, AccessValue, SchemaAt, StaticAccessValue, StaticAccessValueId, StoreOperand,
+};
 pub use analysis::target_library_info::{LibFunc, TargetLibraryInfo};
 pub use dynamic_pointer_value::{
     DynamicAccessValue, DynamicAccessValueId, DynamicPointerValue, DynamicPointerValueId,

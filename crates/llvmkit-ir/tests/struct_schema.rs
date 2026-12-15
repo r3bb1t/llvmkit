@@ -602,9 +602,10 @@ fn a_refused_operand_mints_no_part_of_a_schema() -> Result<(), IrError> {
         Err(IrError::ForeignValueId)
     ));
     assert!(matches!(
-        b.typed_store(
+        b.extract_field::<Point, i32, _, _>(
             Forged(m.i32_type().const_zero().as_erased()),
-            slot.as_pointer_value().with_pointee::<Point>()
+            0,
+            "wrong layout"
         ),
         Err(IrError::TypeIdentityMismatch { .. })
     ));

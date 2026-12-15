@@ -1,5 +1,40 @@
 # M6 implementation checkpoints
 
+## Static access values
+
+`typed_load` and the load builder's `typed` method return a
+`StaticAccessValue`. Its ID preserves the declared schema, with
+`AccessSchema::Id`, `SchemaAt::Observation`, and `ViewIn` describing the
+same identity and observation capability. Typed stores accept the ID
+or its resolved view and avoid rechecking the physical types. The store
+still admits the owner and liveness of separately supplied values.
+Built-in scalar fields accept the corresponding exact typed values
+and literals. The store admission recognizes concrete operand families,
+so a custom conversion alone does not establish a trusted store operand.
+
+`interpret_value` selects the address's admitted declaration for a
+separately supplied value after checking owner, liveness and exact LLVM
+type. The [external schema example](../../crates/llvmkit-ir/tests/dynamic_pointer_value.rs)
+uses this for a host-supplied distance, then resolves the loaded ID under
+read-only capability and stores the result through the same declared
+field. Static values can widen to dynamic values without losing the
+nominal key. Explicit nominal erasure projects a crate-owned LLVM value
+of the same physical layout. For aggregates that projection is a
+`StructValue`, with no downstream wrapping step.
+
+The `crates` tree `a60e1ece739e8b3713fa44029b5daa0d83554b55` passed
+101 focused runtime tests and the downstream compiler checks on Rust
+1.96.0. The access-schema compiler fixture rejects unrelated nominal
+operands with the same physical layout and an external conversion over
+a caller's own module brand. Workspace Clippy passed with all targets,
+all features and `-D warnings`. The updated Record example emitted
+identical LLVM IR to the preceding checkpoint and passed LLVM 22.1.4
+verification and use-list checks.
+On x86-64, a static schema value and its ID measure 24 and 16 bytes,
+respectively, matching the underlying value and ID. Widening to the
+dynamic nominal representation measures 48 and 40 bytes. These are
+layout measurements. The paired performance comparison remains due.
+
 ## Schema-bearing scalar addresses
 
 `PointerValue::with_pointee` yields a `PointeeAssertion`. It selects an
@@ -36,9 +71,9 @@ The [Record loop](../../crates/llvmkit-ir/tests/builder_typed_memory.rs)
 uses ordinary unnamed construction and the normal folder. It retains a
 field address ID through a host-side loop and checks immediate publication.
 This checkpoint keeps the genuine admission, naming, and publication
-errors on ordinary builders. The protected unnamed writer, canonical
-static access-value projections, operation eligibility for the remaining
-forms, and vector schema GEPs are part of the remaining M6 work.
+errors on ordinary builders. The protected unnamed writer, operation
+eligibility for the remaining forms, and vector schema GEPs are part of
+the remaining M6 work.
 
 ### Scalar schema verification
 

@@ -1306,9 +1306,13 @@ and scalar access schemas. The checks below describe the full milestone.
   selectors in external derives and reject mismatched schemas or ordinals.
   Preserve static and exact dynamic scalar address schemas through IDs and
   fresh views, with separate physical, nominal and address-space erasure.
-- [ ] Complete admission of open declarations into sealed schemas and
-  canonical typed access values. Complete operation eligibility and shared
-  GEP admission, including schema-preserving scalar and vector results.
+- [x] Preserve a static load's declared schema through its value ID and
+  capability-preserving observation. Admit explicit interpretations of
+  independently supplied values and seal the compatible store operand
+  relation. Retain the nominal key on widening to an exact dynamic value.
+- [ ] Complete trusted literal construction for external field kinds,
+  operation eligibility and shared GEP admission. Preserve schema effects
+  through scalar and vector indexing.
 - [ ] Use ordinary admitted methods first. Finalize each signature from the
   M5 audit. Keep narrow errors for any remaining effect, including opt-in
   naming and fallible folders. Defer emit_sequence!. Exercise this **target**

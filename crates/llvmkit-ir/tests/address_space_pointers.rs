@@ -693,7 +693,7 @@ fn a_typed_pointer_keeps_its_address_space() -> Result<(), IrError> {
     let resolved: TypedPointerValue<'_, i32, Space<3>, _> = m.resolve(id)?;
     assert_eq!(resolved.as_pointer_value(), next.as_pointer_value());
     assert_eq!(resolved.access_type(), m.i32_type().as_type());
-    let _: IntValue<'_, i32, _> = b.typed_load(resolved, "v")?;
+    let _: IntValue<'_, i32, _> = b.typed_load(resolved, "v")?.erase_nominal();
     let slot: TypedPointerValue<'_, i32, SpaceDyn, _> = b.typed_alloca::<i32, _>("slot")?;
     assert_eq!(slot.access_type(), m.i32_type().as_type());
     let text = format!("{m}");

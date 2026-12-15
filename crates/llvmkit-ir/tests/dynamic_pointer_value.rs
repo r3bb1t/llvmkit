@@ -1,9 +1,10 @@
 use core::marker::PhantomData;
 
 use llvmkit_ir::{
-    BuilderError, Capability, DynBrand, DynamicAccessValue, DynamicPointerValue, FloatValue,
-    IrBuilder, IrError, IrField, IrResult, LayoutValue, Linkage, Module, ModuleBrand, PointerValue,
-    ReadOnly, Space, SpaceDyn, TypePosition, TypedPointerValue, address_space,
+    AccessValue, BuilderError, Capability, DynBrand, DynamicAccessValue, DynamicPointerValue,
+    FloatValue, IrBuilder, IrError, IrField, IrResult, IrStruct, LayoutValue, Linkage, Module,
+    ModuleBrand, ModuleRef, PointerValue, ReadOnly, SchemaAt, Space, SpaceDyn, StaticAccessValue,
+    StructValue, TypePosition, TypedPointerValue, ViewIn, address_space,
 };
 
 /// llvmkit-specific evidence for access types selected under LLVM's opaque
@@ -56,7 +57,7 @@ fn physical_access_type_and_address_space_survive_resolution() -> IrResult<()> {
     Ok(())
 }
 
-struct Quantity<Unit>(PhantomData<Unit>);
+struct Quantity<Unit>(f64, PhantomData<Unit>);
 struct Meters;
 struct Seconds;
 type Distance = Quantity<Meters>;
@@ -77,6 +78,81 @@ impl<Unit: 'static> IrField for Quantity<Unit> {
     ) -> LayoutValue<'ctx, Self::Layout, B, C> {
         value
     }
+}
+
+/// llvmkit-specific. The external declaration selects a physical layout,
+/// while llvmkit owns its admitted values and their persistent identities.
+#[test]
+fn static_schema_projects_the_same_type_and_capability_through_its_id() -> IrResult<()> {
+    fn observe<'ctx, T, B, C>(
+        owner: ModuleRef<'ctx, B, C>,
+        id: T::Id<B>,
+    ) -> IrResult<T::Observation>
+    where
+        T: SchemaAt<'ctx, B, C>,
+        B: ModuleBrand,
+        C: Capability,
+    {
+        let value: T::Observation = id.resolve_checked(owner)?;
+        let _: T::Id<B> = AccessValue::id(value);
+        Ok(value)
+    }
+
+    #[derive(IrStruct)]
+    struct Measurement {
+        distance: Distance,
+    }
+
+    let input = Measurement {
+        distance: Quantity(1.25, PhantomData),
+    };
+    let mut module = Module::dynamic("static_access")?;
+    let foreign = Module::dynamic("foreign")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let b = IrBuilder::at_end(&mut key, entry)?;
+    let record = b.typed_alloca::<Measurement, _>("")?;
+    let aggregate = record.interpret_value(record.access_type().poison().as_erased())?;
+    let physical_aggregate: StructValue<'_, DynBrand> = aggregate.erase_nominal();
+    assert_eq!(
+        physical_aggregate.as_erased().id(),
+        aggregate.id().as_erased()
+    );
+    b.typed_store(aggregate.id(), record.id())?;
+    let field = b.field_gep(record, MeasurementFields::DISTANCE, "")?;
+    let literal = ir.f64_type().const_double(input.distance.0);
+    let wrong = ir.i64_type().const_int(0);
+    assert!(matches!(
+        field.interpret_value(wrong.as_erased()),
+        Err(IrError::TypeIdentityMismatch { .. })
+    ));
+    assert!(matches!(
+        field.interpret_value(foreign.f64_type().const_double(0.0).as_erased()),
+        Err(IrError::ForeignValueId)
+    ));
+    let value = field.interpret_value(literal.as_erased())?;
+    b.typed_store(value.id(), field.id())?;
+    let load_id = b.typed_load(field.id(), "")?.id();
+    assert!(matches!(
+        foreign.resolve(load_id),
+        Err(IrError::ForeignValueId)
+    ));
+    let resolved: StaticAccessValue<'_, Distance, DynBrand, ReadOnly> =
+        observe::<Distance, _, _>(ir.as_view().into(), load_id)?;
+    b.typed_store(resolved, field)?;
+    assert_eq!(resolved.id(), load_id);
+    let dynamic = ir.as_view().resolve(load_id.widen_schema())?;
+    assert_eq!(dynamic.try_schema::<Distance>(), Some(resolved));
+    assert!(dynamic.try_schema::<Duration>().is_none());
+    assert!(dynamic.erase_nominal().try_schema::<Distance>().is_none());
+    let physical: FloatValue<'_, f64, DynBrand, ReadOnly> = resolved.erase_nominal();
+    assert_eq!(physical.as_erased().id(), dynamic.as_erased().id());
+    b.ret_void()?;
+    module.verify_borrowed()
 }
 
 /// llvmkit-specific declaration evidence over an instruction whose physical

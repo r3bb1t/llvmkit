@@ -42,8 +42,8 @@ fn typed_alloca_load_store_round_trip_prints_identically_to_erased() -> IrResult
         let unsigned = b.typed_alloca::<u32, _>("unsigned")?;
         b.typed_store(x, slot)?;
         b.typed_store(x, unsigned)?;
-        let v = b.typed_load(slot, "v")?; // IntValue<'_, i32, _> -- no try_into
-        b.ret(v)?;
+        let v = b.typed_load(slot, "v")?;
+        b.ret(v.erase_nominal())?;
         format!("{m}")
     };
     let erased = {
@@ -100,7 +100,7 @@ fn field_gep_projects_field_type_at_compile_time() -> IrResult<()> {
     )?;
     assert_eq!(explicit.access_type(), pc_ptr.access_type());
     let pc = b.typed_load(pc_ptr.id(), "pc")?;
-    b.ret(pc)?;
+    b.ret(pc.erase_nominal())?;
     let printed = format!("{m}");
     assert!(
         printed.contains("%pc.ptr = getelementptr %CpuState, ptr %cpu, i32 0, i32 1"),
@@ -144,12 +144,12 @@ fn unnamed_record_construction_retains_the_address_schema_across_a_rust_loop() -
     for _ in 0..host.count {
         let before = b.insert_block().instruction_count()?;
         let old = b.typed_load(offset, "")?;
-        let next = b.int_add(old, 4i64, "")?;
+        let next = b.int_add(old.erase_nominal(), 4i64, "")?;
         b.typed_store(next, offset)?;
         assert_eq!(b.insert_block().instruction_count()?, before + 3);
     }
     let result = b.typed_load(offset, "")?;
-    b.ret(result)?;
+    b.ret(result.erase_nominal())?;
     let module = module.verify()?;
     assert_eq!(module.resolve(offset)?.access_type().to_string(), "i64");
     Ok(())

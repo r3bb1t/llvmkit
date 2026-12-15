@@ -285,6 +285,9 @@ pub trait FieldLayout: layout_sealed::Sealed + Sized + 'static {
     /// The value of a field of this layout: what a field read returns.
     type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability>: Copy;
 
+    /// The ordinary LLVM value of this layout, without a domain declaration.
+    type PhysicalValue<'ctx, B: ModuleBrand + 'ctx, C: Capability>: crate::IsValue<'ctx, B, Capability = C>;
+
     /// Build the layout in the registration loan's module. A schema can
     /// require a new identified type and body (D8).
     /// [`ModuleRef::mint_layout_after`] starts this walk after
@@ -354,6 +357,13 @@ pub trait FieldLayout: layout_sealed::Sealed + Sized + 'static {
         token: CrateOnly,
     ) -> Self::Value<'ctx, B, C>;
 
+    /// Project the physical layout of a value whose type has been admitted.
+    #[doc(hidden)]
+    fn physical_value_of<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+        raw: Value<'ctx, B, C>,
+        token: CrateOnly,
+    ) -> Self::PhysicalValue<'ctx, B, C>;
+
     /// The layout's value, erased.
     #[doc(hidden)]
     fn erase<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
@@ -364,6 +374,21 @@ pub trait FieldLayout: layout_sealed::Sealed + Sized + 'static {
 
 /// The value of a field of layout `L`.
 pub type LayoutValue<'ctx, L, B, C> = <L as FieldLayout>::Value<'ctx, B, C>;
+
+// Plain scalar and array layouts have one crate-owned value representation.
+macro_rules! physical_layout_value {
+    () => {
+        type PhysicalValue<'ctx, B: ModuleBrand + 'ctx, C: Capability> = Self::Value<'ctx, B, C>;
+
+        #[inline]
+        fn physical_value_of<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+            raw: Value<'ctx, B, C>,
+            token: CrateOnly,
+        ) -> Self::PhysicalValue<'ctx, B, C> {
+            Self::value_of(raw, token)
+        }
+    };
+}
 
 /// A layout an array field's element may have: the scalar integer and
 /// floating-point layouts. `Width<N>`, `Ptr<AS>` and schemas stay out of
@@ -769,6 +794,7 @@ where
     S: StructSchema,
 {
     type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> = S::Value<'ctx, B, C>;
+    type PhysicalValue<'ctx, B: ModuleBrand + 'ctx, C: Capability> = StructValue<'ctx, B, C>;
 
     #[inline]
     fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
@@ -883,11 +909,19 @@ where
     #[inline]
     fn value_of<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
         raw: Value<'ctx, B, C>,
-        _token: CrateOnly,
+        token: CrateOnly,
     ) -> Self::Value<'ctx, B, C> {
-        S::Value::from_schema_value(SchemaValue::new_unchecked(
-            StructValue::from_value_unchecked(raw),
-        ))
+        S::Value::from_schema_value(SchemaValue::new_unchecked(Self::physical_value_of(
+            raw, token,
+        )))
+    }
+
+    #[inline]
+    fn physical_value_of<'ctx, B: ModuleBrand + 'ctx, C: Capability>(
+        raw: Value<'ctx, B, C>,
+        _: CrateOnly,
+    ) -> Self::PhysicalValue<'ctx, B, C> {
+        StructValue::from_value_unchecked(raw)
     }
 
     #[inline]
@@ -952,6 +986,7 @@ macro_rules! impl_int_layout {
 
         impl FieldLayout for $w {
             type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> = IntValue<'ctx, $w, B, C>;
+            physical_layout_value!();
 
             #[inline]
             fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
@@ -1059,6 +1094,7 @@ impl<const N: u32> layout_sealed::Sealed for Width<N> {}
 
 impl<const N: u32> FieldLayout for Width<N> {
     type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> = IntValue<'ctx, Width<N>, B, C>;
+    physical_layout_value!();
 
     #[inline]
     fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
@@ -1145,6 +1181,7 @@ macro_rules! impl_float_layout {
 
         impl FieldLayout for $k {
             type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> = FloatValue<'ctx, $k, B, C>;
+            physical_layout_value!();
 
             #[inline]
             fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
@@ -1227,6 +1264,7 @@ impl<const AS: u32> layout_sealed::Sealed for Ptr<AS> {}
 impl<const AS: u32> FieldLayout for Ptr<AS> {
     type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> =
         PointerValue<'ctx, crate::Space<AS>, B, C>;
+    physical_layout_value!();
 
     #[inline]
     fn mint_type<'ctx, B: ModuleBrand + 'ctx>(
@@ -1316,6 +1354,7 @@ impl<L: ArrayElementLayout, const N: usize> layout_sealed::Sealed for [L; N] {}
 
 impl<L: ArrayElementLayout, const N: usize> FieldLayout for [L; N] {
     type Value<'ctx, B: ModuleBrand + 'ctx, C: Capability> = ArrayValue<'ctx, L, ArrLen<N>, B, C>;
+    physical_layout_value!();
 
     /// `[N x L]`. Mirrors `ArrayType::get`, whose `isValidElementType`
     /// assert holds for every scalar layout.

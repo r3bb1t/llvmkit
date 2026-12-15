@@ -260,10 +260,14 @@ impl<'ctx, B: ModuleBrand, C: Capability> DynamicAccessValue<'ctx, B, C> {
     /// Preserve the value and any nominal declaration in a persistent ID.
     #[inline]
     pub fn id(self) -> DynamicAccessValueId<B> {
-        DynamicAccessValueId {
-            value: self.value.id(),
-            nominal_schema: self.nominal_schema,
-        }
+        DynamicAccessValueId::new_admitted(self.value.id(), self.nominal_schema)
+    }
+
+    /// Recover a previously retained declaration by exact nominal identity.
+    #[inline]
+    pub fn try_schema<T: IrField>(self) -> Option<crate::StaticAccessValue<'ctx, T, B, C>> {
+        (self.nominal_schema == Some(TypeId::of::<T>()))
+            .then(|| crate::StaticAccessValue::new_admitted(self.value))
     }
 
     /// Discard the access-schema interpretation and recover the ordinary
@@ -293,6 +297,14 @@ pub struct DynamicAccessValueId<B: ModuleBrand> {
 }
 
 impl<B: ModuleBrand> DynamicAccessValueId<B> {
+    #[inline]
+    pub(crate) fn new_admitted(value: ValueId<B>, nominal_schema: Option<TypeId>) -> Self {
+        Self {
+            value,
+            nominal_schema,
+        }
+    }
+
     /// Recover the ordinary value ID, discarding the access schema.
     #[inline]
     pub fn as_erased(self) -> ValueId<B> {

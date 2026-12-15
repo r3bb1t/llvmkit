@@ -10,9 +10,9 @@ use crate::dynamic_pointer_value::{DynamicPointerValue, DynamicPointerValueId};
 use crate::module::{Invariant, ModuleBrand, ModuleRef};
 use crate::struct_schema::IrField;
 use crate::r#type::{Type, TypeSlot, TypeSlotAccess};
-use crate::value::{IntoPointerValue, PointerValue, Value};
+use crate::value::{IntoPointerValue, PointerValue, Value, ValueSlotAccess};
 use crate::value_id::{PointerValueId, ViewIn};
-use crate::{Branded, CrateOnly, IrResult};
+use crate::{Branded, CrateOnly, IrError, IrResult, StaticAccessValue};
 
 /// A scalar opaque pointer with an admitted access schema. The LLVM pointer
 /// type carries the address space and the schema carries the type of the
@@ -83,6 +83,27 @@ impl<'ctx, T: IrField, A: AddrSpace, B: ModuleBrand, C: Capability>
     #[inline]
     pub fn widen_schema(self) -> DynamicPointerValue<'ctx, A, B, C> {
         DynamicPointerValue::new_admitted(self.ptr, self.access_type(), Some(TypeId::of::<T>()))
+    }
+
+    /// Select this declared interpretation for an independently supplied SSA
+    /// value. Admit liveness, owner and exact LLVM type while retaining the
+    /// input value's capability. The declaration expresses the caller's
+    /// interpretation of the value's domain meaning.
+    pub fn interpret_value<VC: Capability>(
+        self,
+        value: Value<'ctx, B, VC>,
+    ) -> IrResult<StaticAccessValue<'ctx, T, B, VC>> {
+        let pointer = self.ptr.as_erased();
+        pointer.live_data()?;
+        value.slot_in(pointer.module.id())?;
+        let value_type = value.ty();
+        if self.access != value_type.slot_trusting_same_module() {
+            return Err(IrError::TypeIdentityMismatch {
+                expected: self.access_type().rendered(),
+                got: value_type.rendered(),
+            });
+        }
+        Ok(StaticAccessValue::new_admitted(value))
     }
 
     /// Erase the access schema and all static pointer markers.

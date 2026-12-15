@@ -44,7 +44,7 @@ pub mod no_folder;
 use crate::Branded;
 use crate::layout_token::ConstantPublication;
 use crate::slot_hash::SlotSet;
-use crate::{CrateOnly, Emission, IntoIrResult};
+use crate::{CrateOnly, Emission, IntoIrResult, StaticAccessValue, StoreOperand};
 use core::marker::PhantomData;
 use core::num::NonZeroU32;
 
@@ -6503,7 +6503,7 @@ where
         &self,
         ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>,
         name: Name,
-    ) -> IrResult<T::Value<'ctx, B, Mutable>>
+    ) -> IrResult<StaticAccessValue<'ctx, T, B>>
     where
         T: IrField,
         A: crate::AddrSpace,
@@ -6518,7 +6518,7 @@ where
         ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>,
         align: Align,
         name: Name,
-    ) -> IrResult<T::Value<'ctx, B, Mutable>>
+    ) -> IrResult<StaticAccessValue<'ctx, T, B>>
     where
         T: IrField,
         A: crate::AddrSpace,
@@ -6532,7 +6532,7 @@ where
         ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>,
         align: MaybeAlign,
         name: impl AsRef<str>,
-    ) -> IrResult<T::Value<'ctx, B, Mutable>> {
+    ) -> IrResult<StaticAccessValue<'ctx, T, B>> {
         let address = ptr.admit_pointer(self.mutable_ref(), CrateOnly(()))?;
         let name = name.as_ref();
         let ty = match address.access {
@@ -6547,10 +6547,7 @@ where
                 name,
             )?
             .to_erased();
-        Ok(T::wrap(<T::Layout as FieldLayout>::value_of(
-            raw,
-            CrateOnly(()),
-        )))
+        Ok(StaticAccessValue::new_admitted(raw))
     }
 
     /// Load from a scalar address with an admitted exact dynamic schema.
@@ -6754,8 +6751,8 @@ where
         self.store_inner(payload)
     }
 
-    /// Typed `store`: the value lifts through the schema's
-    /// [`IntoIrField`]. Mirrors `IRBuilder::CreateStore` + the
+    /// Typed `store`: a [`StoreOperand`] carries the schema of the address.
+    /// Mirrors `IRBuilder::CreateStore` + the
     /// Rust-side [`TypedPointerValue`] overlay.
     pub fn typed_store<T, A, V>(
         &self,
@@ -6765,7 +6762,7 @@ where
     where
         T: IrField,
         A: crate::AddrSpace,
-        V: IntoIrField<'ctx, T, B>,
+        V: StoreOperand<'ctx, T, B>,
     {
         self.store_field(value, ptr, MaybeAlign::NONE)
     }
@@ -6780,24 +6777,19 @@ where
     where
         T: IrField,
         A: crate::AddrSpace,
-        V: IntoIrField<'ctx, T, B>,
+        V: StoreOperand<'ctx, T, B>,
     {
         self.store_field(value, ptr, MaybeAlign::new(align))
     }
 
     fn store_field<T: IrField, A: crate::AddrSpace>(
         &self,
-        value: impl IntoIrField<'ctx, T, B>,
+        value: impl StoreOperand<'ctx, T, B>,
         ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>,
         align: MaybeAlign,
     ) -> IrResult<StoreInst<'ctx, B>> {
         let address = ptr.admit_pointer(self.mutable_ref(), CrateOnly(()))?;
-        let value = value.into_ir_field(self.mutable_ref())?;
-        let value = if let Some(expected) = address.access {
-            self.admit_access_value(value, expected)?
-        } else {
-            self.admit_field_operand::<T::Layout>(value)?
-        };
+        let value = value.admit_store(self.mutable_ref(), CrateOnly(()))?;
         let payload = self.store_payload_lifted(
             value,
             address.ptr.slot_trusting_same_module(),
@@ -13138,7 +13130,7 @@ where
     /// Emit with the result type derived from the pointee schema `T`,
     /// the [`TypedPointerValue`] route (the flat
     /// [`crate::IrBuilder::typed_load`]'s knob-carrying twin).
-    pub fn typed<T>(self, name: &str) -> IrResult<T::Value<'ctx, B, Mutable>>
+    pub fn typed<T>(self, name: &str) -> IrResult<StaticAccessValue<'ctx, T, B>>
     where
         T: IrField,
     {
@@ -13151,10 +13143,7 @@ where
         let payload = self.payload(ty.slot_trusting_same_module())?;
         let inst = parent.load_inner(payload, name)?;
         // A load's result has the type it loads: the layout's.
-        Ok(T::wrap(<T::Layout as FieldLayout>::value_of(
-            inst.to_erased(),
-            CrateOnly(()),
-        )))
+        Ok(StaticAccessValue::new_admitted(inst.to_erased()))
     }
 
     /// Emit with an explicit pointee type; the caller narrows the
