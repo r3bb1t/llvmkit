@@ -12,12 +12,14 @@ use crate::instr_types::{
     AddFlags, AshrFlags, BinaryOpData, LshrFlags, MulFlags, OrFlags, SdivFlags, ShlFlags, SubFlags,
     UdivFlags,
 };
-use crate::instruction::{InstructionKindData, InstructionView};
+use crate::instruction::{ComputationInstruction, InstructionKindData, InstructionView};
 use crate::int_width::{IntDyn, IntWidth};
+use crate::ir_builder::{At, PositionFolder};
 use crate::module::{ModuleBrand, ModuleId, ModuleRef};
 use crate::operator::{
     ExactSeal, OverflowingBinaryOperator, OverflowingSeal, PossiblyExactOperator,
 };
+use crate::pass_manager::analysis_manager::FunctionAnalysisList;
 use crate::r#type::{Type, TypeData, TypeSlot};
 use crate::value::{
     IntValue, IsValue, SealedValueSlot, Value, ValueData, ValueKindData, ValueSlot, VectorValue,
@@ -27,6 +29,10 @@ use crate::value_id::{
     SdivId, ShlId, SremId, SubId, UdivId, UremId, VectorValueId, ViewIn, XorId,
 };
 use crate::vec_len::{LenDyn, VecLen};
+use crate::{
+    Available, BuilderError, ComputationTarget, ConstantFolder, CrateOnly, Dyn, FnPatch, InPass,
+    IrBuilder, IrError, IrResult, PositionedBefore, VerifiedRead,
+};
 
 /// The element and count markers of a vector instruction's operands and result.
 #[derive(Clone, Copy, Debug)]
@@ -339,6 +345,109 @@ impl<'ctx, B: ModuleBrand, C: Capability> BinaryView<'ctx, B, C> {
     }
 }
 
+/// An owned match for the input pair of one placed integer binary operation.
+///
+/// The shape survives the transition from inspection to editing. This owns
+/// the computation match and its dependencies. Only the editor can lend the
+/// current operands at the matched instruction's insertion point.
+#[derive(Branded)]
+#[branded(Debug, Clone)]
+pub struct IntegerOperandsTarget<S: IntegerShape, B: ModuleBrand> {
+    computation: ComputationTarget<B>,
+    shape: PhantomData<S>,
+}
+
+impl<S: IntegerShape, B: ModuleBrand> IntegerOperandsTarget<S, B> {
+    /// Require another computation and its dependencies to stay current.
+    #[must_use]
+    pub fn depending_on(mut self, other: ComputationTarget<B>) -> Self {
+        self.computation = self.computation.depending_on(other);
+        self
+    }
+
+    /// Retain the revision of the verified read that supplied an analysis premise.
+    pub fn with_analysis(mut self, read: VerifiedRead<'_, B>) -> IrResult<Self> {
+        self.computation = self.computation.with_analysis(read)?;
+        Ok(self)
+    }
+}
+
+impl<'m, 'r, 'ctx, B, R> FnPatch<'m, 'r, 'ctx, B, R>
+where
+    B: ModuleBrand + 'ctx,
+    R: FunctionAnalysisList<'ctx, B>,
+    'ctx: 'm,
+    'ctx: 'r,
+{
+    /// Lend the matched operation's current operands immediately before it.
+    ///
+    /// The match must still name a live instruction in this function with its
+    /// original computation, placement and dependencies. A verified pass read
+    /// establishes availability for these ordinary data uses, including uses
+    /// from a dominating block. After an edit discards verification, enter a
+    /// fresh read phase before requesting another loan. Missing verification
+    /// and edge-defined results return [`BuilderError::OperandUnavailable`].
+    ///
+    /// The handler shares [`IrBuilder::with_position`]'s insertion restrictions
+    /// and publication semantics. A typed ID can leave the handler. Its
+    /// availability proof expires with the position.
+    ///
+    /// ```compile_fail
+    /// use llvmkit_ir::{Available, BodyEditor, DynBrand, IntegerOperandsTarget, IntValueId, IrResult};
+    /// fn escape<'point>(
+    ///     editor: &mut BodyEditor<'_, DynBrand>,
+    ///     target: &IntegerOperandsTarget<i32, DynBrand>,
+    /// ) -> IrResult<Available<'point, IntValueId<i32, DynBrand>>> {
+    ///     editor.with_integer_operands(target, |_, pair| Ok(pair.lhs()))
+    /// }
+    /// ```
+    pub fn with_integer_operands<S, T, Handler>(
+        &mut self,
+        target: &IntegerOperandsTarget<S, B>,
+        handler: Handler,
+    ) -> IrResult<T>
+    where
+        S: IntegerShape,
+        Handler: for<'point, 'loan> FnOnce(
+            &mut IrBuilder<
+                'loan,
+                'm,
+                B,
+                PositionFolder<'loan, ConstantFolder>,
+                At<'point, InPass<PositionedBefore>>,
+                Dyn,
+            >,
+            SameOperands<Available<'point, S::Id<B>>>,
+        ) -> IrResult<T>,
+    {
+        let module = self.module_mut().module_ref();
+        let (anchor, mut builder) = self.verified_builder_before_match(&target.computation)?;
+        builder.with_position(|at| {
+            // Only a classified integer binary can create this target. Its
+            // live identity retains the opcode and shape. Read the actual
+            // operand cells under the protected loan, never a saved pair.
+            let current = BinaryView::from_live_binary(anchor, module, module.value_data(anchor));
+            let ordinary = |operand| {
+                match &module.live_value_data_in_coherent_module(operand)?.kind {
+                    ValueKindData::Constant(_) | ValueKindData::Argument { .. } => {}
+                    ValueKindData::Instruction(def)
+                        if !def.kind.is_terminator() && !def.kind.opcode().is_eh_pad() => {}
+                    _ => return Err(IrError::from(BuilderError::OperandUnavailable)),
+                }
+                // Verifier::verifyDominatesUse already proved both ordinary
+                // uses at this instruction. Their type is the result type.
+                let id = S::result_id::<B>(module.id(), SealedValueSlot(operand));
+                Ok(Available::new(id, CrateOnly(())))
+            };
+            let pair = SameOperands::from_admitted(
+                ordinary(current.operands.lhs.get())?,
+                ordinary(current.operands.rhs.get())?,
+            );
+            handler(at, pair)
+        })
+    }
+}
+
 macro_rules! integer_binary_flags {
     ($name:ident, no_wrap $flags:ident) => {
         impl<S: IntegerShape, B: ModuleBrand, C: Capability> $name<'_, S, B, C> {
@@ -539,6 +648,17 @@ macro_rules! integer_binary_handle {
     ($(#[$docs:meta])* $name:ident, $kind:ident, $id:ident, $flag_family:ident $($flags:ident)?) => {
         binary_handle!($(#[$docs])* $name, $kind, $id, IntegerShape, IntegerShapeAt, IntDyn);
         integer_binary_flags!($name, $flag_family $($flags)?);
+
+        impl<S: IntegerShape, B: ModuleBrand, C: Capability> $name<'_, S, B, C> {
+            /// Retain the computation and shape for [`FnPatch::with_integer_operands`].
+            pub fn operands_target(self) -> IrResult<IntegerOperandsTarget<S, B>> {
+                Ok(IntegerOperandsTarget {
+                    computation: ComputationInstruction::capture_match(self.as_view())?,
+                    shape: PhantomData,
+                })
+            }
+        }
+
         impl<S: IntegerShape, B: ModuleBrand, C: Capability> sealed::IntegerBinary for $name<'_, S, B, C> {}
         impl<'ctx, S: IntegerShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> IntegerBinary for $name<'ctx, S, B, C> {}
     };

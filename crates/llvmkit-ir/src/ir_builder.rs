@@ -1529,6 +1529,29 @@ where
         S: Repositionable,
     {
         let (anchor_id, parent_block_id) = anchor.admit(self.mutable_ref())?;
+        let positioned = self.position_before_admitted(anchor_id, parent_block_id);
+        // An erased anchor does not prove R. The caller can recover a
+        // BlockId<R> from this position and reopen it in a later builder.
+        if !matches!(R::expected_kind(), ExpectedRetKind::Dyn) {
+            let function = positioned
+                .positioned_block()
+                .stored_parent_function()
+                .ok_or(BlockError::BlockNotInFunction)?;
+            crate::function::require_return_marker::<R, _>(function.return_type())?;
+        }
+        Ok(positioned)
+    }
+
+    // The caller holds the layout and already admitted the anchor in this
+    // block. A constrained return marker also needs its own admission.
+    pub(super) fn position_before_admitted(
+        self,
+        anchor_id: ValueSlot,
+        parent_block_id: ValueSlot,
+    ) -> IrBuilder<'m, 'ctx, B, F, PositionedBefore, R>
+    where
+        S: Repositionable,
+    {
         let label_ty = self
             .module
             .label_type::<B>()
@@ -1539,15 +1562,7 @@ where
             self.mutable_ref(),
             label_ty,
         );
-        // An erased anchor does not prove R. The caller can recover a
-        // BlockId<R> from this position and reopen it in a later builder.
-        if !matches!(R::expected_kind(), ExpectedRetKind::Dyn) {
-            let function = bb
-                .stored_parent_function()
-                .ok_or(BlockError::BlockNotInFunction)?;
-            crate::function::require_return_marker::<R, _>(function.return_type())?;
-        }
-        Ok(IrBuilder {
+        IrBuilder {
             module: self.module,
             _key: PhantomData,
             publication: Default::default(),
@@ -1556,7 +1571,7 @@ where
             folder: self.folder,
             fmf: self.fmf,
             _state: PhantomData,
-        })
+        }
     }
 
     /// Position at the entry block, past any leading `alloca`s. Mirrors

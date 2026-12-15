@@ -1255,6 +1255,14 @@ impl<B: ModuleBrand> ComputationTarget<B> {
             .admit(module, InstructionCloneError::StaleTarget)?;
         Ok(source)
     }
+
+    /// Keep the already checked parent slot for immediate positioning.
+    pub(super) fn admit_with_block<'m, C: Capability>(
+        &self,
+        module: ModuleRef<'m, B, C>,
+    ) -> IrResult<(ComputationInstruction<'m, B, C>, ValueSlot)> {
+        Ok((self.admit(module)?, self.matched.placement.block))
+    }
 }
 
 impl<B: ModuleBrand> ComputationMatch<B> {
@@ -1286,16 +1294,24 @@ impl<'ctx, B: ModuleBrand, C: Capability> ComputationInstruction<'ctx, B, C> {
     /// The first observation of an instruction or attached metadata node
     /// allocates a marker shared until that item changes.
     pub fn edit_target(self) -> IrResult<ComputationTarget<B>> {
-        self.view.module.require_live(self.view.id)?;
-        let data = self.view.data();
+        Self::capture_match(self.view)
+    }
+
+    // Called after classification has established a cloneable computation.
+    pub(super) fn capture_match(
+        view: InstructionView<'ctx, B, C>,
+    ) -> IrResult<ComputationTarget<B>> {
+        let source = Self { view };
+        view.module.require_live(view.id)?;
+        let data = view.data();
         let matched = ComputationMatch {
-            source: self.view.to_erased().id(),
-            placement: self.placement()?,
+            source: view.to_erased().id(),
+            placement: source.placement()?,
             observed: data.observe_computation(),
         };
         Ok(ComputationTarget {
             matched,
-            dependencies: TargetDependencies::capture(self.view)?,
+            dependencies: TargetDependencies::capture(view)?,
         })
     }
 

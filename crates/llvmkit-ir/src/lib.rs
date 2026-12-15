@@ -309,9 +309,9 @@ pub use instructions::{
 };
 pub use integer_binary::{
     AddKind, AndKind, AshrKind, BinaryOperands, Emission, FaddKind, FdivKind, FloatingBinary,
-    FmulKind, FremKind, FsubKind, IntegerBinary, IntegerShape, IntegerShapeAt, IntegerValue,
-    LshrKind, MulKind, OrKind, ProducesValue, SameOperands, ScalarOrVector, SdivKind, ShlKind,
-    SremKind, SubKind, UdivKind, UremKind, VectorShape, XorKind,
+    FmulKind, FremKind, FsubKind, IntegerBinary, IntegerOperandsTarget, IntegerShape,
+    IntegerShapeAt, IntegerValue, LshrKind, MulKind, OrKind, ProducesValue, SameOperands,
+    ScalarOrVector, SdivKind, ShlKind, SremKind, SubKind, UdivKind, UremKind, VectorShape, XorKind,
 };
 pub use intrinsic_inst::{IntrinsicInst, LifetimeIntrinsic, MemIntrinsic};
 pub use intrinsics::{

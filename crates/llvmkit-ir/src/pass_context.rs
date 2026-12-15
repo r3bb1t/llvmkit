@@ -117,6 +117,9 @@ use crate::transforms::utils::instruction_worklist::Worklist;
 use crate::transforms::utils::local::{prepare_dead_instruction, salvage_debug_info};
 use crate::{IntWidth, MetadataAttachmentKind, OperandRole, TailCallKind};
 
+type InPassBeforeBuilder<'edit, 'module, B> =
+    IrBuilder<'edit, 'module, B, ConstantFolder, InPass<PositionedBefore>, Dyn>;
+
 /// Read-only view of a basic block under its owning module brand.
 ///
 /// Stores the raw parts of the viewed block rather than a [`BasicBlock`]
@@ -1372,6 +1375,28 @@ where
     ) -> IrResult<IrBuilder<'_, 'm, B, ConstantFolder, InPass<PositionedBefore>, Dyn>> {
         let builder = IrBuilder::new(&mut self.layout).position_before(anchor)?;
         Self::lend(self.function, builder)
+    }
+
+    /// Position at a computation match without admitting its placement twice.
+    pub(super) fn verified_builder_before_match(
+        &mut self,
+        target: &ComputationTarget<B>,
+    ) -> IrResult<(ValueSlot, InPassBeforeBuilder<'_, 'm, B>)> {
+        let module = self.module_mut().module_ref();
+        let (source, block) = target.admit_with_block(module)?;
+        // Verification covers only blocks linked into this function.
+        let function = self.function.as_function();
+        if !function.data().basic_blocks.borrow().contains(block) {
+            return Err(BlockError::BlockNotInFunction.into());
+        }
+        if !module.as_view().verified_for_pass() {
+            return Err(crate::BuilderError::OperandUnavailable.into());
+        }
+        let anchor = source.instruction().slot_trusting_same_module();
+        let builder = IrBuilder::new(&mut self.layout)
+            .position_before_admitted(anchor, block)
+            .lent_to_pass();
+        Ok((anchor, builder))
     }
 
     /// Check that the insertion point belongs to this function and restrict

@@ -1,5 +1,29 @@
 # M6 implementation checkpoints
 
+## Verified integer operands at a protected edit point
+
+`operands_target` keeps the classified integer shape in an owned match.
+`FnPatch::with_integer_operands` admits its current identity, placement,
+function membership and dependencies, then borrows the insertion point
+immediately before the matched instruction. The handler receives both
+current operands with their exact same-type relation and point availability.
+The verified use establishes dominance at this anchor. Arbitrary IDs still
+need availability admission, and results with edge or EH placement rules
+require a separate contract. The callback can return IDs and must release
+its position proofs. Edits that drop verification require a fresh pass read
+before another loan.
+
+The `crates` tree `5786fbc3a671ae154d7d682f94aa59a186a84fb1` passed
+the Rust 1.96.0 `verified_integer_operands`, `builder_positioning_and_unary`,
+`ownership_feasibility` and `upstream_registry_drift` integration targets
+and the `with_integer_operands` proof-escape doctest. The integration tests
+cover checked refusals after current verification expires, dependency and
+operand changes, identity retirement, foreign owners and functions, and
+`invoke` and `callbr` results. They also cover i37, scalable operands and
+separate unreachable blocks. LLVM 22.1.4 verified llvmkit's emitted
+unreachable-use transformation and its use lists. Workspace Clippy passed
+with all targets, all features and `-D warnings`.
+
 ## Floating binary operations and negation
 
 Classified floating binary operations and `fneg` preserve the float
@@ -20,6 +44,8 @@ integration targets. The `FaddInst` compile-fail doctest and the
 `typestate_compile_fail` harness passed. LLVM 22.1.4 verified llvmkit's
 fixed and scalable floating arithmetic and negation, matching the native
 assembly under `llvm-diff` and passing `verify-uselistorder`.
+Workspace Clippy passed with all targets and `-D warnings` with the
+workspace's default features.
 
 ## Classified GEP indexing and checked index edits
 

@@ -1353,6 +1353,9 @@ and scalar access schemas. The checks below describe the full milestone.
   scalar integer operands. Propagate it through unnamed additions, reject
   width mismatch before emission and exercise folded constant-user
   publication and caught interruption.
+- [x] Lend precise integer binary operands at the matched instruction's
+  protected insertion point. Revalidate owned targets and linked verified
+  membership. Cover cross-block use, stale matches and proof escape.
 - [ ] Use ordinary admitted methods first. Finalize each signature from the
   M5 audit. Keep narrow errors for any remaining effect, including opt-in
   naming and fallible folders. Defer `emit_sequence!`. The Record slice

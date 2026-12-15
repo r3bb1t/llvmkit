@@ -292,20 +292,26 @@ Admit the current anchor, validate recorded assumptions, and derive from
 operand or a stored use index is historical evidence only. A compatible
 helper can consume the protected pair directly. Code of the following form
 should require neither extraction to bare IDs nor a second availability
-lookup:
+lookup.
 
 ```rust,ignore
-let plan = inspect_current_add(function_read)?; // owned target and premises
-// The observation has ended here.
-editor.edit_at(plan, |mut at, add| {
-    let pair = at.current_operands(add).swapped();
-    at.int_add_pair(pair) // narrow Result only for actual effects
+let target = phases.read(|function: FunctionView<'_, DynBrand>| {
+    find_scalar_add(function)?.operands_target()
+})??;
+let sum_id = phases.edit(|editor| {
+    editor.with_integer_operands(&target, |at, pair| {
+        Ok(at.int_add_pair(pair.swapped())?.rhs().id())
+    })
 })?;
 ```
 
-The exclusive editor must actually lend the current operands from its scope;
-this sketch does not allow simultaneous incompatible shared and write
-borrows. Coalescing an analysis revision on first write is an acquisition
+The integer binary implementation checks the owned match and current
+verification, then lends the live operands at the matched instruction's
+anchor. `phases.read` ends before the editor is acquired. The callback can
+return the typed result ID. Its availability ends with the protected loan.
+See the [verified integer operand example](../../crates/llvmkit-asmparser/tests/verified_integer_operands.rs).
+Terminator- and EH-defined operands require their own availability rules.
+Coalescing an analysis revision on first write is an acquisition
 optimization. Subsequent applicable operand, flag, predicate, metadata and
 placement mutations must invalidate relevant targets, including targets
 created after that first write. Restore-after-change does not revive an
