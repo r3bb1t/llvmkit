@@ -1,5 +1,25 @@
 # M6 implementation checkpoints
 
+## Integer division, remainder, shifts and bitwise operators
+
+The remaining integer binary instructions resolve to concrete scalar or
+vector handles in the existing exhaustive classification. The shape and
+exact operand/result relationship survive typed ID resolution. The
+sealed integer capability now accepts the whole family. Only division
+and right shifts expose `exact`, left shift shares the arithmetic
+no-wrap capability, and `or` exposes `disjoint` separately. Result
+receipts for unnamed scalar construction reuse the normal folder and
+preserve the distinction between insertion and a reused value.
+
+The `crates` tree `7bc807b9b8081d4d5342430a9c47a406440da63e` passed
+68 focused IR tests, 78 parser tests and the compile-fail remainder
+doctest on Rust 1.96.0. LLVM 22.1.4 verified llvmkit's scalable i37
+fixture and use lists. Bitcode matched native LLVM under `llvm-diff`.
+All four downstream compiler suites, the seven provenance checks and
+workspace Clippy with all targets, all features and `-D warnings`
+passed. The downstream rejection of a floating instruction remains
+the same. Its diagnostic now lists the expanded integer implementors.
+
 ## Scoped exact dynamic integer pairs
 
 `admit_integer_pair` compares the exact type slots of two integers whose

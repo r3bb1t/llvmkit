@@ -1299,6 +1299,9 @@ and scalar access schemas. The checks below describe the full milestone.
 - [ ] Complete named typed projections and opcode-specific capabilities
   across instruction families. Resolve typed IDs to the corresponding
   classified view directly.
+- [x] Apply the exact shape and ID projections to the full integer binary
+  family. Cover eligible property domains, typed scalar emission receipts
+  and fixed or scalable vector observations.
 - [ ] Test generic shape, ID and capability equality via the authoritative
   ViewIn projection. Project precise arithmetic, comparison, cast and memory
   results. Preserve exact dynamic pair evidence through derived operations.

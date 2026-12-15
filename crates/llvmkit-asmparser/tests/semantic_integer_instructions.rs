@@ -230,3 +230,106 @@ fn vector_multiply_retains_its_flags_shape_and_identity() -> IrResult<()> {
     }
     Ok(())
 }
+
+/// llvmkit-specific classified vector observations. The operation and flag
+/// rules come from `Verifier::visitBinaryOperator`, `Operator.h` and
+/// `PossiblyDisjointInst`; the scalar flag fixtures are in
+/// `llvm/test/Assembler/flags.ll`.
+#[test]
+fn division_shift_and_bitwise_vectors_preserve_shape_and_opcode_capabilities() -> IrResult<()> {
+    use llvmkit_ir::{
+        AshrFlags, LshrFlags, OrFlags, PossiblyExactOperator, SdivFlags, ShlFlags, UdivFlags, Width,
+    };
+
+    fn check_exact<'ctx>(instruction: impl IntegerBinary + PossiblyExactOperator<'ctx>) {
+        assert!(instruction.is_exact());
+    }
+
+    let module = parse_dynamic(
+        r#"
+define <vscale x 2 x i37> @ops(<vscale x 2 x i37> %left, <vscale x 2 x i37> %right) {
+    %udiv = udiv exact <vscale x 2 x i37> %left, %right
+    %sdiv = sdiv exact <vscale x 2 x i37> %left, %right
+    %urem = urem <vscale x 2 x i37> %left, %right
+    %srem = srem <vscale x 2 x i37> %left, %right
+    %shl = shl nuw nsw <vscale x 2 x i37> %left, %right
+    %lshr = lshr exact <vscale x 2 x i37> %left, %right
+    %ashr = ashr exact <vscale x 2 x i37> %left, %right
+    %and = and <vscale x 2 x i37> %left, %right
+    %or = or disjoint <vscale x 2 x i37> %left, %right
+    %xor = xor <vscale x 2 x i37> %left, %right
+    ret <vscale x 2 x i37> %xor
+}
+"#,
+    )
+    .expect("integer vector operations parse")
+    .verify()?;
+    let function = module.resolve(module.function_dyn("ops").expect("fixture function"))?;
+    let block = function.entry_block()?.expect("entry block");
+    let left = function.param(0)?.as_erased().id();
+    let right = function.param(1)?.as_erased().id();
+    let mut classified = 0;
+    macro_rules! resolve {
+        ($operation:ident) => {{
+            let operation = $operation
+                .try_shape::<VectorShape<Width<37>, ScalableLen<2>>>()
+                .expect("exact scalable i37 shape");
+            let id = operation.id();
+            let resolved = module.resolve(id)?;
+            let pair = integer_operands(resolved);
+            assert_eq!(pair.lhs().as_erased().id(), left);
+            assert_eq!(pair.rhs().as_erased().id(), right);
+            assert_eq!(resolved.result(), module.resolve(id.result_id())?);
+            classified += 1;
+            resolved
+        }};
+    }
+    for instruction in block.instructions()? {
+        match instruction.kind() {
+            Some(InstructionKind::Udiv(ScalarOrVector::Vector(op))) => {
+                let op = resolve!(op);
+                assert_eq!(op.flags(), UdivFlags::new().exact());
+                check_exact(op);
+            }
+            Some(InstructionKind::Sdiv(ScalarOrVector::Vector(op))) => {
+                let op = resolve!(op);
+                assert_eq!(op.flags(), SdivFlags::new().exact());
+                check_exact(op);
+            }
+            Some(InstructionKind::Urem(ScalarOrVector::Vector(op))) => {
+                resolve!(op);
+            }
+            Some(InstructionKind::Srem(ScalarOrVector::Vector(op))) => {
+                resolve!(op);
+            }
+            Some(InstructionKind::Shl(ScalarOrVector::Vector(op))) => {
+                let op = resolve!(op);
+                assert_eq!(op.flags(), ShlFlags::new().nuw().nsw());
+            }
+            Some(InstructionKind::Lshr(ScalarOrVector::Vector(op))) => {
+                let op = resolve!(op);
+                assert_eq!(op.flags(), LshrFlags::new().exact());
+                check_exact(op);
+            }
+            Some(InstructionKind::Ashr(ScalarOrVector::Vector(op))) => {
+                let op = resolve!(op);
+                assert_eq!(op.flags(), AshrFlags::new().exact());
+                check_exact(op);
+            }
+            Some(InstructionKind::And(ScalarOrVector::Vector(op))) => {
+                resolve!(op);
+            }
+            Some(InstructionKind::Or(ScalarOrVector::Vector(op))) => {
+                let op = resolve!(op);
+                assert_eq!(op.flags(), OrFlags::new().disjoint());
+            }
+            Some(InstructionKind::Xor(ScalarOrVector::Vector(op))) => {
+                resolve!(op);
+            }
+            None if instruction.is_terminator() => (),
+            _ => panic!("expected a classified integer vector operation"),
+        }
+    }
+    assert_eq!(classified, 10);
+    Ok(())
+}

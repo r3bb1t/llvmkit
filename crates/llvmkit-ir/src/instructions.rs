@@ -90,14 +90,16 @@ use crate::integer_binary::{InstructionSeal, ProducesValue, SameOperands, Scalar
 use crate::{BuilderError, LenDyn, PointerShape, SpaceDyn};
 
 pub use super::comparison::{Cmp, FcmpInst, IcmpInst};
-pub use crate::integer_binary::{AddInst, MulInst, SubInst};
+pub use crate::integer_binary::{
+    AddInst, AndInst, AshrInst, LshrInst, MulInst, OrInst, SdivInst, ShlInst, SremInst, SubInst,
+    UdivInst, UremInst, XorInst,
+};
 
-macro_rules! decl_binop_handle {
+macro_rules! decl_fp_binop_handle {
     (
         $(#[$attr:meta])*
         $name:ident,
         $variant:ident
-        $(, $(#[$flag_doc:meta])* $flag:ident : $field:ident)*
     ) => {
         $(#[$attr])*
         #[derive(Branded)]
@@ -163,87 +165,27 @@ macro_rules! decl_binop_handle {
                 let data = module.context().value_data(id);
                 Value::from_parts(id, self.module, data.ty)
             }
-
-            $(
-                $(#[$flag_doc])*
-                #[inline]
-                pub fn $flag(self) -> bool { self.payload().$field }
-            )*
         }
     };
 }
 
-decl_binop_handle!(
-    /// `udiv` integer divide (unsigned).
-    UdivInst, Udiv,
-    /// `exact` flag.
-    is_exact: is_exact
-);
-decl_binop_handle!(
-    /// `sdiv` integer divide (signed).
-    SdivInst, Sdiv,
-    /// `exact` flag.
-    is_exact: is_exact
-);
-decl_binop_handle!(
-    /// `urem` integer remainder (unsigned).
-    UremInst, Urem
-);
-decl_binop_handle!(
-    /// `srem` integer remainder (signed).
-    SremInst, Srem
-);
-decl_binop_handle!(
-    /// `shl` logical left shift.
-    ShlInst, Shl,
-    /// `nuw` flag.
-    has_no_unsigned_wrap: no_unsigned_wrap,
-    /// `nsw` flag.
-    has_no_signed_wrap: no_signed_wrap
-);
-decl_binop_handle!(
-    /// `lshr` logical right shift.
-    LshrInst, Lshr,
-    /// `exact` flag.
-    is_exact: is_exact
-);
-decl_binop_handle!(
-    /// `ashr` arithmetic right shift.
-    AshrInst, Ashr,
-    /// `exact` flag.
-    is_exact: is_exact
-);
-decl_binop_handle!(
-    /// `and` bitwise and.
-    AndInst, And
-);
-decl_binop_handle!(
-    /// `or` bitwise or.
-    OrInst, Or,
-    /// `disjoint` flag.
-    is_disjoint: disjoint
-);
-decl_binop_handle!(
-    /// `xor` bitwise xor.
-    XorInst, Xor
-);
-decl_binop_handle!(
+decl_fp_binop_handle!(
     /// `fadd` floating-point add.
     FaddInst, Fadd
 );
-decl_binop_handle!(
+decl_fp_binop_handle!(
     /// `fsub` floating-point subtract.
     FsubInst, Fsub
 );
-decl_binop_handle!(
+decl_fp_binop_handle!(
     /// `fmul` floating-point multiply.
     FmulInst, Fmul
 );
-decl_binop_handle!(
+decl_fp_binop_handle!(
     /// `fdiv` floating-point divide.
     FdivInst, Fdiv
 );
-decl_binop_handle!(
+decl_fp_binop_handle!(
     /// `frem` floating-point remainder.
     FremInst, Frem
 );

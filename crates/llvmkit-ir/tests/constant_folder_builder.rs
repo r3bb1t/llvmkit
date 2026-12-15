@@ -758,12 +758,13 @@ fn no_folder_emits_udiv_instruction_for_constants() -> Result<(), IrError> {
 
     let result = b.int_udiv::<i32, _, _, _>(lhs, rhs, "q")?;
     let instruction = InstructionView::try_from(b.resolve(result)?.as_erased())?;
-    let Some(InstructionKind::Udiv(udiv)) = instruction.kind() else {
+    let Some(InstructionKind::Udiv(llvmkit_ir::ScalarOrVector::Scalar(udiv))) = instruction.kind()
+    else {
         panic!("expected udiv instruction");
     };
 
-    assert_eq!(udiv.lhs(), lhs.as_erased());
-    assert_eq!(udiv.rhs(), rhs.as_erased());
+    assert_eq!(udiv.lhs().as_erased(), lhs.as_erased());
+    assert_eq!(udiv.rhs().as_erased(), rhs.as_erased());
     assert!(!udiv.is_exact());
     assert_eq!(b.resolve(result)?.as_erased().name().as_deref(), Some("q"));
     assert_eq!(b.insert_block().instruction_count()?, 1);

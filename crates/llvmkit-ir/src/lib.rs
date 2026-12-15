@@ -306,8 +306,9 @@ pub use instructions::{
     cast_is_valid, indexed_aggregate_type, indexed_gep_type, is_eliminable_cast_pair,
 };
 pub use integer_binary::{
-    AddKind, BinaryOperands, Emission, IntegerBinary, IntegerShape, IntegerShapeAt, IntegerValue,
-    MulKind, ProducesValue, SameOperands, ScalarOrVector, SubKind, VectorShape,
+    AddKind, AndKind, AshrKind, BinaryOperands, Emission, IntegerBinary, IntegerShape,
+    IntegerShapeAt, IntegerValue, LshrKind, MulKind, OrKind, ProducesValue, SameOperands,
+    ScalarOrVector, SdivKind, ShlKind, SremKind, SubKind, UdivKind, UremKind, VectorShape, XorKind,
 };
 pub use intrinsic_inst::{IntrinsicInst, LifetimeIntrinsic, MemIntrinsic};
 pub use intrinsics::{
@@ -464,11 +465,12 @@ pub use value::{
     UseListOrderError, Value, ValueCategory, VectorValue,
 };
 pub use value_id::{
-    AddId, AllocaInstId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FcmpId,
-    FloatValueId, FpPhiInstId, FreezeInstId, FunctionId, GlobalAliasId, GlobalId, GlobalIfuncId,
-    IcmpId, IntValueId, IntrinsicInstId, MulId, OtherPhiInstId, PhiInstId, PhiValueId,
-    PointerPhiInstId, PointerValueId, SubId, TypedCallInstId, TypedFunctionId,
-    TypedVarArgsFunctionId, VaArgInstId, ValueId, VectorValueId, ViewIn,
+    AddId, AllocaInstId, AndId, AshrId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId,
+    FcmpId, FloatValueId, FpPhiInstId, FreezeInstId, FunctionId, GlobalAliasId, GlobalId,
+    GlobalIfuncId, IcmpId, IntValueId, IntrinsicInstId, LshrId, MulId, OrId, OtherPhiInstId,
+    PhiInstId, PhiValueId, PointerPhiInstId, PointerValueId, SdivId, ShlId, SremId, SubId,
+    TypedCallInstId, TypedFunctionId, TypedVarArgsFunctionId, UdivId, UremId, VaArgInstId, ValueId,
+    VectorValueId, ViewIn, XorId,
 };
 
 pub use analysis::alias_analysis::{AAConfiguration, AAManager, AAResults, AliasResult};

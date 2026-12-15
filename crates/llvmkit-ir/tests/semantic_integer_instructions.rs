@@ -153,6 +153,48 @@ fn protected_dynamic_integer_pairs_compose_after_one_width_check() -> IrResult<(
     Ok(())
 }
 
+/// llvmkit-specific receipts through `IRBuilderBase::CreateUDiv`'s exact
+/// folder, `CreateShl`'s no-wrap folder and `CreateXor`'s ordinary folder.
+#[test]
+fn division_shift_and_bitwise_outcomes_keep_folding_and_instruction_identity() -> IrResult<()> {
+    let mut module = Module::dynamic("integer receipts")?;
+    let mut layout = module.layout_token();
+    let view = layout.module();
+    let i32_type = view.i32_type();
+    let signature = view.function_type(i32_type, [i32_type.as_type()])?;
+    let function = layout
+        .globals()
+        .add_function_dyn("f", signature, Linkage::External)?;
+    let function = view.resolve(function)?;
+    let entry = function.append_basic_block(&mut layout, "entry")?;
+    let value: IntValue<'_, i32, _> = function.param(0)?.try_into()?;
+    let value_id = value.id();
+    let builder = IrBuilder::new_for::<Dyn>(&mut layout).try_position_at_end(entry)?;
+
+    let Emission::Reused(quotient) = builder.int_udiv_outcome(42_i32, 7_i32)? else {
+        panic!("constant division folds");
+    };
+    let six = i32_type.const_int(6_i32);
+    assert_eq!(builder.resolve(quotient)?.as_erased(), six.as_erased());
+    let Emission::Inserted(shift) = builder.int_shl_outcome(value, quotient)? else {
+        panic!("shifting a parameter emits a shift");
+    };
+    let Emission::Inserted(xor) = builder.int_xor_outcome(shift.result_id(), quotient)? else {
+        panic!("xor with the shift result emits an instruction");
+    };
+    assert_eq!(builder.insert_block().instruction_count()?, 2);
+
+    builder.ret(xor.result_id())?;
+    let module = module.verify()?;
+    let shift = module.resolve(shift)?;
+    let xor = module.resolve(xor)?;
+    assert_eq!(shift.lhs().id(), value_id);
+    assert_eq!(shift.rhs().id(), quotient);
+    assert_eq!(xor.lhs().id(), shift.result().id());
+    assert_eq!(xor.rhs().id(), quotient);
+    Ok(())
+}
+
 /// llvmkit-specific admission for typed vectors in dynamic modules, alongside
 /// LLVM `Verifier::visitInstruction`'s module-membership rules. The two
 /// foreign operands share an exact type but cannot be used in the receiver.

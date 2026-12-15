@@ -934,7 +934,7 @@ fn read_only_predicates_take_each_operand_at_its_own_capability() -> Result<(), 
     assert_eq!(capability(add), TypeId::of::<ReadOnly>());
     assert!(OverflowingBinaryOperator::has_no_unsigned_wrap(add));
     assert!(!OverflowingBinaryOperator::has_no_signed_wrap(add));
-    let Some(InstructionKind::Udiv(udiv)) =
+    let Some(InstructionKind::Udiv(llvmkit_ir::ScalarOrVector::Scalar(udiv))) =
         InstructionView::try_from(m.resolve(quotient)?.as_erased())?.kind()
     else {
         panic!("%q is a udiv");

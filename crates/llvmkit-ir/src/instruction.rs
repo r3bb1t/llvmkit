@@ -45,15 +45,14 @@ use super::instr_types::{
     UnreachableInstData,
 };
 use super::instructions::{
-    AddrSpaceCastInst, AllocaInst, AndInst, AshrInst, AtomicCmpXchgInst, AtomicRmwInst, BinaryOp,
-    BitCastInst, BranchInst, CallBrInst, CallInst, CatchPadInst, CatchReturnInst, CatchSwitchInst,
+    AddrSpaceCastInst, AllocaInst, AtomicCmpXchgInst, AtomicRmwInst, BinaryOp, BitCastInst,
+    BranchInst, CallBrInst, CallInst, CatchPadInst, CatchReturnInst, CatchSwitchInst,
     CleanupPadInst, CleanupReturnInst, ExtractElementInst, ExtractValueInst, FaddInst, FdivInst,
     FenceInst, FmulInst, FnegInst, FpExtInst, FpPhiInst, FpToSiInst, FpToUiInst, FpTruncInst,
     FreezeInst, FremInst, FsubInst, GepInst, IndirectBrInst, InsertElementInst, InsertValueInst,
-    IntToPtrInst, InvokeInst, LandingPadInst, LoadInst, LshrInst, OrInst, OtherPhiInst, PhiInst,
-    PointerPhiInst, PtrToAddrInst, PtrToIntInst, ResumeInst, RetInst, SdivInst, SelectInst,
-    SextInst, ShlInst, ShuffleVectorInst, SiToFpInst, SremInst, StoreInst, SwitchInst, TruncInst,
-    UdivInst, UiToFpInst, UnreachableInst, UremInst, VaArgInst, XorInst, ZextInst,
+    IntToPtrInst, InvokeInst, LandingPadInst, LoadInst, OtherPhiInst, PhiInst, PointerPhiInst,
+    PtrToAddrInst, PtrToIntInst, ResumeInst, RetInst, SelectInst, SextInst, ShuffleVectorInst,
+    SiToFpInst, StoreInst, SwitchInst, TruncInst, UiToFpInst, UnreachableInst, VaArgInst, ZextInst,
 };
 use super::int_width::IntDyn;
 use super::intrinsics::IntrinsicId;
@@ -78,7 +77,10 @@ use super::value::{
 use super::value_id::{BlockId, ValueId, ViewIn};
 use super::value_symbol_table::PreparedLocalName;
 use super::{DebugLoc, IrError, IrResult, MemoryEffects, ModRefInfo, Type, TypeKind, VerifiedRead};
-use crate::integer_binary::{AddKind, MulKind, SubKind};
+use crate::integer_binary::{
+    AddKind, AndKind, AshrKind, LshrKind, MulKind, OrKind, SdivKind, ShlKind, SremKind, SubKind,
+    UdivKind, UremKind, XorKind,
+};
 
 // --------------------------------------------------------------------------
 // Storage payload
@@ -1842,36 +1844,36 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionView<'ctx, B, C> {
             InstructionKindData::Mul(operands) => Some(InstructionKind::Mul(MulKind::classify(
                 id, module, ty, operands,
             ))),
-            InstructionKindData::Udiv(_) => {
-                Some(InstructionKind::Udiv(UdivInst::from_raw(id, module, ty)))
-            }
-            InstructionKindData::Sdiv(_) => {
-                Some(InstructionKind::Sdiv(SdivInst::from_raw(id, module, ty)))
-            }
-            InstructionKindData::Urem(_) => {
-                Some(InstructionKind::Urem(UremInst::from_raw(id, module, ty)))
-            }
-            InstructionKindData::Srem(_) => {
-                Some(InstructionKind::Srem(SremInst::from_raw(id, module, ty)))
-            }
-            InstructionKindData::Shl(_) => {
-                Some(InstructionKind::Shl(ShlInst::from_raw(id, module, ty)))
-            }
-            InstructionKindData::Lshr(_) => {
-                Some(InstructionKind::Lshr(LshrInst::from_raw(id, module, ty)))
-            }
-            InstructionKindData::Ashr(_) => {
-                Some(InstructionKind::Ashr(AshrInst::from_raw(id, module, ty)))
-            }
-            InstructionKindData::And(_) => {
-                Some(InstructionKind::And(AndInst::from_raw(id, module, ty)))
-            }
-            InstructionKindData::Or(_) => {
-                Some(InstructionKind::Or(OrInst::from_raw(id, module, ty)))
-            }
-            InstructionKindData::Xor(_) => {
-                Some(InstructionKind::Xor(XorInst::from_raw(id, module, ty)))
-            }
+            InstructionKindData::Udiv(operands) => Some(InstructionKind::Udiv(UdivKind::classify(
+                id, module, ty, operands,
+            ))),
+            InstructionKindData::Sdiv(operands) => Some(InstructionKind::Sdiv(SdivKind::classify(
+                id, module, ty, operands,
+            ))),
+            InstructionKindData::Urem(operands) => Some(InstructionKind::Urem(UremKind::classify(
+                id, module, ty, operands,
+            ))),
+            InstructionKindData::Srem(operands) => Some(InstructionKind::Srem(SremKind::classify(
+                id, module, ty, operands,
+            ))),
+            InstructionKindData::Shl(operands) => Some(InstructionKind::Shl(ShlKind::classify(
+                id, module, ty, operands,
+            ))),
+            InstructionKindData::Lshr(operands) => Some(InstructionKind::Lshr(LshrKind::classify(
+                id, module, ty, operands,
+            ))),
+            InstructionKindData::Ashr(operands) => Some(InstructionKind::Ashr(AshrKind::classify(
+                id, module, ty, operands,
+            ))),
+            InstructionKindData::And(operands) => Some(InstructionKind::And(AndKind::classify(
+                id, module, ty, operands,
+            ))),
+            InstructionKindData::Or(operands) => Some(InstructionKind::Or(OrKind::classify(
+                id, module, ty, operands,
+            ))),
+            InstructionKindData::Xor(operands) => Some(InstructionKind::Xor(XorKind::classify(
+                id, module, ty, operands,
+            ))),
             InstructionKindData::Fadd(_) => {
                 Some(InstructionKind::Fadd(FaddInst::from_raw(id, module, ty)))
             }
@@ -3423,16 +3425,16 @@ pub enum InstructionKind<'ctx, B: ModuleBrand, C: Capability = Mutable> {
     Add(AddKind<'ctx, B, C>),
     Sub(SubKind<'ctx, B, C>),
     Mul(MulKind<'ctx, B, C>),
-    Udiv(UdivInst<'ctx, B, C>),
-    Sdiv(SdivInst<'ctx, B, C>),
-    Urem(UremInst<'ctx, B, C>),
-    Srem(SremInst<'ctx, B, C>),
-    Shl(ShlInst<'ctx, B, C>),
-    Lshr(LshrInst<'ctx, B, C>),
-    Ashr(AshrInst<'ctx, B, C>),
-    And(AndInst<'ctx, B, C>),
-    Or(OrInst<'ctx, B, C>),
-    Xor(XorInst<'ctx, B, C>),
+    Udiv(UdivKind<'ctx, B, C>),
+    Sdiv(SdivKind<'ctx, B, C>),
+    Urem(UremKind<'ctx, B, C>),
+    Srem(SremKind<'ctx, B, C>),
+    Shl(ShlKind<'ctx, B, C>),
+    Lshr(LshrKind<'ctx, B, C>),
+    Ashr(AshrKind<'ctx, B, C>),
+    And(AndKind<'ctx, B, C>),
+    Or(OrKind<'ctx, B, C>),
+    Xor(XorKind<'ctx, B, C>),
     Fadd(FaddInst<'ctx, B, C>),
     Fsub(FsubInst<'ctx, B, C>),
     Fmul(FmulInst<'ctx, B, C>),
@@ -3525,16 +3527,16 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> InstructionKind<'ctx, B, C> {
             Self::Add(h) => (h.erased_result(), BinaryOpcode::Add),
             Self::Sub(h) => (h.erased_result(), BinaryOpcode::Sub),
             Self::Mul(h) => (h.erased_result(), BinaryOpcode::Mul),
-            Self::Udiv(h) => (h.to_erased(), BinaryOpcode::Udiv),
-            Self::Sdiv(h) => (h.to_erased(), BinaryOpcode::Sdiv),
-            Self::Urem(h) => (h.to_erased(), BinaryOpcode::Urem),
-            Self::Srem(h) => (h.to_erased(), BinaryOpcode::Srem),
-            Self::Shl(h) => (h.to_erased(), BinaryOpcode::Shl),
-            Self::Lshr(h) => (h.to_erased(), BinaryOpcode::Lshr),
-            Self::Ashr(h) => (h.to_erased(), BinaryOpcode::Ashr),
-            Self::And(h) => (h.to_erased(), BinaryOpcode::And),
-            Self::Or(h) => (h.to_erased(), BinaryOpcode::Or),
-            Self::Xor(h) => (h.to_erased(), BinaryOpcode::Xor),
+            Self::Udiv(h) => (h.erased_result(), BinaryOpcode::Udiv),
+            Self::Sdiv(h) => (h.erased_result(), BinaryOpcode::Sdiv),
+            Self::Urem(h) => (h.erased_result(), BinaryOpcode::Urem),
+            Self::Srem(h) => (h.erased_result(), BinaryOpcode::Srem),
+            Self::Shl(h) => (h.erased_result(), BinaryOpcode::Shl),
+            Self::Lshr(h) => (h.erased_result(), BinaryOpcode::Lshr),
+            Self::Ashr(h) => (h.erased_result(), BinaryOpcode::Ashr),
+            Self::And(h) => (h.erased_result(), BinaryOpcode::And),
+            Self::Or(h) => (h.erased_result(), BinaryOpcode::Or),
+            Self::Xor(h) => (h.erased_result(), BinaryOpcode::Xor),
             Self::Fadd(h) => (h.to_erased(), BinaryOpcode::Fadd),
             Self::Fsub(h) => (h.to_erased(), BinaryOpcode::Fsub),
             Self::Fmul(h) => (h.to_erased(), BinaryOpcode::Fmul),

@@ -140,9 +140,10 @@ use super::value::{
     StructValue, Value, ValueKindData, ValueSlot, ValueSlotAccess, ValueUse, VectorValue,
 };
 use super::value_id::{
-    AddId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FloatValueId, FpPhiInstId,
-    FreezeInstId, IntValueId, IntrinsicInstId, MulId, OtherPhiInstId, PhiInstId, PointerPhiInstId,
-    PointerValueId, SubId, TypedCallInstId, VaArgInstId, ValueId, ViewIn,
+    AddId, AndId, AshrId, AtomicCmpXchgInstId, AtomicRmwInstId, BlockId, CallInstId, FloatValueId,
+    FpPhiInstId, FreezeInstId, IntValueId, IntrinsicInstId, LshrId, MulId, OrId, OtherPhiInstId,
+    PhiInstId, PointerPhiInstId, PointerValueId, SdivId, ShlId, SremId, SubId, TypedCallInstId,
+    UdivId, UremId, VaArgInstId, ValueId, ViewIn, XorId,
 };
 use super::value_symbol_table::PreparedLocalName;
 use super::vec_len::{LenDyn, StaticVecLen, VecLen};
@@ -159,6 +160,39 @@ fn integer_emission_value<W: IntWidth, B: ModuleBrand>(
     match emission {
         Emission::Inserted(value) | Emission::Reused(value) => value,
     }
+}
+
+macro_rules! int_binary_outcome {
+    ($(#[$docs:meta])* $method:ident, $opcode:ident, $id:ident, $flags:expr) => {
+        $(#[$docs])*
+        /// The default folder may return an existing value or a constant.
+        pub fn $method<W, Lhs, Rhs>(
+            &self,
+            lhs: Lhs,
+            rhs: Rhs,
+        ) -> IrResult<Emission<$id<W, B>, IntValueId<W, B>>>
+        where
+            W: IntWidth,
+            Lhs: IntoIntValue<'ctx, W, B>,
+            Rhs: IntoIntValue<'ctx, W, B>,
+        {
+            let outcome = self.int_binop_flagged_outcome(
+                BinaryOpcode::$opcode,
+                lhs,
+                rhs,
+                "",
+                $flags,
+                InstructionKindData::$opcode,
+            )?;
+            Ok(match outcome {
+                Emission::Inserted(value) => Emission::Inserted($id::from_raw(
+                    self.module.id(),
+                    value.slot_trusting_same_module(),
+                )),
+                Emission::Reused(value) => Emission::Reused(value.id()),
+            })
+        }
+    };
 }
 
 /// A known insertion converts its name before planning the source schema.
@@ -2292,92 +2326,70 @@ where
         .map(|v| v.id())
     }
 
-    /// Add with normal folding, retaining a typed ID if an instruction is
-    /// published. A folded value keeps its ordinary integer value ID.
-    pub fn int_add_outcome<W, Lhs, Rhs>(
-        &self,
-        lhs: Lhs,
-        rhs: Rhs,
-    ) -> IrResult<Emission<AddId<W, B>, IntValueId<W, B>>>
-    where
-        W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
-    {
-        let outcome = self.int_binop_flagged_outcome(
-            BinaryOpcode::Add,
-            lhs,
-            rhs,
-            "",
-            AddFlags::new(),
-            InstructionKindData::Add,
-        )?;
-        Ok(match outcome {
-            Emission::Inserted(value) => Emission::Inserted(AddId::from_raw(
-                self.module.id(),
-                value.slot_trusting_same_module(),
-            )),
-            Emission::Reused(value) => Emission::Reused(value.id()),
-        })
-    }
+    int_binary_outcome!(
+        /// Build an unnamed scalar `add`, retaining its classified ID on emission.
+        int_add_outcome, Add, AddId, AddFlags::new()
+    );
 
-    /// Subtract with normal folding, retaining a typed ID if an instruction
-    /// is published. A folded value keeps its ordinary integer value ID.
-    pub fn int_sub_outcome<W, Lhs, Rhs>(
-        &self,
-        lhs: Lhs,
-        rhs: Rhs,
-    ) -> IrResult<Emission<SubId<W, B>, IntValueId<W, B>>>
-    where
-        W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
-    {
-        let outcome = self.int_binop_flagged_outcome(
-            BinaryOpcode::Sub,
-            lhs,
-            rhs,
-            "",
-            SubFlags::new(),
-            InstructionKindData::Sub,
-        )?;
-        Ok(match outcome {
-            Emission::Inserted(value) => Emission::Inserted(SubId::from_raw(
-                self.module.id(),
-                value.slot_trusting_same_module(),
-            )),
-            Emission::Reused(value) => Emission::Reused(value.id()),
-        })
-    }
+    int_binary_outcome!(
+        /// Build an unnamed scalar `sub`, retaining its classified ID on emission.
+        int_sub_outcome, Sub, SubId, SubFlags::new()
+    );
 
-    /// Multiply with normal folding, retaining a typed ID if an instruction
-    /// is published. A folded value keeps its ordinary integer value ID.
-    pub fn int_mul_outcome<W, Lhs, Rhs>(
-        &self,
-        lhs: Lhs,
-        rhs: Rhs,
-    ) -> IrResult<Emission<MulId<W, B>, IntValueId<W, B>>>
-    where
-        W: IntWidth,
-        Lhs: IntoIntValue<'ctx, W, B>,
-        Rhs: IntoIntValue<'ctx, W, B>,
-    {
-        let outcome = self.int_binop_flagged_outcome(
-            BinaryOpcode::Mul,
-            lhs,
-            rhs,
-            "",
-            MulFlags::new(),
-            InstructionKindData::Mul,
-        )?;
-        Ok(match outcome {
-            Emission::Inserted(value) => Emission::Inserted(MulId::from_raw(
-                self.module.id(),
-                value.slot_trusting_same_module(),
-            )),
-            Emission::Reused(value) => Emission::Reused(value.id()),
-        })
-    }
+    int_binary_outcome!(
+        /// Build an unnamed scalar `mul`, retaining its classified ID on emission.
+        int_mul_outcome, Mul, MulId, MulFlags::new()
+    );
+
+    int_binary_outcome!(
+        /// Build an unnamed scalar `udiv`, retaining its classified ID on emission.
+        int_udiv_outcome, Udiv, UdivId, UdivFlags::new()
+    );
+
+    int_binary_outcome!(
+        /// Build an unnamed scalar `sdiv`, retaining its classified ID on emission.
+        int_sdiv_outcome, Sdiv, SdivId, SdivFlags::new()
+    );
+
+    int_binary_outcome!(
+        /// Build an unnamed scalar `urem`, retaining its classified ID on emission.
+        int_urem_outcome, Urem, UremId, IntBinOpFlags::new()
+    );
+
+    int_binary_outcome!(
+        /// Build an unnamed scalar `srem`, retaining its classified ID on emission.
+        int_srem_outcome, Srem, SremId, IntBinOpFlags::new()
+    );
+
+    int_binary_outcome!(
+        /// Build an unnamed scalar `shl`, retaining its classified ID on emission.
+        int_shl_outcome, Shl, ShlId, ShlFlags::new()
+    );
+
+    int_binary_outcome!(
+        /// Build an unnamed scalar `lshr`, retaining its classified ID on emission.
+        int_lshr_outcome, Lshr, LshrId, LshrFlags::new()
+    );
+
+    int_binary_outcome!(
+        /// Build an unnamed scalar `ashr`, retaining its classified ID on emission.
+        int_ashr_outcome, Ashr, AshrId, AshrFlags::new()
+    );
+
+    int_binary_outcome!(
+        /// Build an unnamed scalar `and`, retaining its classified ID on emission.
+        int_and_outcome, And, AndId, IntBinOpFlags::new()
+    );
+
+    int_binary_outcome!(
+        /// Build an unnamed scalar `or`, retaining its classified ID on emission.
+        int_or_outcome, Or, OrId, OrFlags::new()
+    );
+
+    int_binary_outcome!(
+        /// Build an unnamed scalar `xor`, retaining its classified ID on emission.
+        int_xor_outcome, Xor, XorId, IntBinOpFlags::new()
+    );
 
     /// Produce `mul lhs, rhs`. Mirrors `IRBuilder::CreateMul`.
     pub fn int_mul<W, Lhs, Rhs, Name>(

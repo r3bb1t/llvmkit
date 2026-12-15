@@ -1279,9 +1279,8 @@ impl Clone for PhiData {
 // so passing `exact` to an `add` is a *compile* error rather than a
 // runtime `IrError::InvalidOperation`.
 //
-// Opcodes without flags (`urem`/`srem`/`and`/`or`/`xor`) have no
-// matching flag type - they only ship the flag-free `int_*`
-// methods.
+// Opcodes without flags (`urem`/`srem`/`and`/`xor`) have no matching
+// flag type. `or` has its own `OrFlags` for `disjoint`.
 
 macro_rules! decl_overflowing_flags {
     ($(#[$attr:meta])* $name:ident) => {

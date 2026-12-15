@@ -99,7 +99,7 @@ fn sub_mul_shl_flags_round_trip() -> Result<(), IrError> {
     let rhs: IntValue<'_, i32, _> = m.resolve(shl_fn)?.param(1)?.try_into()?;
     let r = b.int_shl_with_flags(lhs, rhs, ShlFlags::new().nuw(), "r")?;
     let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
-    if let Some(InstructionKind::Shl(s)) = inst.kind() {
+    if let Some(InstructionKind::Shl(llvmkit_ir::ScalarOrVector::Scalar(s))) = inst.kind() {
         assert!(s.has_no_unsigned_wrap());
     } else {
         panic!("expected Shl");
@@ -131,7 +131,7 @@ fn div_shr_exact_round_trip() -> Result<(), IrError> {
     let rhs: IntValue<'_, i32, _> = m.resolve(udiv_fn)?.param(1)?.try_into()?;
     let r = b.int_udiv_with_flags(lhs, rhs, UdivFlags::new().exact(), "r")?;
     let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
-    if let Some(InstructionKind::Udiv(s)) = inst.kind() {
+    if let Some(InstructionKind::Udiv(llvmkit_ir::ScalarOrVector::Scalar(s))) = inst.kind() {
         assert!(s.is_exact());
     } else {
         panic!("expected Udiv");
@@ -147,7 +147,7 @@ fn div_shr_exact_round_trip() -> Result<(), IrError> {
     let rhs: IntValue<'_, i32, _> = m.resolve(sdiv_fn)?.param(1)?.try_into()?;
     let r = b.int_sdiv_with_flags(lhs, rhs, SdivFlags::new().exact(), "r")?;
     let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
-    if let Some(InstructionKind::Sdiv(s)) = inst.kind() {
+    if let Some(InstructionKind::Sdiv(llvmkit_ir::ScalarOrVector::Scalar(s))) = inst.kind() {
         assert!(s.is_exact());
     } else {
         panic!("expected Sdiv");
@@ -163,7 +163,7 @@ fn div_shr_exact_round_trip() -> Result<(), IrError> {
     let rhs: IntValue<'_, i32, _> = m.resolve(lshr_fn)?.param(1)?.try_into()?;
     let r = b.int_lshr_with_flags(lhs, rhs, LshrFlags::new().exact(), "r")?;
     let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
-    if let Some(InstructionKind::Lshr(s)) = inst.kind() {
+    if let Some(InstructionKind::Lshr(llvmkit_ir::ScalarOrVector::Scalar(s))) = inst.kind() {
         assert!(s.is_exact());
     } else {
         panic!("expected Lshr");
@@ -179,7 +179,7 @@ fn div_shr_exact_round_trip() -> Result<(), IrError> {
     let rhs: IntValue<'_, i32, _> = m.resolve(ashr_fn)?.param(1)?.try_into()?;
     let r = b.int_ashr_with_flags(lhs, rhs, AshrFlags::new().exact(), "r")?;
     let inst = InstructionView::try_from(b.resolve(r)?.as_erased())?;
-    if let Some(InstructionKind::Ashr(s)) = inst.kind() {
+    if let Some(InstructionKind::Ashr(llvmkit_ir::ScalarOrVector::Scalar(s))) = inst.kind() {
         assert!(s.is_exact());
     } else {
         panic!("expected Ashr");

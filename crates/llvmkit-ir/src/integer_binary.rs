@@ -5,15 +5,24 @@ use core::marker::PhantomData;
 use crate::Branded;
 use crate::capability::{Capability, CapabilityOf, Mutable};
 use crate::element::VecElem;
-use crate::instr_types::{AddFlags, BinaryOpData, MulFlags, SubFlags};
+use crate::instr_types::{
+    AddFlags, AshrFlags, BinaryOpData, LshrFlags, MulFlags, OrFlags, SdivFlags, ShlFlags, SubFlags,
+    UdivFlags,
+};
 use crate::instruction::{InstructionKindData, InstructionView};
 use crate::int_width::{IntDyn, IntWidth};
 use crate::module::{ModuleBrand, ModuleId, ModuleRef};
+use crate::operator::{
+    ExactSeal, OverflowingBinaryOperator, OverflowingSeal, PossiblyExactOperator,
+};
 use crate::r#type::{Type, TypeData, TypeSlot};
 use crate::value::{
     IntValue, IsValue, SealedValueSlot, Value, ValueData, ValueKindData, ValueSlot, VectorValue,
 };
-use crate::value_id::{AddId, IntValueId, MulId, SubId, VectorValueId, ViewIn};
+use crate::value_id::{
+    AddId, AndId, AshrId, IntValueId, LshrId, MulId, OrId, SdivId, ShlId, SremId, SubId, UdivId,
+    UremId, VectorValueId, ViewIn, XorId,
+};
 use crate::vec_len::{LenDyn, VecLen};
 
 /// The element and count markers of a vector instruction's operands and result.
@@ -245,18 +254,6 @@ pub enum Emission<Instruction, Value> {
     Reused(Value),
 }
 
-/// A classified add with either scalar or vector integer shape.
-pub type AddKind<'ctx, B, C = Mutable> =
-    ScalarOrVector<AddInst<'ctx, IntDyn, B, C>, AddInst<'ctx, VectorShape<IntDyn, LenDyn>, B, C>>;
-
-/// A classified subtraction with either scalar or vector integer shape.
-pub type SubKind<'ctx, B, C = Mutable> =
-    ScalarOrVector<SubInst<'ctx, IntDyn, B, C>, SubInst<'ctx, VectorShape<IntDyn, LenDyn>, B, C>>;
-
-/// A classified multiplication with either scalar or vector integer shape.
-pub type MulKind<'ctx, B, C = Mutable> =
-    ScalarOrVector<MulInst<'ctx, IntDyn, B, C>, MulInst<'ctx, VectorShape<IntDyn, LenDyn>, B, C>>;
-
 #[derive(Branded)]
 #[branded(Debug, Clone, Copy)]
 struct BinaryView<'ctx, B: ModuleBrand, C: Capability> {
@@ -283,7 +280,17 @@ impl<'ctx, B: ModuleBrand, C: Capability> BinaryView<'ctx, B, C> {
         if let ValueKindData::Instruction(instruction) = &data.kind
             && let InstructionKindData::Add(operands)
             | InstructionKindData::Sub(operands)
-            | InstructionKindData::Mul(operands) = &instruction.kind
+            | InstructionKindData::Mul(operands)
+            | InstructionKindData::Udiv(operands)
+            | InstructionKindData::Sdiv(operands)
+            | InstructionKindData::Urem(operands)
+            | InstructionKindData::Srem(operands)
+            | InstructionKindData::Shl(operands)
+            | InstructionKindData::Lshr(operands)
+            | InstructionKindData::Ashr(operands)
+            | InstructionKindData::And(operands)
+            | InstructionKindData::Or(operands)
+            | InstructionKindData::Xor(operands) = &instruction.kind
         {
             return Self {
                 id,
@@ -296,8 +303,100 @@ impl<'ctx, B: ModuleBrand, C: Capability> BinaryView<'ctx, B, C> {
     }
 }
 
+macro_rules! integer_binary_flags {
+    ($name:ident, no_wrap $flags:ident) => {
+        impl<S: IntegerShape, B: ModuleBrand, C: Capability> $name<'_, S, B, C> {
+            /// The no-wrap flags carried by this instruction.
+            #[inline]
+            pub fn flags(self) -> $flags {
+                $flags {
+                    nuw: self.has_no_unsigned_wrap(),
+                    nsw: self.has_no_signed_wrap(),
+                }
+            }
+
+            #[inline]
+            pub fn has_no_unsigned_wrap(self) -> bool {
+                self.view.operands.no_unsigned_wrap
+            }
+
+            #[inline]
+            pub fn has_no_signed_wrap(self) -> bool {
+                self.view.operands.no_signed_wrap
+            }
+        }
+
+        impl<S: IntegerShape, B: ModuleBrand, C: Capability> OverflowingSeal
+            for $name<'_, S, B, C>
+        {
+        }
+
+        impl<'ctx, S: IntegerShape, B: ModuleBrand, C: Capability> OverflowingBinaryOperator<'ctx>
+            for $name<'ctx, S, B, C>
+        {
+            #[inline]
+            fn has_no_unsigned_wrap(self) -> bool {
+                self.has_no_unsigned_wrap()
+            }
+
+            #[inline]
+            fn has_no_signed_wrap(self) -> bool {
+                self.has_no_signed_wrap()
+            }
+        }
+    };
+    ($name:ident, exact $flags:ident) => {
+        impl<S: IntegerShape, B: ModuleBrand, C: Capability> $name<'_, S, B, C> {
+            /// The exactness flag carried by this instruction.
+            #[inline]
+            pub fn flags(self) -> $flags {
+                $flags::from_parts(self.is_exact())
+            }
+
+            #[inline]
+            pub fn is_exact(self) -> bool {
+                self.view.operands.is_exact
+            }
+        }
+
+        impl<S: IntegerShape, B: ModuleBrand, C: Capability> ExactSeal for $name<'_, S, B, C> {}
+
+        impl<'ctx, S: IntegerShape, B: ModuleBrand, C: Capability> PossiblyExactOperator<'ctx>
+            for $name<'ctx, S, B, C>
+        {
+            #[inline]
+            fn is_exact(&self) -> bool {
+                $name::is_exact(*self)
+            }
+        }
+    };
+    ($name:ident, disjoint) => {
+        impl<S: IntegerShape, B: ModuleBrand, C: Capability> $name<'_, S, B, C> {
+            /// The disjoint flag carried by this instruction.
+            #[inline]
+            pub fn flags(self) -> OrFlags {
+                OrFlags {
+                    disjoint: self.is_disjoint(),
+                }
+            }
+
+            #[inline]
+            pub fn is_disjoint(self) -> bool {
+                self.view.operands.disjoint
+            }
+        }
+    };
+    ($name:ident, none) => {};
+}
+
 macro_rules! integer_binary_handle {
-    ($(#[$docs:meta])* $name:ident, $kind:ident, $id:ident, $flags:ident) => {
+    ($(#[$docs:meta])* $name:ident, $kind:ident, $id:ident, $flag_family:ident $($flags:ident)?) => {
+        #[doc = concat!("The scalar or vector observation of [`", stringify!($name), "`].")]
+        pub type $kind<'ctx, B, C = Mutable> = ScalarOrVector<
+            $name<'ctx, IntDyn, B, C>,
+            $name<'ctx, VectorShape<IntDyn, LenDyn>, B, C>,
+        >;
+
         $(#[$docs])*
         #[derive(Branded)]
         #[branded(Debug, Clone, Copy)]
@@ -333,23 +432,9 @@ macro_rules! integer_binary_handle {
                 let ty = Type::new(self.view.ty, self.view.module);
                 T::matches(ty).then_some($name { view: self.view, shape: PhantomData })
             }
-
-            /// The no-wrap flags carried by this instruction.
-            #[inline]
-            pub fn flags(self) -> $flags {
-                $flags { nuw: self.has_no_unsigned_wrap(), nsw: self.has_no_signed_wrap() }
-            }
-
-            #[inline]
-            pub fn has_no_unsigned_wrap(self) -> bool {
-                self.view.operands.no_unsigned_wrap
-            }
-
-            #[inline]
-            pub fn has_no_signed_wrap(self) -> bool {
-                self.view.operands.no_signed_wrap
-            }
         }
+
+        integer_binary_flags!($name, $flag_family $($flags)?);
 
         impl<'ctx, S: IntegerShapeAt<'ctx, B, C>, B: ModuleBrand, C: Capability> $name<'ctx, S, B, C> {
             #[inline]
@@ -422,11 +507,11 @@ macro_rules! integer_binary_handle {
 
 integer_binary_handle!(
     /// A classified integer `add` with an admitted operand and result shape.
-    AddInst, AddKind, AddId, AddFlags
+    AddInst, AddKind, AddId, no_wrap AddFlags
 );
 integer_binary_handle!(
     /// A classified integer `sub` with an admitted operand and result shape.
-    SubInst, SubKind, SubId, SubFlags
+    SubInst, SubKind, SubId, no_wrap SubFlags
 );
 
 integer_binary_handle!(
@@ -441,5 +526,54 @@ integer_binary_handle!(
     ///     inspect_product(sum);
     /// }
     /// ```
-    MulInst, MulKind, MulId, MulFlags
+    MulInst, MulKind, MulId, no_wrap MulFlags
+);
+
+integer_binary_handle!(
+    /// A classified unsigned division.
+    UdivInst, UdivKind, UdivId, exact UdivFlags
+);
+integer_binary_handle!(
+    /// A classified signed division.
+    SdivInst, SdivKind, SdivId, exact SdivFlags
+);
+integer_binary_handle!(
+    /// A classified unsigned remainder.
+    ///
+    /// ```compile_fail,E0599
+    /// use llvmkit_ir::{DynBrand, UremInst};
+    ///
+    /// fn remainder(inst: UremInst<'_, i32, DynBrand>) {
+    ///     inst.is_exact();
+    /// }
+    /// ```
+    UremInst, UremKind, UremId, none
+);
+integer_binary_handle!(
+    /// A classified signed remainder.
+    SremInst, SremKind, SremId, none
+);
+integer_binary_handle!(
+    /// A classified logical left shift.
+    ShlInst, ShlKind, ShlId, no_wrap ShlFlags
+);
+integer_binary_handle!(
+    /// A classified logical right shift.
+    LshrInst, LshrKind, LshrId, exact LshrFlags
+);
+integer_binary_handle!(
+    /// A classified arithmetic right shift.
+    AshrInst, AshrKind, AshrId, exact AshrFlags
+);
+integer_binary_handle!(
+    /// A classified bitwise and.
+    AndInst, AndKind, AndId, none
+);
+integer_binary_handle!(
+    /// A classified bitwise or.
+    OrInst, OrKind, OrId, disjoint
+);
+integer_binary_handle!(
+    /// A classified bitwise xor.
+    XorInst, XorKind, XorId, none
 );

@@ -15,9 +15,6 @@ use crate::derived_types::AnyTypeEnum;
 use crate::fmf::FastMathFlags;
 use crate::instr_types::CastOpcode;
 use crate::instruction::InstructionKindData;
-use crate::instructions::{
-    AddInst, AshrInst, LshrInst, MulInst, SdivInst, ShlInst, SubInst, UdivInst,
-};
 use crate::module::ModuleBrand;
 use crate::r#type::Type;
 use crate::value::{Value, ValueKindData};
@@ -190,7 +187,7 @@ pub(crate) fn fp_math_operator_flags<'ctx, B: ModuleBrand + 'ctx, C: Capability>
 /// Common interface for the binary operators that carry `nuw`/`nsw`
 /// flags. Mirrors `OverflowingBinaryOperator`.
 ///
-/// Implemented for [`AddInst`], [`SubInst`], [`MulInst`], and [`ShlInst`]
+/// Implemented for [`AddInst`](crate::AddInst), [`SubInst`](crate::SubInst), [`MulInst`](crate::MulInst), and [`ShlInst`](crate::ShlInst)
 /// — the four opcodes LLVM's `OverflowingBinaryOperator::classof` accepts.
 pub trait OverflowingBinaryOperator<'ctx>: sealed::Overflowing {
     /// `nuw` flag.
@@ -200,100 +197,16 @@ pub trait OverflowingBinaryOperator<'ctx>: sealed::Overflowing {
 }
 
 /// Common interface for the binary operators that carry the `exact` flag.
-/// Mirrors `PossiblyExactOperator` — implemented for [`UdivInst`],
-/// [`SdivInst`], [`LshrInst`], and [`AshrInst`].
+/// Mirrors `PossiblyExactOperator` — implemented for [`UdivInst`](crate::UdivInst),
+/// [`SdivInst`](crate::SdivInst), [`LshrInst`](crate::LshrInst), and [`AshrInst`](crate::AshrInst).
 pub trait PossiblyExactOperator<'ctx>: sealed::Exact {
     /// `exact` flag.
     fn is_exact(&self) -> bool;
 }
 
 mod sealed {
-    use super::*;
-
     pub trait Overflowing {}
     pub trait Exact {}
-
-    impl<S: crate::IntegerShape, B: ModuleBrand, C: Capability> Overflowing for AddInst<'_, S, B, C> {}
-    impl<S: crate::IntegerShape, B: ModuleBrand, C: Capability> Overflowing for SubInst<'_, S, B, C> {}
-    impl<S: crate::IntegerShape, B: ModuleBrand, C: Capability> Overflowing for MulInst<'_, S, B, C> {}
-    impl<B: ModuleBrand, C: Capability> Overflowing for ShlInst<'_, B, C> {}
-    impl<B: ModuleBrand, C: Capability> Exact for UdivInst<'_, B, C> {}
-    impl<B: ModuleBrand, C: Capability> Exact for SdivInst<'_, B, C> {}
-    impl<B: ModuleBrand, C: Capability> Exact for LshrInst<'_, B, C> {}
-    impl<B: ModuleBrand, C: Capability> Exact for AshrInst<'_, B, C> {}
 }
 
-impl<'ctx, S: crate::IntegerShape, B: ModuleBrand, C: Capability> OverflowingBinaryOperator<'ctx>
-    for AddInst<'ctx, S, B, C>
-{
-    #[inline]
-    fn has_no_unsigned_wrap(self) -> bool {
-        AddInst::has_no_unsigned_wrap(self)
-    }
-    #[inline]
-    fn has_no_signed_wrap(self) -> bool {
-        AddInst::has_no_signed_wrap(self)
-    }
-}
-
-impl<'ctx, S: crate::IntegerShape, B: ModuleBrand, C: Capability> OverflowingBinaryOperator<'ctx>
-    for SubInst<'ctx, S, B, C>
-{
-    #[inline]
-    fn has_no_unsigned_wrap(self) -> bool {
-        SubInst::has_no_unsigned_wrap(self)
-    }
-    #[inline]
-    fn has_no_signed_wrap(self) -> bool {
-        SubInst::has_no_signed_wrap(self)
-    }
-}
-
-impl<'ctx, S: crate::IntegerShape, B: ModuleBrand, C: Capability> OverflowingBinaryOperator<'ctx>
-    for MulInst<'ctx, S, B, C>
-{
-    #[inline]
-    fn has_no_unsigned_wrap(self) -> bool {
-        MulInst::has_no_unsigned_wrap(self)
-    }
-    #[inline]
-    fn has_no_signed_wrap(self) -> bool {
-        MulInst::has_no_signed_wrap(self)
-    }
-}
-
-impl<'ctx, B: ModuleBrand, C: Capability> OverflowingBinaryOperator<'ctx> for ShlInst<'ctx, B, C> {
-    #[inline]
-    fn has_no_unsigned_wrap(self) -> bool {
-        ShlInst::has_no_unsigned_wrap(self)
-    }
-    #[inline]
-    fn has_no_signed_wrap(self) -> bool {
-        ShlInst::has_no_signed_wrap(self)
-    }
-}
-
-impl<'ctx, B: ModuleBrand, C: Capability> PossiblyExactOperator<'ctx> for UdivInst<'ctx, B, C> {
-    #[inline]
-    fn is_exact(&self) -> bool {
-        UdivInst::is_exact(*self)
-    }
-}
-impl<'ctx, B: ModuleBrand, C: Capability> PossiblyExactOperator<'ctx> for SdivInst<'ctx, B, C> {
-    #[inline]
-    fn is_exact(&self) -> bool {
-        SdivInst::is_exact(*self)
-    }
-}
-impl<'ctx, B: ModuleBrand, C: Capability> PossiblyExactOperator<'ctx> for LshrInst<'ctx, B, C> {
-    #[inline]
-    fn is_exact(&self) -> bool {
-        LshrInst::is_exact(*self)
-    }
-}
-impl<'ctx, B: ModuleBrand, C: Capability> PossiblyExactOperator<'ctx> for AshrInst<'ctx, B, C> {
-    #[inline]
-    fn is_exact(&self) -> bool {
-        AshrInst::is_exact(*self)
-    }
-}
+pub(super) use sealed::{Exact as ExactSeal, Overflowing as OverflowingSeal};

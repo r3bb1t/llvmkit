@@ -75,7 +75,10 @@ use crate::instructions::{
     GepPointerId, OtherPhiInst, PhiInst, PointerPhiInst, TypedCallInst, VaArgInst,
 };
 use crate::int_width::{IntDyn, IntWidth, IntoIntValue, into_int_value_sealed};
-use crate::integer_binary::{AddInst, IntegerShape, IntegerShapeProjection, MulInst, SubInst};
+use crate::integer_binary::{
+    AddInst, AndInst, AshrInst, IntegerShape, IntegerShapeProjection, LshrInst, MulInst, OrInst,
+    SdivInst, ShlInst, SremInst, SubInst, UdivInst, UremInst, XorInst,
+};
 use crate::intrinsic_inst::IntrinsicInst;
 use crate::marker::{Dyn, ReturnMarker};
 use crate::metadata::StoredBrand;
@@ -502,6 +505,56 @@ decl_value_id! {
 }
 
 decl_value_id! {
+    /// Persistent identity of a shape-admitted `udiv` instruction.
+    UdivId [S: IntegerShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `sdiv` instruction.
+    SdivId [S: IntegerShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `urem` instruction.
+    UremId [S: IntegerShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `srem` instruction.
+    SremId [S: IntegerShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `shl` instruction.
+    ShlId [S: IntegerShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `lshr` instruction.
+    LshrId [S: IntegerShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `ashr` instruction.
+    AshrId [S: IntegerShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `and` instruction.
+    AndId [S: IntegerShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `or` instruction.
+    OrId [S: IntegerShape => _shape]
+}
+
+decl_value_id! {
+    /// Persistent identity of a shape-admitted `xor` instruction.
+    XorId [S: IntegerShape => _shape]
+}
+
+decl_value_id! {
     /// An admitted `icmp` instruction identity with its operand shape.
     IcmpId [S: IntegerComparisonShape => _shape]
 }
@@ -874,6 +927,16 @@ macro_rules! shaped_instruction_id {
 shaped_instruction_id!(AddId, AddInst, IntegerShape, S => S);
 shaped_instruction_id!(SubId, SubInst, IntegerShape, S => S);
 shaped_instruction_id!(MulId, MulInst, IntegerShape, S => S);
+shaped_instruction_id!(UdivId, UdivInst, IntegerShape, S => S);
+shaped_instruction_id!(SdivId, SdivInst, IntegerShape, S => S);
+shaped_instruction_id!(UremId, UremInst, IntegerShape, S => S);
+shaped_instruction_id!(SremId, SremInst, IntegerShape, S => S);
+shaped_instruction_id!(ShlId, ShlInst, IntegerShape, S => S);
+shaped_instruction_id!(LshrId, LshrInst, IntegerShape, S => S);
+shaped_instruction_id!(AshrId, AshrInst, IntegerShape, S => S);
+shaped_instruction_id!(AndId, AndInst, IntegerShape, S => S);
+shaped_instruction_id!(OrId, OrInst, IntegerShape, S => S);
+shaped_instruction_id!(XorId, XorInst, IntegerShape, S => S);
 shaped_instruction_id!(IcmpId, IcmpInst, IntegerComparisonShape, S => S::Mask);
 shaped_instruction_id!(FcmpId, FcmpInst, FloatingComparisonShape, S => S::Mask);
 
