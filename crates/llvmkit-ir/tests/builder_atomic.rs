@@ -3,8 +3,8 @@
 //! Every test cites its upstream source per Doctrine D11.
 
 use llvmkit_ir::{
-    AtomicOrdering, AtomicRmwBinOp, Dyn, IrBuilder, IrError, Linkage, PointerValue, SyncScope,
-    module_new,
+    AtomicOrdering, AtomicRmwBinOp, AtomicRmwConfig, DataLayout, Dyn, IrBuilder, IrError, Linkage,
+    PointerValue, SyncScope, VectorType, VerifierRule, lanes, module_new,
 };
 
 // --------------------------------------------------------------------------
@@ -338,5 +338,162 @@ fn atomicrmw_fminimum_monotonic() -> Result<(), IrError> {
         ),
         "got:\n{text}"
     );
+    Ok(())
+}
+
+/// The three value families in `Verifier::visitAtomicRMWInst`, reached
+/// through the raw builder so the parser's corresponding checks do not
+/// preempt them. Shapes from `test/Assembler/invalid-atomicrmw-add-must-be-integer-type.ll`,
+/// `invalid-atomicrmw-xchg-fp-vector.ll`, `invalid-atomicrmw-scalable.ll`,
+/// and the valid fixed-vector `fadd` in `atomic.ll`.
+#[test]
+fn verifier_enforces_atomicrmw_operand_families() -> Result<(), IrError> {
+    use AtomicRmwBinOp::{Add, Fadd, Xchg};
+    use VerifierRule::AtomicRmwOperandTypeMismatch;
+
+    enum OperandType {
+        Float,
+        FixedVector,
+        ScalableVector,
+    }
+
+    for (operation, shape, expected) in [
+        (
+            Add,
+            OperandType::Float,
+            Some("atomicrmw add operand must have integer type!"),
+        ),
+        (
+            Xchg,
+            OperandType::FixedVector,
+            Some("atomicrmw xchg operand must have integer or floating point type!"),
+        ),
+        (
+            Fadd,
+            OperandType::ScalableVector,
+            Some(
+                "atomicrmw fadd operand must have floating-point or fixed vector of floating-point type!",
+            ),
+        ),
+        (Fadd, OperandType::FixedVector, None),
+    ] {
+        let mut module = module_new!("atomic_family")?;
+        let mut key = module.layout_token();
+        let m = key.module();
+        let half = m.half_type();
+        let value_ty = match shape {
+            OperandType::Float => m.f32_type().as_type(),
+            OperandType::FixedVector => VectorType::of(half, lanes::<2>()).as_type(),
+            OperandType::ScalableVector => VectorType::scalable_of(half, lanes::<2>()).as_type(),
+        };
+        let signature =
+            m.function_type(m.void_type(), [m.ptr_type_in::<0>().as_type(), value_ty])?;
+        let function = key
+            .globals()
+            .add_function_dyn("f", signature, Linkage::External)?;
+        let function = m.resolve(function)?;
+        let entry = function.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+        let address: PointerValue<'_, llvmkit_ir::Space<0>, _> = function.param(0)?.try_into()?;
+        b.atomicrmw(
+            operation,
+            address,
+            function.param(1)?,
+            AtomicRmwConfig::new(AtomicOrdering::SequentiallyConsistent, SyncScope::System),
+            "old",
+        )?;
+        b.ret_void()?;
+
+        match expected {
+            None => m.verify_borrowed()?,
+            Some(expected) => {
+                let error = m
+                    .verify_borrowed()
+                    .expect_err("invalid atomicrmw must fail");
+                assert!(
+                    matches!(
+                        &error,
+                        IrError::VerifierFailure { rule: AtomicRmwOperandTypeMismatch, message, .. }
+                            if message.starts_with(expected)
+                    ),
+                    "{error:?}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// llvmkit-specific. Exercise both checks in
+/// `Verifier::checkAtomicMemAccessSize` (`llvm/lib/IR/Verifier.cpp`) with
+/// an unrounded integer width, a non-power-of-two width and a value pointer
+/// whose data-layout width differs from the storage address's pointer width.
+#[test]
+fn verifier_checks_atomicrmw_data_layout_bit_size() -> Result<(), IrError> {
+    enum OperandType {
+        I4,
+        I24,
+        I32,
+        Pointer,
+    }
+
+    for (shape, expected) in [
+        (
+            OperandType::I4,
+            Some("atomic memory access' size must be byte-sized"),
+        ),
+        (
+            OperandType::I24,
+            Some("atomic memory access' operand must have a power-of-two size"),
+        ),
+        (OperandType::I32, None),
+        (
+            OperandType::Pointer,
+            Some("atomic memory access' operand must have a power-of-two size"),
+        ),
+    ] {
+        let mut module = module_new!("atomic_width")?;
+        let mut key = module.layout_token();
+        key.set_data_layout(DataLayout::parse("p1:24:32")?)?;
+        let m = key.module();
+        let value_ty = match shape {
+            OperandType::I4 => m.int_type_n::<4>().as_type(),
+            OperandType::I24 => m.int_type_n::<24>().as_type(),
+            OperandType::I32 => m.i32_type().as_type(),
+            OperandType::Pointer => m.ptr_type_in::<1>().as_type(),
+        };
+        let signature =
+            m.function_type(m.void_type(), [m.ptr_type_in::<0>().as_type(), value_ty])?;
+        let function = key
+            .globals()
+            .add_function_dyn("f", signature, Linkage::External)?;
+        let function = m.resolve(function)?;
+        let entry = function.append_basic_block(&mut key, "entry")?;
+        let b = IrBuilder::new_for::<Dyn>(&mut key).position_at_end(entry)?;
+        let address: PointerValue<'_, llvmkit_ir::Space<0>, _> = function.param(0)?.try_into()?;
+        b.atomicrmw(
+            AtomicRmwBinOp::Xchg,
+            address,
+            function.param(1)?,
+            AtomicRmwConfig::new(AtomicOrdering::SequentiallyConsistent, SyncScope::System),
+            "old",
+        )?;
+        b.ret_void()?;
+
+        match expected {
+            None => m.verify_borrowed()?,
+            Some(expected) => {
+                let error = m.verify_borrowed().expect_err("invalid size must fail");
+                assert!(
+                    matches!(
+                        &error,
+                        IrError::VerifierFailure { rule: VerifierRule::AtomicLoadStoreInvalidSize, message, .. }
+                            if message.starts_with(expected)
+                    ),
+                    "{error:?}"
+                );
+            }
+        }
+    }
     Ok(())
 }

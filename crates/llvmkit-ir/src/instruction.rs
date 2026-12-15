@@ -3958,9 +3958,10 @@ mod tests {
         let unrelated = ir.resolve(g)?.param(0)?.as_erased();
         let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
         let builder = IrBuilder::new_for::<Dyn>(&mut key).try_position_at_end(entry)?;
+        let address = crate::PointerValue::<crate::Space<0>, _>::try_from(original)?;
         let exchange = builder.atomicrmw(
             AtomicRmwBinOp::Xchg,
-            original,
+            address,
             original,
             AtomicRmwConfig::new(AtomicOrdering::Monotonic, SyncScope::System),
             "exchange",

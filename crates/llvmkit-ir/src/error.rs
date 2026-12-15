@@ -682,8 +682,8 @@ pub enum VerifierRule {
     /// Mirrors `Verifier::visitLoadInst` / `visitStoreInst` ("atomic load/store
     /// operand must have integer, pointer, floating point, or vector type!").
     AtomicLoadStoreInvalidType,
-    /// Atomic memory access' bit size is not a power-of-two between 8
-    /// and 128. Mirrors `Verifier::checkAtomicMemAccessSize`.
+    /// Atomic memory access' size is scalable, smaller than eight bits,
+    /// or not a power of two. Mirrors `Verifier::checkAtomicMemAccessSize`.
     AtomicLoadStoreInvalidSize,
     /// Non-atomic load/store carries a non-default `syncscope`. Mirrors
     /// `Verifier::visitLoadInst` / `visitStoreInst` ("Non-atomic load/store

@@ -1104,20 +1104,6 @@ fn cmpxchg_failure_ordering_is_valid(ordering: AtomicOrdering) -> bool {
     )
 }
 
-/// The `IsFP` flag `LLParser::parseAtomicRMW` sets in its operation switch —
-/// the operations whose operand must be floating-point.
-fn atomicrmw_op_is_floating_point(op: AtomicRmwBinOp) -> bool {
-    matches!(
-        op,
-        AtomicRmwBinOp::Fadd
-            | AtomicRmwBinOp::Fsub
-            | AtomicRmwBinOp::Fmax
-            | AtomicRmwBinOp::Fmin
-            | AtomicRmwBinOp::Fmaximum
-            | AtomicRmwBinOp::Fminimum
-    )
-}
-
 fn vector_shape_type<'ctx, B: ModuleBrand + 'ctx>(ty: Type<'ctx, B>) -> Option<(NonZeroU32, bool)> {
     match AnyTypeEnum::from(ty) {
         AnyTypeEnum::Vector(v) => Some((v.min_len(), v.is_scalable())),
@@ -15600,7 +15586,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     ),
                 ));
             }
-        } else if atomicrmw_op_is_floating_point(op) {
+        } else if op.is_fp_operation() {
             if !val_ty.is_float_or_float_vector() {
                 return Err(self.message_at(
                     val_loc,
@@ -15625,6 +15611,7 @@ impl<'src, 'ctx, B: ModuleBrand + 'ctx> Parser<'src, 'ctx, B> {
                     .type_store_size_in_bits(ty)
                     .fixed_value()
             })
+            .map(|size| size as u32)
             .is_some_and(|size| size >= 8 && size.is_power_of_two());
         if !is_byte_sized {
             return Err(self.message_at(

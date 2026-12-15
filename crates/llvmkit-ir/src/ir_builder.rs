@@ -5562,6 +5562,34 @@ where
     ///
     /// Result type is the literal struct `{ <pointee>, i1 }`. Named by the
     /// storable [`AtomicCmpXchgInstId<B>`](crate::AtomicCmpXchgInstId).
+    ///
+    /// The address is a scalar pointer. A vector of pointers cannot occupy
+    /// this operand, even when its element type is a scalar pointer.
+    ///
+    /// ```compile_fail,E0277
+    /// use llvmkit_ir::{
+    ///     AtomicCmpXchgConfig, AtomicOrdering, IntValue, IrBuilder, IrBuilderFolder,
+    ///     Len, ModuleBrand, OrdinaryPosition, PointerShape, ReturnMarker, Space,
+    ///     SyncScope, VectorValue,
+    /// };
+    ///
+    /// fn exchange<'ctx, B, F, S, R>(
+    ///     builder: &IrBuilder<'_, 'ctx, B, F, S, R>,
+    ///     address: VectorValue<'ctx, PointerShape<Space<0>>, Len<2>, B>,
+    ///     word: IntValue<'ctx, i32, B>,
+    /// )
+    /// where
+    ///     B: ModuleBrand,
+    ///     F: IrBuilderFolder<'ctx, B>,
+    ///     S: OrdinaryPosition,
+    ///     R: ReturnMarker,
+    /// {
+    ///     let config = AtomicCmpXchgConfig::new(
+    ///         AtomicOrdering::Monotonic, AtomicOrdering::Monotonic, SyncScope::System,
+    ///     );
+    ///     let _ = builder.atomic_cmpxchg(address, word, word, config, "old");
+    /// }
+    /// ```
     pub fn atomic_cmpxchg<P, C, N, Name>(
         &self,
         ptr: P,
@@ -5572,11 +5600,11 @@ where
     ) -> IrResult<AtomicCmpXchgInstId<B>>
     where
         Name: AsRef<str>,
-        P: IntoErasedValue<'ctx, B>,
+        P: IntoPointerValue<'ctx, B>,
         C: IntoErasedValue<'ctx, B>,
         N: IntoErasedValue<'ctx, B>,
     {
-        let p = ptr.into_erased_value(self.mutable_ref())?;
+        let p = ptr.into_pointer_value(self.mutable_ref())?;
         let c = cmp.into_erased_value(self.mutable_ref())?;
         let n = new_val.into_erased_value(self.mutable_ref())?;
         // Internal: all three operands were admitted by their lifts, so the
@@ -5614,6 +5642,29 @@ where
     ///
     /// Result type matches the value-operand type (the "old" value). Named by
     /// the storable [`AtomicRmwInstId<B>`](crate::AtomicRmwInstId).
+    ///
+    /// The address is a scalar pointer, distinct from an integer value.
+    ///
+    /// ```compile_fail,E0277
+    /// use llvmkit_ir::{
+    ///     AtomicOrdering, AtomicRmwBinOp, AtomicRmwConfig, IntValue, IrBuilder,
+    ///     IrBuilderFolder, ModuleBrand, OrdinaryPosition, ReturnMarker, SyncScope,
+    /// };
+    ///
+    /// fn update<'ctx, B, F, S, R>(
+    ///     builder: &IrBuilder<'_, 'ctx, B, F, S, R>,
+    ///     word: IntValue<'ctx, i32, B>,
+    /// )
+    /// where
+    ///     B: ModuleBrand,
+    ///     F: IrBuilderFolder<'ctx, B>,
+    ///     S: OrdinaryPosition,
+    ///     R: ReturnMarker,
+    /// {
+    ///     let config = AtomicRmwConfig::new(AtomicOrdering::Monotonic, SyncScope::System);
+    ///     let _ = builder.atomicrmw(AtomicRmwBinOp::Xchg, word, word, config, "old");
+    /// }
+    /// ```
     pub fn atomicrmw<P, V, Name>(
         &self,
         op: AtomicRmwBinOp,
@@ -5624,10 +5675,10 @@ where
     ) -> IrResult<AtomicRmwInstId<B>>
     where
         Name: AsRef<str>,
-        P: IntoErasedValue<'ctx, B>,
+        P: IntoPointerValue<'ctx, B>,
         V: IntoErasedValue<'ctx, B>,
     {
-        let p = ptr.into_erased_value(self.mutable_ref())?;
+        let p = ptr.into_pointer_value(self.mutable_ref())?;
         let v = value.into_erased_value(self.mutable_ref())?;
         // Internal: both operands were admitted by their lifts.
         let payload = AtomicRmwInstData::new(

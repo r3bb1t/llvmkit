@@ -1429,6 +1429,20 @@ fn atomicrmw_validates_its_operand_per_operation() {
     );
 }
 
+/// `LLParser::parseAtomicRMW` projects the rounded store size to LLVM's
+/// unsigned width before testing it. This vector's store size is 2^32 bits.
+#[test]
+fn atomicrmw_store_size_uses_llvm_unsigned_width() {
+    let source = "define void @large(ptr %p, <268435456 x half> %v) {\n  %old = atomicrmw fadd ptr %p, <268435456 x half> %v monotonic\n  ret void\n}\n";
+    assert_eq!(
+        parse_expect_error_at(source),
+        (
+            "atomicrmw operand must be power-of-two byte-sized integer".to_owned(),
+            (2, 33),
+        )
+    );
+}
+
 /// Ports all four of `test/Assembler/cmpxchg-ordering{,-2,-3,-4}.ll`
 /// verbatim, which between them cover both of `parseCmpXchg`'s ordering
 /// predicates: `AtomicCmpXchgInst::isValidSuccessOrdering` denies `NotAtomic`

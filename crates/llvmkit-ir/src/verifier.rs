@@ -2592,6 +2592,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             ));
         }
         // `checkAtomicMemAccessSize(ElTy, &CXI);`
+        let el_ty = SizedType::try_from(Type::<B, ReadOnly>::new(el_ty, self.module))?;
         self.check_atomic_access_size(f, bb, el_ty)?;
         Ok(())
     }
@@ -2621,19 +2622,6 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             ));
         }
         let val_ty = self.value_type(d.value.get());
-        if d.op.is_fp_operation() && !is_float_or_float_vector(self.module, val_ty) {
-            return Err(self.fail(
-                f,
-                bb,
-                VerifierRule::AtomicRmwOperandTypeMismatch,
-                format!(
-                    "atomicrmw {} operand must have floating-point or fixed vector of \
-                     floating-point type! (got {})",
-                    d.op.keyword(),
-                    self.type_label(val_ty)
-                ),
-            ));
-        }
         if !matches!(
             d.ordering,
             AO::Monotonic
@@ -2652,6 +2640,30 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                 ),
             ));
         }
+        let val_type = Type::<B, ReadOnly>::new(val_ty, self.module);
+        let invalid_type = match d.op {
+            crate::AtomicRmwBinOp::Xchg => {
+                (!(val_type.is_integer() || val_type.is_floating_point() || val_type.is_pointer()))
+                    .then_some("integer or floating point type!")
+            }
+            op if op.is_fp_operation() => (!val_type.is_float_or_float_vector()
+                || matches!(val_type.data(), TypeData::ScalableVector { .. }))
+            .then_some("floating-point or fixed vector of floating-point type!"),
+            _ => (!val_type.is_integer()).then_some("integer type!"),
+        };
+        if let Some(expected) = invalid_type {
+            return Err(self.fail(
+                f,
+                bb,
+                VerifierRule::AtomicRmwOperandTypeMismatch,
+                format!(
+                    "atomicrmw {} operand must have {expected} (got {})",
+                    d.op.keyword(),
+                    self.type_label(val_ty)
+                ),
+            ));
+        }
+        self.check_atomic_access_size(f, bb, SizedType::try_from(val_type)?)?;
         if inst.ty().slot_trusting_same_module() != val_ty {
             return Err(self.fail(
                 f,
@@ -3260,7 +3272,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             ));
         }
         let pointee = Type::<B, ReadOnly>::new(l.pointee_ty, self.module);
-        if SizedType::try_from(pointee).is_err() {
+        let Ok(pointee) = SizedType::try_from(pointee) else {
             return Err(self.fail(
                 f,
                 bb,
@@ -3270,7 +3282,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                     self.type_label(l.pointee_ty)
                 ),
             ));
-        }
+        };
         // Result type must equal pointee type. No upstream `Check` literal:
         // `LoadInst`'s result type *is* the pointee upstream, so there is
         // nothing to compare; this guard is llvmkit's own.
@@ -3306,7 +3318,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                 l.pointee_ty,
                 "atomic load operand must have integer, pointer, floating point, or vector type!",
             )?;
-            self.check_atomic_access_size(f, bb, l.pointee_ty)?;
+            self.check_atomic_access_size(f, bb, pointee)?;
         } else if !l.sync_scope.is_default() {
             return Err(self.fail(
                 f,
@@ -3339,7 +3351,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
             ));
         }
         let val_ty = self.value_type(s.value.get());
-        if SizedType::try_from(Type::<B, ReadOnly>::new(val_ty, self.module)).is_err() {
+        let Ok(stored) = SizedType::try_from(Type::<B, ReadOnly>::new(val_ty, self.module)) else {
             return Err(self.fail(
                 f,
                 bb,
@@ -3349,7 +3361,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                     self.type_label(val_ty)
                 ),
             ));
-        }
+        };
         // Atomic-specific rules. Mirrors `Verifier::visitStoreInst`.
         if s.is_atomic() {
             use crate::support::atomic_ordering::AtomicOrdering;
@@ -3370,7 +3382,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                 val_ty,
                 "atomic store operand must have integer, pointer, floating point, or vector type!",
             )?;
-            self.check_atomic_access_size(f, bb, val_ty)?;
+            self.check_atomic_access_size(f, bb, stored)?;
         } else if !s.sync_scope.is_default() {
             return Err(self.fail(
                 f,
@@ -3416,13 +3428,18 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         &self,
         f: FunctionValue<'ctx, Dyn, B, ReadOnly>,
         bb: &BasicBlock<'ctx, Dyn, Unterminated, B, BlockParamsDyn, ReadOnly>,
-        ty: TypeSlot,
+        ty: SizedType<'ctx, B, ReadOnly>,
     ) -> IrResult<()> {
-        let Some(bits) = type_bit_width(self.module, ty) else {
-            // Pointers (no statically-known bit width) are accepted by
-            // upstream because the data layout decides; we have no
-            // DataLayout yet, so accept silently.
-            return Ok(());
+        let size = self.module.data_layout().type_size_in_bits(ty);
+        // LLVM asks for a fixed size, then converts it to unsigned. Project
+        // the same numeric width without asserting when the size is scalable.
+        let Some(bits) = size.fixed_value().map(|bits| bits as u32) else {
+            return Err(self.fail(
+                f,
+                bb,
+                VerifierRule::AtomicLoadStoreInvalidSize,
+                "atomic memory access' operand must have a fixed size".to_owned(),
+            ));
         };
         if bits < 8 {
             return Err(self.fail(
@@ -7471,27 +7488,6 @@ fn is_i1_vector(m: &ModuleCore, ty: TypeSlot) -> bool {
 
 fn is_i1_data(d: &TypeData) -> bool {
     matches!(d.as_integer(), Some(1))
-}
-
-/// Bit width of a value-bearing type, or `None` if it has no defined
-/// width (function/void/label/...). Mirrors `Type::getPrimitiveSizeInBits`
-/// for the cases bitcast cares about.
-fn type_bit_width(m: &ModuleCore, ty: TypeSlot) -> Option<u32> {
-    match m.context().type_data(ty) {
-        TypeData::Integer { bits } => Some(*bits),
-        TypeData::Half | TypeData::Bfloat => Some(16),
-        TypeData::Float => Some(32),
-        TypeData::Double => Some(64),
-        TypeData::X86Fp80 => Some(80),
-        TypeData::Fp128 | TypeData::PpcFp128 => Some(128),
-        // Pointers don't have a portable bit-width here; LLVM uses the
-        // data-layout. We don't ship a DataLayout yet, so two opaque
-        // pointers in the same address space round-trip as bitcast
-        // identity (caught by source==dest equality before width).
-        TypeData::Pointer { .. } => None,
-        TypeData::FixedVector { elem, n } => type_bit_width(m, *elem).map(|w| w * n.get()),
-        _ => None,
-    }
 }
 
 // --------------------------------------------------------------------------

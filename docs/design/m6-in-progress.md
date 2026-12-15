@@ -1,5 +1,25 @@
 # M6 implementation checkpoints
 
+## Atomic address and verifier admission
+
+The raw cmpxchg and RMW builders take a scalar pointer or its typed ID.
+The parser already admits that address at the instruction's operand
+boundary. The verifier checks the opcode's scalar or fixed-vector operand
+family and the value type's unrounded fixed bit size using the data
+layout. The parser retains LLVM's separate rounded store-size check
+and unsigned width projection. The existing ordering and text assertions
+continue to run.
+
+The `crates` tree `14caaddaac5a9d96fc989b4b26b7c3842c327e2a` passed
+196 focused runtime tests, two scalar-address compile-fail doctests, and
+the four downstream compiler suites on Rust 1.96.0. Workspace Clippy
+passed with all targets, all features and `-D warnings`. LLVM 22.1.4
+passed the original atomic instruction round-trip and use-list runs
+and the original negative RMW FileCheck runs.
+
+Operation-specific ordering types, typed atomic results and default
+alignment parity remain in M6.
+
 ## Protected stack allocation
 
 `admit_alloca::<T>()` registers the declared layout, checks stack
