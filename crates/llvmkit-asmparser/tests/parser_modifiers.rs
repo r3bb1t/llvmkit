@@ -39,6 +39,29 @@ fn assert_check_lines(text: &str, check_lines: &[&str]) {
     }
 }
 
+fn assert_grouped_declaration(text: &str, name: &str, group: u32, attributes: &str) {
+    assert_check_lines(
+        text,
+        &[
+            &format!("declare void @{name}() #{group}\n"),
+            &format!("attributes #{group} = {{ {attributes} }}\n"),
+        ],
+    );
+}
+
+fn assert_one_memory_attribute(text: &str, spelled: &str) {
+    // AsmWriter repeats function attributes in a comment above the header.
+    let count: usize = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with(';'))
+        .map(|line| line.matches("memory(").count())
+        .sum();
+    assert_eq!(
+        count, 1,
+        "{spelled} must yield one memory attribute:\n{text}"
+    );
+}
+
 // ── Integer overflow flags on binops ──────────────────────────────────────
 
 /// `add nuw nsw` — exact `test/Assembler/flags.ll` spelling.
@@ -282,13 +305,8 @@ fn memory_attribute_round_trips() {
         b"declare void @f() memory(argmem: read, target_mem0: write)\ndeclare void @g() readonly\n",
     );
 
-    assert_check_lines(
-        &text,
-        &[
-            "declare void @f() memory(argmem: read, target_mem0: write)",
-            "declare void @g() memory(read)",
-        ],
-    );
+    assert_grouped_declaration(&text, "f", 0, "memory(argmem: read, target_mem0: write)");
+    assert_grouped_declaration(&text, "g", 1, "memory(read)");
 }
 
 /// Ports `test/Assembler/memory-attribute-errors.ll`. Each split's CHECK line
@@ -408,12 +426,8 @@ fn legacy_memory_keywords_intersect() {
             "legacy_memory_keywords_intersect",
             format!("declare void @f() {spelled}\n").as_bytes(),
         );
-        assert_check_lines(&text, &[&format!("declare void @f() {expected}")]);
-        assert_eq!(
-            text.matches("memory(").count(),
-            1,
-            "{spelled} must yield exactly one memory attribute:\n{text}"
-        );
+        assert_grouped_declaration(&text, "f", 0, expected);
+        assert_one_memory_attribute(&text, spelled);
 
         // The accumulator is per attribute list, so an `attributes #N` group
         // intersects the same way.
@@ -422,7 +436,13 @@ fn legacy_memory_keywords_intersect() {
             format!("define void @f() #0 {{ ret void }}\nattributes #0 = {{ {spelled} }}\n")
                 .as_bytes(),
         );
-        assert_check_lines(&text, &[&format!("attributes #0 = {{ {expected} }}")]);
+        assert_check_lines(
+            &text,
+            &[
+                "define void @f() #0 {\n",
+                &format!("attributes #0 = {{ {expected} }}\n"),
+            ],
+        );
     }
 }
 
@@ -440,12 +460,8 @@ fn legacy_memory_keyword_overwrites_explicit_memory() {
             "legacy_memory_keyword_overwrites_explicit_memory",
             format!("declare void @f() {spelled}\n").as_bytes(),
         );
-        assert_check_lines(&text, &["declare void @f() memory(read)"]);
-        assert_eq!(
-            text.matches("memory(").count(),
-            1,
-            "{spelled} must yield exactly one memory attribute:\n{text}"
-        );
+        assert_grouped_declaration(&text, "f", 0, "memory(read)");
+        assert_one_memory_attribute(&text, spelled);
     }
 }
 
@@ -467,10 +483,16 @@ fn legacy_memory_keyword_overwrites_explicit_memory() {
 /// case below now prints `"j"` first, as upstream does.
 #[test]
 fn an_attribute_list_holds_one_attribute_per_kind() {
+    // LLParser stores function alignment separately from the attributes.
+    let text = parse_fixture(
+        "function_alignment_is_not_grouped",
+        b"declare void @f() align 4 align 8\n",
+    );
+    assert_check_lines(&text, &["declare void @f() align 8\n"]);
+
     for (spelled, expected) in [
-        // Enum-with-value: the alignment move takes the one stored attribute.
-        ("align 4 align 8", "align 8"),
-        ("alignstack(4) alignstack(8)", "alignstack(8)"),
+        // Stack alignment belongs to the group, whose syntax uses `=`.
+        ("alignstack(4) alignstack(8)", "alignstack=8"),
         // A kind that carries a payload rather than an integer.
         ("memory(read) memory(write)", "memory(write)"),
         // Plain enum attributes were already covered by structural equality,
@@ -483,7 +505,7 @@ fn an_attribute_list_holds_one_attribute_per_kind() {
             "an_attribute_list_holds_one_attribute_per_kind",
             format!("declare void @f() {spelled}\n").as_bytes(),
         );
-        assert_check_lines(&text, &[&format!("declare void @f() {expected}\n")]);
+        assert_grouped_declaration(&text, "f", 0, expected);
     }
 
     // The same rule on a parameter index, with a kind that only lives there.
@@ -504,7 +526,7 @@ fn an_attribute_list_holds_one_attribute_per_kind() {
         "an_attribute_list_holds_one_attribute_per_kind_distinct_keys",
         b"declare void @f() \"k\"=\"1\" \"j\"=\"2\"\n",
     );
-    assert_check_lines(&text, &["declare void @f() \"j\"=\"2\" \"k\"=\"1\"\n"]);
+    assert_grouped_declaration(&text, "f", 0, "\"j\"=\"2\" \"k\"=\"1\"");
 }
 
 /// The same `expected access kind (none, read, write, readwrite)` arm, reached

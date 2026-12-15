@@ -1,5 +1,8 @@
 # Revision 3.3 handoff
 
+This is the historical M4 record. See the [post-M5 handoff](../ownership-implementation/handoff.md)
+for the completed M5 gate, workspace baseline repairs and paused milestones.
+
 The [ownership-feasibility specification](../ownership-feasibility.md)
 governs the slice. The [original M4 review](review.md) records the findings
 and samples for `645c2111`. Commit `85a6cfd2` supplied the implementation

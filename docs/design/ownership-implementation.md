@@ -4,8 +4,10 @@ Baseline `fa413c65000d61cd7a7601dcecb448fc6a7f94d2`, Rust 1.96.0,
 LLVM 22.1.4. This continues the [Revision 3.3 handoff](ownership-feasibility/handoff.md).
 M4's approval, known failures and comparison methodology remain unchanged.
 A checked box records demonstrated behavior. Later milestones depend on closing
-every preceding gate. Keep the arena experiment independent and intrinsics
-out of this work.
+every preceding gate. See the [approved semantic instruction design](semantic-instructions.md)
+and the [post-M5 handoff](ownership-implementation/handoff.md). M6 and M7
+are paused until explicitly authorized. Keep the arena experiment
+independent and intrinsics out of this work.
 
 ## M5 — Exclusive mutation and checked publication
 
@@ -1230,7 +1232,62 @@ failure and substitution provenance, exact type and availability.
 extensions. A direct method must neither consume a placeholder nor assume
 a bound on how often a callback calls it.
 
+### Post-M5 quality baseline
+
+The workspace gate uses Rust 1.96.0 with the CI standard library and
+without optional `rust-src`. Sources can add excerpts to E0080 and E0308
+with the same compiler and libraries. The [controlled handoff comparison](ownership-feasibility/handoff.md#compiler-evidence)
+isolates this difference. Keep the existing snapshots and the navigation
+installation. A separate Rustup home gives local tests the CI configuration.
+
+```sh
+LLVMKIT_CI_RUSTUP_HOME="${XDG_CACHE_HOME:-$HOME/.cache}/llvmkit-rustup-ci"
+RUSTUP_HOME="$LLVMKIT_CI_RUSTUP_HOME" rustup toolchain install 1.96.0 --profile minimal --no-self-update
+RUSTUP_HOME="$LLVMKIT_CI_RUSTUP_HOME" cargo +1.96.0 test --locked --workspace --all-targets --all-features --no-fail-fast
+```
+
+The 11 inherited workspace failures had three causes.
+
+| Failures | Cause and correction |
+| --- | --- |
+| 9 attribute output tests | Grouped AsmWriter output had replaced inline function attributes. Assert the exact group contents and its reference from the declaration or definition. Count actual memory attributes in the IR. NVVM runs the entire original fixture with its original captured group IDs and `CHECK-NEXT` directives. |
+| 1 invalid EH test | LLVM 22.1.4 reports the T2 entry-block predecessor before visiting the funclet. The first-error check now matches LLVM. Separate controls exercise the missing-personality rule and the original wrong-pad diagnostics for T2 and T4. The original fixture and its native `RUN` directives are unchanged. |
+| 1 typed error coverage test | Four new `CfgEditError` variants lacked downstream assertions. Public checked-edit tests assert the exact refusals and verify the IR and edit log are unchanged. The coverage guard is unchanged. |
+
+The strict optimizer runner and fixtures remain intact. The original
+`noalias-param.ll` run requires default bitcode output. A diagnostic-only
+comparison with output disabled satisfies the original FileCheck assertions
+on both implementations. Keep the original run in the strict ledger.
+
+| Strict fixture | Open runs | Missing behavior |
+| --- | ---: | --- |
+| `BasicAA/gep-modulo.ll` | 1 | Affine index, no-wrap and range reasoning |
+| `BasicAA/noalias-inttoptr.ll` | 1 | Capture and provenance precision for unescaped addresses |
+| `BasicAA/noalias-param.ll` | 1 | Bitcode output in the test driver |
+| `BasicAA/phi-aa.ll` | 1 | Recursive PHI/select alias and call-to-call ModRef reasoning |
+| `BasicAA/vscale.ll` | 1 | Scalable offset and extent proofs |
+| `DCE/basic-preservation.ll` | 1 | Knowledge salvage and its driver option |
+| `DCE/calls-errno.ll` | 1 | TLI-backed `isMathLibCallNoop` for DCE |
+| `EarlyCSE/memoryssa.ll` | 4 | EarlyCSE and its debug-hash option |
+
+The math call investigation reproduced incorrect folding outside the
+strict DCE run. Both folding entry points now require the exact called
+function type, honor `nobuiltin` with its call-site `builtin` override and
+`strictfp`, and check the `sqrt` or `sqrtf` library prototype. An explicitly
+supplied callee participates in the fold. Negative and non-finite inputs
+decline the fold as in LLVM 22.1.4. The existing deterministic sqrt policy
+remains covered. The DCE optimization capability remains open.
+
+Carry the matched M5 performance evidence into M6. The warm MemorySSA
+repeat and original workloads are retained above. The metadata-only
+downstream compile ratio was 1.1063 at the paired median with an upper
+confidence bound of 1.1410. Workspace baseline repairs leave that
+compiler cost open.
+
 ## M6 — Semantic API and analysis guarantees
+
+**Paused.** Start from the baseline repair revision in the handoff. The
+checks below describe required behavior for future implementation.
 
 - [ ] Require classification in the existing exhaustive hierarchy. Remove
   public User and unclassified operand routes. Provide named roles and sealed
@@ -1275,6 +1332,8 @@ a bound on how often a callback calls it.
   analysis preservation and recoverable pipelines.
 
 ## M7 — Persistent SSA and integration
+
+**Paused.** M6 exit evidence and explicit authorization are prerequisites.
 
 - [ ] Store owned identities, relationships and dependencies. Re-admit live
   observations, edge facts and availability under the current authority.

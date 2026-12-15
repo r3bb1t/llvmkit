@@ -583,9 +583,8 @@ catchpad1:
     assert_eq!(first, second, "print/re-parse is not idempotent");
 }
 
-/// `llvm/test/Verifier/invalid-eh.ll`, vendored verbatim, run the way its own
-/// `RUN` lines run it: twenty-six `sed`-selected cases, each its own module,
-/// each asserted against the `CHECK<n>` line the fixture writes for it.
+/// First-error coverage for the twenty-six `sed`-selected modules of
+/// `llvm/test/Verifier/invalid-eh.ll`, vendored verbatim.
 ///
 /// This is `Verifier`'s EH chapter end to end — `visitEHPadPredecessors`,
 /// `visitFuncletPadInst` and `verifySiblingFuncletUnwinds`, plus the per-opcode
@@ -604,17 +603,13 @@ fn upstream_invalid_eh_fixture_messages_match() {
     const FIXTURE: &str = include_str!("fixtures/upstream/Verifier/invalid-eh.ll");
     let cases: [(u32, &str); 26] = [
         (1, "CatchReturnInst needs to be provided a CatchPad"),
-        // T2 and T4 spell `define void @f()` with no `personality`, and both
-        // carry a pad. Upstream emits `CHECK2` / `CHECK4` *and* the personality
-        // `Check` of `visitCleanupPadInst` / `visitCatchSwitchInst`, in that
-        // order; `Module::verify_borrowed` reports only the first. The
-        // expectation is therefore upstream's other literal for the same
-        // module, not a llvmkit wording.
-        (
-            2,
-            "CleanupPadInst needs to be in a function with a personality.",
-        ),
+        // T2's catchret targets %entry. LLVM 22.1.4 reports the entry
+        // predecessor in visitFunction before visiting the cleanuppad or
+        // catchret. CHECK2 matches the later catchret diagnostic.
+        (2, "Entry block to function must not have predecessors!"),
         (3, "CleanupReturnInst needs to be provided a CleanupPad"),
+        // T4 has no entry predecessor. Its catchswitch needs a personality
+        // before the verifier reaches the cleanupret checked by CHECK4.
         (
             4,
             "CatchSwitchInst needs to be in a function with a personality.",
@@ -679,7 +674,13 @@ fn upstream_invalid_eh_fixture_messages_match() {
                 mismatches.push(format!("T{case}: verified clean, want {expected:?}"));
                 continue;
             }
-            Err(llvmkit_ir::IrError::VerifierFailure { message, .. }) => message,
+            Err(llvmkit_ir::IrError::VerifierFailure { rule, message, .. }) => {
+                if case == 2 {
+                    assert_eq!(rule, llvmkit_ir::VerifierRule::EntryBlockHasPredecessors);
+                    assert_eq!(message, expected);
+                }
+                message
+            }
             Err(other) => panic!("T{case}: expected a verifier failure, got {other:?}"),
         };
         if !message.contains(expected) {
@@ -687,6 +688,83 @@ fn upstream_invalid_eh_fixture_messages_match() {
         }
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+/// Derived from `test/Verifier/invalid-eh.ll` T2. Redirect the catchret to
+/// a new block so `Verifier::visitCleanupPadInst` reports the missing
+/// personality before `Verifier::visitCatchReturnInst` diagnoses the operand.
+#[test]
+fn cleanuppad_without_personality_precedes_catchret_kind_error() {
+    const FIXTURE: &str = include_str!("fixtures/upstream/Verifier/invalid-eh.ll");
+    let source = invalid_eh_case(FIXTURE, 2).replacen(
+        "catchret from %x to label %entry",
+        "catchret from %x to label %next\n next:\n   unreachable",
+        1,
+    );
+    let mut module = Module::dynamic("invalid_eh_personality").expect("create test module");
+    Parser::new(source.as_bytes(), module.layout_token())
+        .expect("lexer primes")
+        .parse_module()
+        .expect("parse succeeded");
+    let error = module.verify_borrowed().expect_err("missing personality");
+    assert!(
+        matches!(
+            error,
+            llvmkit_ir::IrError::VerifierFailure {
+                rule: llvmkit_ir::VerifierRule::EhPadMissingPersonality,
+                ref message,
+                ..
+            } if message == "CleanupPadInst needs to be in a function with a personality."
+        ),
+        "got {error:?}"
+    );
+}
+
+/// T2 and T4 have wrong pad operands. Set up a legal entry block and a
+/// personality so the original `CHECK2` and `CHECK4` failures are observable
+/// through the first-error API. The offending pad operands are unchanged.
+#[test]
+fn invalid_eh_wrong_pad_operands_match_upstream() {
+    const FIXTURE: &str = include_str!("fixtures/upstream/Verifier/invalid-eh.ll");
+    for (case, dispatch, expected) in [
+        (2, "bad", "CatchReturnInst needs to be provided a CatchPad"),
+        (
+            4,
+            "dispatch",
+            "CleanupReturnInst needs to be provided a CleanupPad",
+        ),
+    ] {
+        let mut source = invalid_eh_case(FIXTURE, case)
+            .replacen(
+                "\n define void @f() {",
+                "\n define void @f() personality ptr @g {",
+                1,
+            )
+            .replacen(
+                "\n   entry:\n",
+                &format!("\n   entry:\n     ret void\n   {dispatch}:\n"),
+                1,
+            );
+        if case == 2 {
+            source = source.replacen(
+                "catchret from %x to label %entry",
+                "catchret from %x to label %next\n  next:\n    unreachable",
+                1,
+            );
+        }
+        let mut module = Module::dynamic("invalid_eh_pad_operand").expect("create module");
+        Parser::new(source.as_bytes(), module.layout_token())
+            .expect("lexer primes")
+            .parse_module()
+            .expect("parse succeeded");
+        let error = module
+            .verify_borrowed()
+            .expect_err("pad operand is invalid");
+        let llvmkit_ir::IrError::VerifierFailure { message, .. } = error else {
+            panic!("expected a verifier failure, got {error:?}");
+        };
+        assert_eq!(message, expected, "T{case}");
+    }
 }
 
 /// `sed -e s/.T<case>://` — the transformation each of `invalid-eh.ll`'s `RUN`

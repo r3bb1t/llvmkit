@@ -7,6 +7,8 @@
 use llvmkit_asmparser::ll_parser::Parser;
 use llvmkit_ir::Module;
 
+pub mod support;
+
 fn parse_to_text(src: &str) -> String {
     let mut module = Module::dynamic("test").expect("create test module");
     let _ = Parser::new(src.as_bytes(), module.layout_token())
@@ -257,161 +259,20 @@ fn a_module_without_flags_is_untouched() {
     assert!(!llvmkit_ir::auto_upgrade::upgrade_module_flags(&mut module.layout_token()).unwrap());
 }
 
-/// Ports `llvm/test/CodeGen/NVPTX/upgrade-nvvm-annotations.ll` whole — all
-/// fourteen `!nvvm.annotations` entries and every `CHECK` line it carries.
-///
-/// The fixture's `RUN` line is `opt < %s -passes=verify -S | FileCheck %s`:
-/// `opt` builds the module through `LLParser::Run`, so
-/// `validateEndOfModule`'s `UpgradeNVVMAnnotations` call is what produced the
-/// checked text, and `-passes=verify` changes nothing. Every `CHECK` is
-/// therefore `AsmWriter`'s rendering of the parser's own answer.
-///
-/// Two spelling differences from the `CHECK` block, neither introduced here:
-/// upstream hoists function attributes into numbered `attributes #N = { … }`
-/// groups where llvmkit prints them inline on the header
-/// (`docs/divergences.md` entry 58), and llvmkit prints every node in
-/// the metadata arena where `opt` prints only the reachable ones — so `!14`
-/// and the emptied entries survive. The attribute *contents* the `CHECK`
-/// lines name are asserted verbatim.
+/// Run the complete `upgrade-nvvm-annotations.ll` CHECK block. LLVM's
+/// printer associates each upgraded attribute group with its definition.
 #[test]
 fn nvvm_annotations_become_function_attributes() {
-    let src = r#"
-define i32 @test_align(i32 %a, i32 %b) {
-  ret i32 0
-}
-
-define void @test_kernel() {
-  ret void
-}
-
-define void @test_maxclusterrank() {
-  ret void
-}
-
-define void @test_cluster_max_blocks() {
-  ret void
-}
-
-define void @test_minctasm() {
-  ret void
-}
-
-define void @test_maxnreg() {
-  ret void
-}
-
-define void @test_maxntid_1() {
-  ret void
-}
-
-define void @test_maxntid_2() {
-  ret void
-}
-
-define void @test_maxntid_3() {
-  ret void
-}
-
-define void @test_maxntid_4() {
-  ret void
-}
-
-define void @test_reqntid() {
-  ret void
-}
-
-define void @test_cluster_dim() {
-  ret void
-}
-
-define void @test_grid_constant(ptr byval(i32) %input1, i32 %input2, ptr byval(i32) %input3) {
-  ret void
-}
-
-!nvvm.annotations = !{!0, !1, !2, !3, !4, !5, !6, !7, !8, !9, !10, !11, !12, !13}
-
-!0 = !{ptr @test_align, !"align", i32 u0x00000008, !"align", i32 u0x00010008, !"align", i32 u0x00020010}
-!1 = !{null, !"align", i32 u0x00000008, !"align", i32 u0x00010008, !"align", i32 u0x00020008}
-!2 = !{ptr @test_kernel, !"kernel", i32 1}
-!3 = !{ptr @test_maxclusterrank, !"maxclusterrank", i32 2}
-!4 = !{ptr @test_cluster_max_blocks, !"cluster_max_blocks", i32 3}
-!5 = !{ptr @test_minctasm, !"minctasm", i32 4}
-!6 = !{ptr @test_maxnreg, !"maxnreg", i32 5}
-!7 = !{ptr @test_maxntid_1, !"maxntidx", i32 50}
-!8 = !{ptr @test_maxntid_2, !"maxntidx", i32 11, !"maxntidy", i32 22, !"maxntidz", i32 33}
-!9 = !{ptr @test_maxntid_3, !"maxntidz", i32 11, !"maxntidy", i32 22, !"maxntidx", i32 33}
-!10 = !{ptr @test_maxntid_4, !"maxntidz", i32 100}
-!11 = !{ptr @test_reqntid, !"reqntidx", i32 31, !"reqntidy", i32 32, !"reqntidz", i32 33}
-!12 = !{ptr @test_cluster_dim, !"cluster_dim_x", i32 101, !"cluster_dim_y", i32 102, !"cluster_dim_z", i32 103}
-!13 = !{ptr @test_grid_constant, !"grid_constant", !14}
-!14 = !{i32 1, i32 3}
-"#;
-    let text = parse_to_text(src);
-
-    // `; CHECK-LABEL: define alignstack(8) i32 @test_align(`
-    // `; CHECK-SAME: i32 alignstack(8) [[A:%.*]], i32 alignstack(16) [[B:%.*]]) {`
-    assert_contains(
-        &text,
-        "define alignstack(8) i32 @test_align(i32 alignstack(8) %a, i32 alignstack(16) %b)",
-    );
-    // `; CHECK-LABEL: define ptx_kernel void @test_kernel() {`
-    assert_contains(&text, "define ptx_kernel void @test_kernel()");
-    // `; CHECK: attributes #[[ATTR0]] = { "nvvm.maxclusterrank"="2" }`
-    assert_contains(
-        &text,
-        "define void @test_maxclusterrank() \"nvvm.maxclusterrank\"=\"2\"",
-    );
-    // `; CHECK: attributes #[[ATTR1]] = { "nvvm.maxclusterrank"="3" }`
-    assert_contains(
-        &text,
-        "define void @test_cluster_max_blocks() \"nvvm.maxclusterrank\"=\"3\"",
-    );
-    // `; CHECK: attributes #[[ATTR2]] = { "nvvm.minctasm"="4" }`
-    assert_contains(
-        &text,
-        "define void @test_minctasm() \"nvvm.minctasm\"=\"4\"",
-    );
-    // `; CHECK: attributes #[[ATTR3]] = { "nvvm.maxnreg"="5" }`
-    assert_contains(&text, "define void @test_maxnreg() \"nvvm.maxnreg\"=\"5\"");
-    // `; CHECK: attributes #[[ATTR4]] = { "nvvm.maxntid"="50" }`
-    assert_contains(
-        &text,
-        "define void @test_maxntid_1() \"nvvm.maxntid\"=\"50\"",
-    );
-    // `; CHECK: attributes #[[ATTR5]] = { "nvvm.maxntid"="11,22,33" }`
-    assert_contains(
-        &text,
-        "define void @test_maxntid_2() \"nvvm.maxntid\"=\"11,22,33\"",
-    );
-    // `; CHECK: attributes #[[ATTR6]] = { "nvvm.maxntid"="33,22,11" }`
-    assert_contains(
-        &text,
-        "define void @test_maxntid_3() \"nvvm.maxntid\"=\"33,22,11\"",
-    );
-    // `; CHECK: attributes #[[ATTR7]] = { "nvvm.maxntid"="1,1,100" }`
-    assert_contains(
-        &text,
-        "define void @test_maxntid_4() \"nvvm.maxntid\"=\"1,1,100\"",
-    );
-    // `; CHECK: attributes #[[ATTR8]] = { "nvvm.reqntid"="31,32,33" }`
-    assert_contains(
-        &text,
-        "define void @test_reqntid() \"nvvm.reqntid\"=\"31,32,33\"",
-    );
-    // `; CHECK: attributes #[[ATTR9]] = { "nvvm.cluster_dim"="101,102,103" }`
-    assert_contains(
-        &text,
-        "define void @test_cluster_dim() \"nvvm.cluster_dim\"=\"101,102,103\"",
-    );
-    // `; CHECK-SAME: ptr byval(i32) "nvvm.grid_constant" [[INPUT1:%.*]], i32 [[INPUT2:%.*]],`
-    // `; CHECK-SAME: ptr byval(i32) "nvvm.grid_constant" [[INPUT3:%.*]]) {`
-    assert_contains(
-        &text,
-        "define void @test_grid_constant(ptr byval(i32) \"nvvm.grid_constant\" %input1, i32 %input2, ptr byval(i32) \"nvvm.grid_constant\" %input3)",
-    );
-    // Every entry was consumed, so the named node survives with no operands —
-    // the `NamedMD->clearOperands()` half of the routine. `!1`'s `null` global
-    // took the `if (!GV) continue` arm and was dropped without being rebuilt.
+    const FIXTURE: &str =
+        include_str!("fixtures/upstream/CodeGen/NVPTX/upgrade-nvvm-annotations.ll");
+    let mut module = Module::dynamic("test").expect("create test module");
+    Parser::new(FIXTURE.as_bytes(), module.layout_token())
+        .expect("parse constructor")
+        .parse_module()
+        .expect("parse succeeded");
+    let module = module.verify().expect("verify succeeded");
+    let text = module.to_string();
+    support::check_directives(&text, &support::read_check_directives(FIXTURE));
     assert_contains(&text, "!nvvm.annotations = !{}");
 }
 
