@@ -33,12 +33,14 @@ use llvmkit_asmparser::ll_parser::Parser;
 use llvmkit_asmparser::{ParsedModule, parse_type, parse_type_at_beginning};
 use llvmkit_ir::{
     AddressSpace, AnyTypeEnum, ArrayType, DynBrand, IrError, LayoutToken, MAX_INT_BITS, Module,
-    Type, VectorType, lanes,
+    Type, VectorType, VerifierRule, lanes,
 };
 
 pub mod support;
 
-use support::{check_directives, read_check_directives, rejection_at};
+use support::{
+    check_directives, read_check_directives, read_check_directives_with_prefixes, rejection_at,
+};
 
 /// Ports `test/Verifier/x86_amx1.ll`: `llvm-as` rejects `[10 x x86_amx]`
 /// with `LLParser::parseArrayVectorType`'s `invalid array element type`,
@@ -110,6 +112,43 @@ fn upstream_target_type_with_the_vector_property_verifies() {
         .expect("fixture parses");
     m.verify_borrowed().expect("fixture verifies");
     check_directives(&m.to_string(), &read_check_directives(SOURCE));
+}
+
+/// Ports both alloca runs in `test/Assembler/target-type-properties.ll`.
+/// The assembler's negative verification check is applied to each original
+/// split file and its original diagnostic.
+#[test]
+fn upstream_nonlocal_target_types_are_rejected_for_stack_allocation() {
+    for (source, prefix) in [
+        (
+            include_str!("fixtures/upstream/Assembler/target-type-properties/alloca.ll"),
+            "CHECK-ALLOCA",
+        ),
+        (
+            include_str!("fixtures/upstream/Assembler/target-type-properties/alloca-struct.ll"),
+            "CHECK-ALLOCA-STRUCT",
+        ),
+    ] {
+        let mut m = Module::dynamic("target_type_properties").expect("create test module");
+        Parser::new(source.as_bytes(), m.layout_token())
+            .expect("lexer primes")
+            .parse_module()
+            .expect("fixture parses");
+        let error = m
+            .verify_borrowed()
+            .expect_err("llvm-as rejects this alloca");
+        assert!(matches!(
+            error,
+            IrError::VerifierFailure {
+                rule: VerifierRule::AllocaIllegalTargetExtType,
+                ..
+            }
+        ));
+        check_directives(
+            &error.to_string(),
+            &read_check_directives_with_prefixes(source, &[prefix]),
+        );
+    }
 }
 
 /// An array constant whose elements are first-class yet no array element —

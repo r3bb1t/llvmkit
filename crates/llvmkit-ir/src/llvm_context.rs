@@ -664,6 +664,7 @@ impl Context {
                 schema_held: OnceCell::new(),
                 sized: Cell::new(SizedMemo::NotKnown),
                 scalable: Cell::new(ScalableMemo::Unknown),
+                non_local_target_ext: Cell::new(None),
             }))
         })
     }
@@ -730,6 +731,7 @@ impl Context {
             schema_held: OnceCell::new(),
             sized: Cell::new(SizedMemo::NotKnown),
             scalable: Cell::new(ScalableMemo::Unknown),
+            non_local_target_ext: Cell::new(None),
         }));
         self.named_struct_types
             .write(edit)
@@ -755,6 +757,7 @@ impl Context {
             schema_held: OnceCell::new(),
             sized: Cell::new(SizedMemo::NotKnown),
             scalable: Cell::new(ScalableMemo::Unknown),
+            non_local_target_ext: Cell::new(None),
         }));
         self.named_struct_order.write(edit).push(id);
         id

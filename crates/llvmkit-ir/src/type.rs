@@ -354,6 +354,10 @@ pub(crate) struct StructTypeData {
     /// so the verifier's `Globals cannot contain scalable types` check
     /// accepts what upstream's accepts after the same sequence of edits.
     pub(crate) scalable: Cell<ScalableMemo>,
+    /// LLVM's `SCDB_ContainsNonLocalTargetExtType` and
+    /// `SCDB_NotContainsNonLocalTargetExtType` bits. An opaque body leaves
+    /// this unknown so a later definition can supply its answer.
+    pub(crate) non_local_target_ext: Cell<Option<bool>>,
 }
 
 /// What `StructType::isSized` remembers of a struct: upstream's one
@@ -788,6 +792,42 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> Type<'ctx, B, C> {
     /// overflow that would follow if it ever did not.
     pub fn is_sized(self) -> bool {
         is_sized(self.module.module(), self.id, &mut HashSet::new())
+    }
+
+    /// LLVM Type::containsNonLocalTargetExtType, for stack allocation.
+    /// Arrays and structures expose their member types to this rule.
+    pub(crate) fn contains_non_local_target_ext_type(self) -> bool {
+        fn contains<B: ModuleBrand, C: Capability>(
+            ty: Type<'_, B, C>,
+            visited: &mut HashSet<TypeSlot>,
+        ) -> bool {
+            match ty.data() {
+                TypeData::Array { elem, .. } => contains(Type::new(*elem, ty.module), visited),
+                TypeData::Struct(data) => {
+                    if let Some(answer) = data.non_local_target_ext.get() {
+                        return answer;
+                    }
+                    let body = data.body.borrow();
+                    let Some(body) = body.as_ref() else {
+                        return false;
+                    };
+                    if !visited.insert(ty.id) {
+                        return false;
+                    }
+                    let answer = body
+                        .elements
+                        .iter()
+                        .any(|&field| contains(Type::new(field, ty.module), visited));
+                    data.non_local_target_ext.set(Some(answer));
+                    answer
+                }
+                TypeData::TargetExt(_) => !crate::TargetExtType::new(ty.id, ty.module)
+                    .has_property(crate::TargetExtProperty::CanBeLocal),
+                _ => false,
+            }
+        }
+
+        contains(self, &mut HashSet::new())
     }
 
     /// Mirrors `Type::isScalableTy`: whether this type *is* or *contains* a

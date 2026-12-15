@@ -3154,9 +3154,20 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
                 ),
             ));
         }
+        if allocated.contains_non_local_target_ext_type() {
+            return Err(self.fail(
+                f,
+                bb,
+                VerifierRule::AllocaIllegalTargetExtType,
+                "Alloca has illegal target extension type".to_owned(),
+            ));
+        }
         if let Some(count_id) = a.num_elements.get() {
             let count_ty = self.value_type(count_id);
-            if !is_int_or_int_vector(self.module, count_ty) {
+            if !matches!(
+                self.module.context().type_data(count_ty),
+                TypeData::Integer { .. }
+            ) {
                 return Err(self.fail(
                     f,
                     bb,
@@ -3237,7 +3248,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         l: &LoadInstData,
     ) -> IrResult<()> {
         let ptr_ty = self.value_type(l.ptr.get());
-        if !is_ptr_or_ptr_vector(self.module, ptr_ty) {
+        if !self.module.context().type_data(ptr_ty).is_pointer_data() {
             return Err(self.fail(
                 f,
                 bb,
@@ -3316,7 +3327,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         s: &StoreInstData,
     ) -> IrResult<()> {
         let ptr_ty = self.value_type(s.ptr.get());
-        if !is_ptr_or_ptr_vector(self.module, ptr_ty) {
+        if !self.module.context().type_data(ptr_ty).is_pointer_data() {
             return Err(self.fail(
                 f,
                 bb,

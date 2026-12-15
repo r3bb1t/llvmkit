@@ -644,6 +644,8 @@ pub enum VerifierRule {
     /// `alloca` allocated type is unsized (function/void/label/...).
     /// Mirrors `Verifier::visitAllocaInst`.
     AllocaUnsizedType,
+    /// `alloca`'s type is or contains a target extension that cannot be local.
+    AllocaIllegalTargetExtType,
     /// `alloca` num-elements operand is not an integer.
     /// Mirrors `Verifier::visitAllocaInst`.
     AllocaNonIntegerCount,
@@ -982,6 +984,7 @@ impl fmt::Display for VerifierRule {
                 "vector getelementptr width does not match its operands"
             }
             Self::AllocaUnsizedType => "alloca allocated type is unsized",
+            Self::AllocaIllegalTargetExtType => "alloca has illegal target extension type",
             Self::AllocaNonIntegerCount => "alloca num-elements operand is not an integer",
             Self::SwiftErrorAlloca => "swifterror alloca must be a non-array pointer allocation",
             Self::SwiftErrorValueUse => {

@@ -784,7 +784,7 @@ collision.
 | `target-type-mangled.ll` | ported | 1 pass |
 | `target-type-param-errors.ll` | ported | 3 reject (3 with upstream's diagnostic pinned) |
 | `target-type-params.ll` | ported | 1 pass |
-| `target-type-properties.ll` | blocked-model | **G18** — 7/8 parts blocked. llvmkit accepts it; upstream reports `Global @global_var has illegal target extension type` |
+| `target-type-properties.ll` | blocked-model | **G18** — 5/8 parts blocked. The zero initializer and both alloca rejections are covered. Global, array and struct globals, and both byval cases, still differ. |
 | `target-types.ll` | ported | 1 pass |
 | `thinlto-bad-summary1.ll` | ported | 1 reject (1 with upstream's diagnostic pinned) |
 | `thinlto-bad-summary2.ll` | ported | 1 reject (1 with upstream's diagnostic pinned) |

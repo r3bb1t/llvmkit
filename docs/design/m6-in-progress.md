@@ -1,5 +1,21 @@
 # M6 implementation checkpoints
 
+## Memory verifier eligibility
+
+The verifier enforces LLVM 22.1.4's scalar allocation count and scalar
+load/store address requirements. A sized type can still be illegal for
+stack allocation. The stack check walks arrays and structures when testing
+for target extensions that lack the local property, and memoizes the
+answer for defined struct bodies. The positive target extension vector
+fixture still verifies as written.
+
+The `crates` tree `b1e66353191ac334f512cffb2d25c8b23928716b` passed 57
+focused parser, IR construction and verifier tests, and workspace Clippy
+with all targets, all features and `-D warnings`. LLVM 22.1.4 passed the
+original FileCheck runs for both negative alloca cases and the positive
+target extension vector case. The negative inputs are byte-identical to
+the upstream split files, including their trailing blank lines.
+
 ## Static access values
 
 `typed_load` and the load builder's `typed` method return a
