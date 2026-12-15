@@ -1,5 +1,10 @@
 # M6 implementation checkpoints
 
+The [M6C research handoff](m6c-construction-safety.md) and its
+[recovery checkpoint](ownership-implementation/m6c/recovery.md) preserve
+the investigation and unfinished candidate patches separately from these
+implementation checkpoints.
+
 ## Atomic RMW word and result projections
 
 `AtomicRmwInst::values` relates the supplied word to the old value returned
