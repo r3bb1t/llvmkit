@@ -3039,6 +3039,12 @@ pub enum BuilderError {
     /// The stack type is or contains a target extension that cannot be local.
     #[error("Alloca has illegal target extension type")]
     AllocaIllegalTargetExtType,
+    /// An explicit alignment exceeds the memory instruction bitfield limit.
+    #[error("memory instruction alignment {alignment} exceeds 4294967296 bytes")]
+    MemoryAlignmentTooLarge {
+        /// The requested alignment in bytes.
+        alignment: u64,
+    },
     /// The data-layout allocation space conflicts with an AMDGPU target.
     #[error("alloca on amdgpu must be in addrspace(5) (got {got})")]
     AmdgpuAllocaAddressSpace {

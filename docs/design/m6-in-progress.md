@@ -1,5 +1,20 @@
 # M6 implementation checkpoints
 
+## Memory instruction alignment limit
+
+Explicit alignment on allocation, load, store, RMW and compare-exchange
+is admitted against LLVM's inclusive `2^32`-byte limit before
+publication. The typed load builder checks it before registering an
+implicit schema. The general `Align` type retains its existing range
+for uses outside memory instructions.
+
+The `crates` tree `13a10196e8cca4a7a850c972c5a716817948a488` passed
+25 focused IR tests, 75 parser tests and seven provenance checks on
+Rust 1.96.0. LLVM 22.1.4 verified llvmkit's emitted maximum-alignment
+examples and use lists for all five instruction families, and rejected
+`2^33`-byte alignment in their native textual forms. Workspace
+Clippy passed for all targets and features with `-D warnings`.
+
 ## Load, store and RMW ordering domains
 
 `AtomicLoadOrdering`, `AtomicStoreOrdering` and `AtomicRmwOrdering`

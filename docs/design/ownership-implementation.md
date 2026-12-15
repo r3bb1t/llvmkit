@@ -1378,6 +1378,8 @@ and scalar access schemas. The checks below describe the full milestone.
 - [x] Encode load, store and RMW ordering domains through construction,
   parsing, storage and observation. Preserve LLVM diagnostic precedence
   and MemorySSA ordering behavior.
+- [x] Admit explicit memory instruction alignments at LLVM's inclusive
+  bound before publication or implicit load-schema registration.
 - [x] Use site-specific payload-free function builder flags. Admit occupied
   parameter slots before publication, including general attribute lists.
 - [ ] Cover semantic attributes, remaining atomic domains and result shapes, bit and

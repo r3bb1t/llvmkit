@@ -5697,6 +5697,7 @@ where
                 got: n.ty().rendered(),
             });
         }
+        config.align_value().for_memory_instruction()?;
         let module = self.mutable_ref();
         // `AtomicCmpXchgInst`'s constructor builds `StructType::get(Cmp->getType(),
         // i1)`; a compared value whose type is no struct element (a block's
@@ -5762,6 +5763,7 @@ where
     {
         let p = ptr.into_pointer_value(self.mutable_ref())?;
         let v = value.into_erased_value(self.mutable_ref())?;
+        config.align_value().for_memory_instruction()?;
         // Internal: both operands were admitted by their lifts.
         let payload = AtomicRmwInstData::new(
             op,
@@ -6289,7 +6291,7 @@ where
         let align = if align.align().is_none() {
             self.default_pref_align(self.sized(allocated_ty)?)
         } else {
-            align
+            align.for_memory_instruction()?
         };
         let payload =
             AllocaInstData::new_with_flags(allocated_ty, num_elements, align, addr_space, flags);
@@ -6420,7 +6422,7 @@ where
         let payload = LoadInstData::new(
             ty_id,
             p.slot_trusting_same_module(),
-            MaybeAlign::new(align),
+            MaybeAlign::new(align).for_memory_instruction()?,
             false,
             None,
             SyncScope::System,
@@ -6583,7 +6585,7 @@ where
         let payload = LoadInstData::new(
             ty.as_type().slot_trusting_same_module(),
             p.slot_trusting_same_module(),
-            MaybeAlign::new(align),
+            MaybeAlign::new(align).for_memory_instruction()?,
             false,
             None,
             SyncScope::System,
@@ -6629,6 +6631,7 @@ where
         name: impl AsRef<str>,
     ) -> IrResult<StaticAccessValue<'ctx, T, B>> {
         let address = ptr.admit_pointer(self.mutable_ref(), CrateOnly(()))?;
+        let align = align.for_memory_instruction()?;
         let name = name.as_ref();
         let ty = match address.access {
             Some(ty) => ty,
@@ -7045,7 +7048,7 @@ where
         let align = if align.align().is_none() {
             self.default_abi_align(self.sized(value.ty().slot_trusting_same_module())?)
         } else {
-            align
+            align.for_memory_instruction()?
         };
         // Internal: every caller lifted `value` against this module.
         Ok(StoreInstData::new(
@@ -13421,7 +13424,7 @@ where
     {
         let parent = self.parent;
         let ty = W::ir_type(parent.mutable_ref());
-        let payload = self.payload(ty.as_type().slot_trusting_same_module())?;
+        let payload = self.payload(|| Ok(ty.as_type().slot_trusting_same_module()))?;
         Ok(parent.append_int_load(ty, payload, name)?.id())
     }
 
@@ -13432,7 +13435,7 @@ where
     {
         let parent = self.parent;
         let ty = K::ir_type(parent.mutable_ref());
-        let payload = self.payload(ty.as_type().slot_trusting_same_module())?;
+        let payload = self.payload(|| Ok(ty.as_type().slot_trusting_same_module()))?;
         Ok(parent.append_fp_load(ty, payload, name)?.id())
     }
 
@@ -13443,7 +13446,7 @@ where
     pub fn pointer(self, name: &str) -> IrResult<PointerValueId<crate::Space<0>, B>> {
         let parent = self.parent;
         let ty = parent.mutable_ref().ptr_type_in::<0>();
-        let payload = self.payload(ty.as_type().slot_trusting_same_module())?;
+        let payload = self.payload(|| Ok(ty.as_type().slot_trusting_same_module()))?;
         Ok(parent.append_ptr_load(ty, payload, name)?.id())
     }
 
@@ -13455,12 +13458,11 @@ where
         T: IrField,
     {
         let parent = self.parent;
-        // Replayed first: a pointer `load_from` refused mints no part of `T`.
-        if let Err(error) = &self.ptr {
-            return Err(error.clone());
-        }
-        let ty = parent.memory_instruction_type::<T>(name)?;
-        let payload = self.payload(ty.slot_trusting_same_module())?;
+        let payload = self.payload(|| {
+            Ok(parent
+                .memory_instruction_type::<T>(name)?
+                .slot_trusting_same_module())
+        })?;
         let inst = parent.load_inner(payload, name)?;
         // A load's result has the type it loads: the layout's.
         Ok(StaticAccessValue::new_admitted(inst.to_erased()))
@@ -13477,21 +13479,20 @@ where
         // pointer error replays; both are usage errors with no upstream
         // ordering to follow.
         let pointee_ty = ty.slot_in(parent.module.id())?;
-        let payload = self.payload(pointee_ty)?;
+        let payload = self.payload(|| Ok(pointee_ty))?;
         let inst = parent.load_inner(payload, name)?;
         Ok(inst.to_erased().id())
     }
 
-    /// Replay the parked pointer-lift error, then assemble the payload at
-    /// `pointee_ty`. The default-alignment fill happens downstream, in
-    /// `load_sized`, reached through `load_inner` (which proves the type
-    /// sized) or directly by the typed terminals, so every terminal inherits
-    /// it.
-    fn payload(self, pointee_ty: TypeSlot) -> IrResult<LoadInstData> {
+    /// Admit the pointer and explicit alignment before deriving a schema.
+    /// The default-alignment fill happens downstream in `load_sized`.
+    fn payload(self, pointee_ty: impl FnOnce() -> IrResult<TypeSlot>) -> IrResult<LoadInstData> {
+        let ptr = self.ptr?;
+        let align = self.align.for_memory_instruction()?;
         Ok(LoadInstData::new(
-            pointee_ty,
-            self.ptr?,
-            self.align,
+            pointee_ty()?,
+            ptr,
+            align,
             self.volatile,
             self.ordering,
             self.sync_scope,

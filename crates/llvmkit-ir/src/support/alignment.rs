@@ -8,8 +8,8 @@
 
 use core::num::NonZeroU8;
 
-use crate::IrError;
 use crate::IrResult;
+use crate::{BuilderError, IrError};
 
 /// Alignment in bytes, always a power of two. Stored as the log2
 /// shift amount (so `Align::new(8)?` stores `3`). Mirrors LLVM's
@@ -79,6 +79,21 @@ impl MaybeAlign {
     #[inline]
     pub fn align(self) -> Option<Align> {
         self.0
+    }
+
+    /// Enforce LLVM's memory instruction alignment bitfield limit.
+    /// `Instruction::AlignmentBitfieldElementT` uses `Value::MaxAlignmentExponent`.
+    pub(crate) fn for_memory_instruction(self) -> IrResult<Self> {
+        const MAX_ALIGNMENT_EXPONENT: u8 = 32;
+        if let Some(align) = self.align()
+            && align.log2_value() > MAX_ALIGNMENT_EXPONENT
+        {
+            return Err(BuilderError::MemoryAlignmentTooLarge {
+                alignment: align.value(),
+            }
+            .into());
+        }
+        Ok(self)
     }
 }
 

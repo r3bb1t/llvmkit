@@ -330,6 +330,8 @@ Two failure modes are worth naming, because both have shipped:
 | `crates/llvmkit-ir/tests/builder_load_store.rs::store_aligned` | `test/Assembler/align-inst-store.ll` | mirror |
 | `crates/llvmkit-ir/tests/builder_load_store.rs::load_add_store_round_trip` | `unittests/IR/IRBuilderTest.cpp::TEST_F(IRBuilderTest, FastMathFlags)` | llvmkit-specific |
 | `crates/llvmkit-ir/tests/builder_load_store.rs::align_invariant` | `lib/Support/Alignment.cpp` | llvmkit-specific |
+| `crates/llvmkit-ir/tests/builder_memory_alignment.rs::memory_instructions_refuse_overwide_alignment_before_publication` | `llvm/include/llvm/IR/Instruction.h::AlignmentBitfieldElementT` uses `Value::MaxAlignmentExponent`, enforced by `llvm/include/llvm/ADT/Bitfields.h::Bitfield::set`; `test/Assembler/align-inst-{alloca,load,store}.ll` exercise the textual refusal | llvmkit-specific checked builder refusal across all five instruction families |
+| `crates/llvmkit-ir/tests/builder_memory_alignment.rs::memory_instructions_preserve_maximum_alignment` | `llvm/include/llvm/IR/Value.h::MaximumAlignment` and the shared `AlignmentBitfieldElementT` in `llvm/include/llvm/IR/Instruction.h`; `test/Transforms/ArgumentPromotion/load-alignment-value-overflows-addrspace-size.ll` exercises the inclusive boundary on load and alloca | llvmkit-specific rule anchor across all five instruction families |
 | `crates/llvmkit-ir/tests/builder_select.rs::select_int_arms` | `test/Assembler/select.ll` | mirror |
 | `crates/llvmkit-ir/tests/builder_select.rs::select_fp_arms` | `test/Assembler/select.ll` | mirror |
 | `crates/llvmkit-ir/tests/builder_select.rs::select_pointer_arms` | `test/Assembler/select.ll` | mirror |
