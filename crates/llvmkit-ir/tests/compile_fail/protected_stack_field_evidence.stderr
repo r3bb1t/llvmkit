@@ -64,11 +64,11 @@ help: `i32` implements trait `ir_builder::position::protected_store::Sealed<'poi
    |           `ir_builder::position::protected_store::Sealed<'_, u32, B>`
 ...
    | / integer_stores! {
-   | |     bool => bool, bool_type, [bool],
-   | |     i8 => i8, i8_type, [i8, u8],
-   | |     i16 => i16, i16_type, [i16, u16],
+   | |     bool => bool, [bool],
+   | |     i8 => i8, [i8, u8],
+   | |     i16 => i16, [i16, u16],
 ...  |
-   | |     u128 => i128, i128_type, [i128, u128],
+   | |     u128 => i128, [i128, u128],
    | | }
    | |_- in this macro invocation
    = note: required for `i32` to implement `ProtectedStoreOperand<'_, i64, DynBrand>`

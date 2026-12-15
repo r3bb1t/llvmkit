@@ -38,11 +38,11 @@ help: the trait `Store<'_, i64, LocalBrand>` is not implemented for `bool`
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ...
    | / integer_stores! {
-   | |     bool => bool, bool_type, [bool],
-   | |     i8 => i8, i8_type, [i8, u8],
-   | |     i16 => i16, i16_type, [i16, u16],
+   | |     bool => bool, [bool],
+   | |     i8 => i8, [i8, u8],
+   | |     i16 => i16, [i16, u16],
 ...  |
-   | |     u128 => i128, i128_type, [i128, u128],
+   | |     u128 => i128, [i128, u128],
    | | }
    | |_- in this macro invocation
    = help: for that trait implementation, expected `bool`, found `i64`
@@ -179,8 +179,8 @@ help: the trait `Store<'_, Distance, DynBrand>` is not implemented for `f64`
     |         impl<'ctx, B: ModuleBrand> sealed::Store<'ctx, $schema, B> for $literal {
     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ...
-    | literal_store!(f64, f64, f64_type, const_double);
-    | ------------------------------------------------ in this macro invocation
+    | literal_store!(f64, f64);
+    | ------------------------ in this macro invocation
     = help: for that trait implementation, expected `f64`, found `Distance`
     = note: required for `f64` to implement `StoreOperand<'_, Distance, DynBrand>`
 note: required by a bound in `IrBuilder::<'m, 'ctx, B, F, S, R>::typed_store`

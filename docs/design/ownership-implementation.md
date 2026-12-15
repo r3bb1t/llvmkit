@@ -1316,9 +1316,12 @@ and scalar access schemas. The checks below describe the full milestone.
   capability-preserving observation. Admit explicit interpretations of
   independently supplied values and seal the compatible store operand
   relation. Retain the nominal key on widening to an exact dynamic value.
-- [ ] Complete trusted literal construction for external field kinds,
-  operation eligibility and shared GEP admission. Preserve schema effects
-  through scalar and vector indexing.
+- [x] Materialize trusted primitive literals under external field schemas.
+  Preserve the selected schema through protected stores, typed IDs and
+  explicit dynamic widening and nominal erasure. Cover interruption and
+  independent owner admission.
+- [ ] Complete operation eligibility and shared GEP admission. Preserve
+  schema effects through scalar and vector indexing.
 - [x] Share struct field-index admission across instructions and constants.
   Reject invalid constant field types before folding or use registration.
   Preserve the parser's LLVM diagnostics without walking the path twice.

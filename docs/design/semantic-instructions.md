@@ -437,17 +437,32 @@ It must work without implementing a private seal. A hidden public
 constructor must take an unforgeable witness or perform the full admission;
 visibility attributes alone enforce no boundary.
 
-The following external-crate sketch shows the intended extension and
-admission path. The emission calls have the same audit requirement as the
-unnamed Record example.
+An external crate selects the physical layout and supplies its host
+conversion. The crate-owned literal path uses the existing resolved
+value family and protected writer.
 
 ```rust,ignore
-use llvmkit::{FieldLiteral, IrField, IrStruct};
+use llvmkit::{Capability, FieldLiteral, FloatValue, IrField, IrStruct, LayoutValue, ModuleBrand};
 
 struct Distance(f64);
+
 impl IrField for Distance {
     type Layout = f64;
+    type Value<'ctx, B: ModuleBrand, C: Capability> = FloatValue<'ctx, f64, B, C>;
+
+    fn wrap<'ctx, B: ModuleBrand, C: Capability>(
+        raw: LayoutValue<'ctx, f64, B, C>,
+    ) -> Self::Value<'ctx, B, C> {
+        raw
+    }
+
+    fn unwrap<'ctx, B: ModuleBrand, C: Capability>(
+        value: Self::Value<'ctx, B, C>,
+    ) -> LayoutValue<'ctx, f64, B, C> {
+        value
+    }
 }
+
 impl From<Distance> for FieldLiteral<Distance> {
     fn from(value: Distance) -> Self {
         FieldLiteral::from_layout(value.0)
@@ -457,20 +472,27 @@ impl From<Distance> for FieldLiteral<Distance> {
 #[derive(IrStruct)]
 struct Measurement { distance: Distance }
 
-let value_id = builder.with_position(|position| {
-    let mut emit = position.admit_body_writes()?;
+let value_id = builder.with_position(|emit| {
     let schema = emit.admit_alloca::<Measurement>()?;
-    let record = emit.typed_alloca(schema);
-    let field = emit.field_gep(record, MeasurementFields::DISTANCE);
+    let record = emit.alloca(schema)?;
+    let field = emit.field_gep(record, MeasurementFields::DISTANCE)?;
     let literal: FieldLiteral<Distance> = Distance(1.25).into();
-    let value = emit.literal(literal); // produces a trusted value in this owner
-    emit.store(value, field);
+    let value = emit.literal(literal)?;
+    emit.store(value, field)?;
     Ok(value.id())
 })?;
-let value = read.resolve(value_id)?; // capability-preserving Distance observation
-let dynamic = value.id().widen_schema(); // retains exact type and Distance key
-let physical = dynamic.erase_nominal(); // floating ID; label cannot be inferred
+let value = read.resolve(value_id)?;
+let dynamic = value.id().widen_schema();
+let physical = read.resolve(dynamic.erase_nominal())?;
 ```
+
+`FieldLiteral::from_layout` supports bool, signed primitive integer
+layouts, and f32/f64. An unsigned field uses its declared signless
+layout. Materializing a standalone literal interns an operand-free
+constant, spends no body revision and only refuses an interrupted writer.
+A direct store of a field literal first admits publication and then
+interns the literal inside the protected write. Array, aggregate and
+other layouts require their own value construction path.
 
 The literal conversion supplies a crate-validated physical literal of the
 associated layout. It cannot return an unrelated value ID. Independent

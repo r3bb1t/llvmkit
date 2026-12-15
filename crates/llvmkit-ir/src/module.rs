@@ -1471,6 +1471,9 @@ mod emission_tests {
             assert!(observed == ir.as_view().analysis_revision());
             assert!(position.try_view(second.id()).is_some());
             position.int_add_with_flags(1i32, 2i32, crate::AddFlags::new(), "folded-again")?;
+            let literal = position.literal(crate::FieldLiteral::<i32>::from_layout(999))?;
+            assert_eq!(position.resolve(literal.id())?.as_erased().num_uses()?, 0);
+            assert!(observed == ir.as_view().analysis_revision());
             Ok(second.id())
         })?;
         assert!(matches!(
@@ -4716,11 +4719,11 @@ impl ModuleCore {
     }
 
     #[inline]
-    fn require_uninterrupted(&self) -> Result<(), crate::PublicationError> {
+    pub(super) fn require_uninterrupted(&self) -> Result<(), crate::MutationInterrupted> {
         if self.context().publishing_constant()
             || self.verification_state.get() == PassVerification::Interrupted
         {
-            return Err(crate::PublicationError::Interrupted);
+            return Err(crate::MutationInterrupted);
         }
         Ok(())
     }

@@ -2,10 +2,10 @@ use core::marker::PhantomData;
 
 use llvmkit_ir::{
     AccessValue, BuilderError, Capability, DynBrand, DynamicAccessValue, DynamicPointerValue,
-    FloatValue, GepNoWrapFlags, IrBuilder, IrError, IrField, IrResult, IrStruct, LayoutValue,
-    Linkage, Module, ModuleBrand, ModuleRef, PointerValue, ReadOnly, SchemaAt, Space, SpaceDyn,
-    StaticAccessValue, StructValue, TypeKindLabel, TypePosition, TypedPointerValue, VectorType,
-    ViewIn, address_space, lanes,
+    FieldLiteral, FloatValue, GepNoWrapFlags, IrBuilder, IrError, IrField, IrResult, IrStruct,
+    LayoutValue, Linkage, Module, ModuleBrand, ModuleRef, PointerValue, ReadOnly, SchemaAt, Space,
+    SpaceDyn, StaticAccessValue, StructValue, TypeKindLabel, TypePosition, TypedPointerValue,
+    VectorType, ViewIn, address_space, lanes,
 };
 
 /// llvmkit-specific evidence for access types selected under LLVM's opaque
@@ -79,6 +79,77 @@ impl<Unit: 'static> IrField for Quantity<Unit> {
     ) -> LayoutValue<'ctx, Self::Layout, B, C> {
         value
     }
+}
+
+impl From<Distance> for FieldLiteral<Distance> {
+    fn from(distance: Distance) -> Self {
+        Self::from_layout(distance.0)
+    }
+}
+
+/// External schema declaration and protected construction. LLVM's opaque
+/// pointer model permits the access type to follow the selected field.
+#[test]
+fn external_field_literal_retains_its_nominal_schema_in_the_protected_writer() -> IrResult<()> {
+    #[derive(IrStruct)]
+    struct LiteralMeasurement {
+        distance: Distance,
+    }
+
+    let input = LiteralMeasurement {
+        distance: Quantity(1.25, PhantomData),
+    };
+    let mut module = Module::dynamic("field-literal")?;
+    let foreign = Module::dynamic("foreign")?;
+    let mut key = module.layout_token();
+    let ir = key.module();
+    let f = key
+        .globals()
+        .add_typed_function::<(), (), _>("f", Linkage::External)?;
+    let entry = ir.resolve(f)?.append_basic_block(&mut key, "entry")?;
+    let mut builder = IrBuilder::at_end(&mut key, entry)?;
+    let (literal, address, loaded) = builder.with_position(|emit| {
+        let schema = emit.admit_alloca::<LiteralMeasurement>()?;
+        let record = emit.alloca(schema)?;
+        let distance = emit.field_gep(record, LiteralMeasurementFields::DISTANCE)?;
+        let before = ir.instruction_count()?;
+        let host_literal = FieldLiteral::from(input.distance);
+        let value = emit.literal(host_literal)?;
+        assert_eq!(ir.instruction_count()?, before);
+        emit.store(value, distance)?;
+        emit.store(FieldLiteral::<Distance>::from_layout(2.5), distance)?;
+        let loaded = emit.load(distance)?;
+        assert_eq!(ir.instruction_count()?, before + 3);
+        Ok((value.id(), distance.id(), loaded.id()))
+    })?;
+    let read = ir.as_view();
+    let value: StaticAccessValue<'_, Distance, DynBrand, ReadOnly> = read.resolve(literal)?;
+    assert_eq!(value.id(), literal);
+    assert_eq!(value.access_type(), read.f64_type().as_type());
+    let physical: FloatValue<'_, f64, DynBrand, ReadOnly> = value.erase_nominal();
+    let expected = read.f64_type().const_double(1.25).as_erased().id();
+    assert_eq!(physical.as_erased().id(), expected);
+    assert_eq!(physical.as_erased().num_uses()?, 1);
+    let exact = literal.widen_schema();
+    assert_eq!(read.resolve(exact)?.try_schema::<Distance>(), Some(value));
+    assert!(read.resolve(exact)?.try_schema::<Duration>().is_none());
+    let physical = read.resolve(exact.erase_nominal())?;
+    assert_eq!(physical.as_erased().id(), expected);
+    assert!(physical.try_schema::<Distance>().is_none());
+    assert!(matches!(
+        foreign.resolve(literal),
+        Err(IrError::ForeignValueId)
+    ));
+    assert!(matches!(
+        foreign.resolve(exact),
+        Err(IrError::ForeignValueId)
+    ));
+    builder.typed_store(read.resolve(loaded)?, address)?;
+    builder.typed_store(FieldLiteral::<Distance>::from_layout(3.75), address)?;
+    builder.ret_void()?;
+    let module = module.verify()?;
+    assert_eq!(module.to_string().matches("store double").count(), 4);
+    Ok(())
 }
 
 /// llvmkit-specific. The external declaration selects a physical layout,

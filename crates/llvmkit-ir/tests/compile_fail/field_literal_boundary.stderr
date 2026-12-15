@@ -1,0 +1,74 @@
+error[E0277]: `FieldLiteral<Duration>` cannot be stored under access schema `Distance`
+  --> tests/compile_fail/field_literal_boundary.rs:38:18
+   |
+38 |     use_distance(FieldLiteral::<Duration>::from_layout(1.0));
+   |     ------------ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ incompatible store operand
+   |     |
+   |     required by a bound introduced by this call
+   |
+help: the trait `Store<'_, Distance, DynBrand>` is not implemented for `FieldLiteral<Duration>`
+      but trait `Store<'_, Duration, DynBrand>` is implemented for it
+  --> src/access_schema.rs
+   |
+   | / impl<'ctx, T: IrField<Layout: LiteralFieldLayout>, B: ModuleBrand> sealed::Store<'ctx, T, B>
+   | |     for FieldLiteral<T>
+   | |_______________________^
+   = help: for that trait implementation, expected `Duration`, found `Distance`
+   = note: required for `FieldLiteral<Duration>` to implement `StoreOperand<'static, Distance, DynBrand>`
+note: required by a bound in `use_distance`
+  --> tests/compile_fail/field_literal_boundary.rs:34:25
+   |
+34 | fn use_distance(_: impl StoreOperand<'static, Distance, DynBrand>) {}
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `use_distance`
+
+error[E0277]: the trait bound `FieldLiteral<Duration>: ProtectedStoreOperand<'static, Distance, DynBrand>` is not satisfied
+  --> tests/compile_fail/field_literal_boundary.rs:39:28
+   |
+39 |     use_protected_distance(FieldLiteral::<Duration>::from_layout(1.0));
+   |     ---------------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `ir_builder::position::protected_store::Sealed<'_, Distance, DynBrand>` is not implemented for `FieldLiteral<Duration>`
+   |     |
+   |     required by a bound introduced by this call
+   |
+help: the trait `Sealed<'_, Distance, DynBrand>` is not implemented for `FieldLiteral<Duration>`
+      but trait `Sealed<'_, Duration, DynBrand>` is implemented for it
+  --> src/access_schema.rs
+   |
+   | / impl<'point, T: IrField<Layout: LiteralFieldLayout>, B: ModuleBrand>
+   | |     ProtectedStoreInput<'point, T, B> for FieldLiteral<T>
+   | |_________________________________________________________^
+   = help: for that trait implementation, expected `Duration`, found `Distance`
+   = note: required for `FieldLiteral<Duration>` to implement `ProtectedStoreOperand<'static, Distance, DynBrand>`
+note: required by a bound in `use_protected_distance`
+  --> tests/compile_fail/field_literal_boundary.rs:35:35
+   |
+35 | fn use_protected_distance(_: impl ProtectedStoreOperand<'static, Distance, DynBrand>) {}
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `use_protected_distance`
+
+error[E0308]: mismatched types
+  --> tests/compile_fail/field_literal_boundary.rs:43:43
+   |
+43 |     FieldLiteral::<Distance>::from_layout(value)
+   |     ------------------------------------- ^^^^^ expected `f64`, found `Value<'_, DynBrand>`
+   |     |
+   |     arguments to this function are incorrect
+   |
+   = note: expected type `f64`
+            found struct `llvmkit_ir::Value<'_, DynBrand>`
+note: associated function defined here
+  --> src/access_schema.rs
+   |
+   |     pub const fn from_layout(layout: T::Layout) -> Self {
+   |                  ^^^^^^^^^^^
+
+error: lifetime may not live long enough
+  --> tests/compile_fail/field_literal_boundary.rs:49:34
+   |
+49 |     builder.with_position(|emit| Ok(emit.literal(FieldLiteral::<Distance>::from_layout(1.0))?))
+   |                            ----- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ returning this value requires that `'1` must outlive `'2`
+   |                            |   |
+   |                            |   return type of closure is Result<Available<'2, StaticAccessValueId<Distance, DynBrand>>, IrError>
+   |                            has type `&mut IrBuilder<'_, '_, DynBrand, llvmkit_ir::ir_builder::PositionFolder<'_, ConstantFolder>, llvmkit_ir::ir_builder::At<'1, PositionedAtEnd>, Dyn>`
+   |
+   = note: requirement occurs because of the type `Available<'_, StaticAccessValueId<Distance, DynBrand>>`, which makes the generic argument `'_` invariant
+   = note: the struct `Available<'point, K>` is invariant over the parameter `'point`
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance

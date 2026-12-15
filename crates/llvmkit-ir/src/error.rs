@@ -2936,6 +2936,17 @@ pub enum GepConstantError {
     InvalidIndices,
 }
 
+/// An earlier write never reached a coherent publication boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+#[error("IR mutation was interrupted")]
+pub struct MutationInterrupted;
+
+impl From<MutationInterrupted> for IrError {
+    fn from(_: MutationInterrupted) -> Self {
+        Self::MutationInterrupted
+    }
+}
+
 /// Failures of publishing an already admitted, unnamed instruction.
 /// Refusal leaves IR unchanged. An interrupted owner remains restricted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
@@ -2949,6 +2960,12 @@ pub enum PublicationError {
     /// A formatting callback is still reading the assembly of this owner.
     #[error("cannot mutate a module while printing its assembly")]
     PrintingAssembly,
+}
+
+impl From<MutationInterrupted> for PublicationError {
+    fn from(_: MutationInterrupted) -> Self {
+        Self::Interrupted
+    }
 }
 
 impl From<PublicationError> for IrError {

@@ -47,6 +47,10 @@ fn caught_field_gep_unwind_refuses_reuse_of_the_same_stack_address() -> IrResult
         let hook_ran = INTERRUPT_MODULE.with(|armed| armed.replace(None).is_none());
         assert!(interrupted.is_err() && hook_ran);
         assert!(matches!(
+            emit.literal(crate::FieldLiteral::<i32>::from_layout(1)),
+            Err(crate::MutationInterrupted)
+        ));
+        assert!(matches!(
             emit.field_gep(stack, RecordFields::X),
             Err(crate::PublicationError::Interrupted)
         ));

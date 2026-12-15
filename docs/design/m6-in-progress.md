@@ -1,5 +1,29 @@
 # M6 implementation checkpoints
 
+## External primitive field literals
+
+External `IrField` declarations can select a supported primitive layout
+and convert a host value to `FieldLiteral<T>`. The literal contains host
+data. llvmkit materializes the physical constant in the current owner and
+preserves the declared schema through the protected value, typed ID and
+scope-preserving resolution. The result can feed a compatible store.
+Widening retains the nominal declaration. Explicit erasure can remove it
+while retaining the physical type.
+
+Standalone materialization creates no instruction or constant-user edges
+and consumes no body revision. It can return `MutationInterrupted`.
+Direct stores check publication before interning the literal. Their
+remaining publication effects still use `PublicationError`. Other layout
+kinds use their separate value construction paths.
+
+The `crates` tree `23504c21d8f5644e4a38193e25f9f4e7c55ddabb` passed
+the Rust 1.96.0 `llvmkit-ir` unit tests, `builder_typed_memory`,
+`dynamic_pointer_value`, `upstream_registry_drift` and `typestate_compile_fail`.
+The focused checks cover revision exhaustion, a caught unwind during the
+writer loan, cross-owner ID refusal, nominal erasure and proof escape.
+LLVM 22.1.4 verified llvmkit's emitted external-schema example and use lists.
+Workspace Clippy passed with all targets, all features and `-D warnings`.
+
 ## Compare-exchange operands and results
 
 Classified compare-exchange exposes the address and the comparison and

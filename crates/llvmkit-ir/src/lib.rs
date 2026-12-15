@@ -252,10 +252,10 @@ pub use error::{
     BuilderError, CfgEditError, ConstantError, ConstantExprError, DataLayoutError,
     EditedTerminator, FieldEmissionError, GepConstantError, InstructionCloneError,
     IntegerPairTypeMismatch, InvalidValueNameReason, IrError, IrResult, ModuleIdExhausted,
-    NamedPublicationError, OperandCheck, OperandEditError, PhiCoherenceViolation, PhiEditError,
-    PhiInsertionError, PtrAuthRequirement, PublicationError, RenderedType, SwitchSuccessorEdit,
-    TargetExtParameterRule, TypeKindLabel, TypePosition, ValueCategoryLabel, VerifierRule,
-    VerifierSubject,
+    MutationInterrupted, NamedPublicationError, OperandCheck, OperandEditError,
+    PhiCoherenceViolation, PhiEditError, PhiInsertionError, PtrAuthRequirement, PublicationError,
+    RenderedType, SwitchSuccessorEdit, TargetExtParameterRule, TypeKindLabel, TypePosition,
+    ValueCategoryLabel, VerifierRule, VerifierSubject,
 };
 pub use fmf::FastMathFlags;
 pub use function::{
@@ -432,7 +432,8 @@ pub use passes::pass_pipeline::{
 // without notice. The parser runs the verifier's phi-coherence algorithm
 // via this shared helper so the two cannot drift.
 pub use access_schema::{
-    AccessSchema, AccessValue, SchemaAt, StaticAccessValue, StaticAccessValueId, StoreOperand,
+    AccessSchema, AccessValue, FieldLiteral, LiteralFieldLayout, SchemaAt, StaticAccessValue,
+    StaticAccessValueId, StoreOperand,
 };
 pub use analysis::target_library_info::{LibFunc, TargetLibraryInfo};
 pub use dynamic_pointer_value::{

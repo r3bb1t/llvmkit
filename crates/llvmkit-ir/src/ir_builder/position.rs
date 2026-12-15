@@ -18,11 +18,12 @@ use crate::support::ap_int::ApInt;
 use crate::r#type::TypeSlot;
 use crate::value::ValueSlot;
 use crate::{
-    AddrSpace, AddressSpace, Branded, Capability, Constant, DominatorTree, FieldOf, FieldSelector,
-    FloatKind, FloatValueId, GepNoWrapFlags, InstructionView, IntDyn, IntType,
-    IntegerPairTypeMismatch, IrField, PointerValue, PointerValueId, PublicationError, SameOperands,
-    SizedType, SpaceDyn, StaticAccessValue, StaticAccessValueId, StaticIntWidth, StructFieldAt,
-    StructSchema, SyncScope, TrustedFolder, Type, TypedPointerValue, TypedPointerValueId, ValueId,
+    AddrSpace, AddressSpace, Branded, Capability, Constant, DominatorTree, FieldLiteral, FieldOf,
+    FieldSelector, FloatKind, FloatValueId, GepNoWrapFlags, InstructionView, IntDyn, IntType,
+    IntegerPairTypeMismatch, IrField, LiteralFieldLayout, MutationInterrupted, PointerValue,
+    PointerValueId, PublicationError, SameOperands, SizedType, SpaceDyn, StaticAccessValue,
+    StaticAccessValueId, StaticIntWidth, StructFieldAt, StructSchema, SyncScope, TrustedFolder,
+    Type, TypedPointerValue, TypedPointerValueId, ValueId,
 };
 use core::marker::PhantomData;
 use std::collections::HashSet;
@@ -181,7 +182,7 @@ pub(crate) mod protected_store {
 }
 
 /// A schema-compatible store operand whose availability follows from
-/// this position's evidence or from a built-in host literal.
+/// this position's evidence or from a trusted host literal.
 pub trait ProtectedStoreOperand<'point, T: IrField, B: ModuleBrand>:
     protected_store::Sealed<'point, T, B>
 {
@@ -779,6 +780,20 @@ where
         }))
     }
 
+    /// Intern a primitive field literal in this owner. The constant carries
+    /// its declared schema and is available immediately at this position.
+    ///
+    /// The literal creates no instruction or constant-user edges and uses
+    /// no body revision. An interrupted writer cannot produce availability.
+    pub fn literal<T: IrField<Layout: LiteralFieldLayout>>(
+        &self,
+        literal: FieldLiteral<T>,
+    ) -> Result<Available<'point, StaticAccessValueId<T, B>>, MutationInterrupted> {
+        self.module.require_uninterrupted()?;
+        let value = literal.materialize(self.mutable_ref());
+        Ok(At::<'point, S>::output(value.id(), CrateOnly(())))
+    }
+
     /// Admit a typed SSA value ID at this position. Constants, globals,
     /// parameters of the current function, and preceding definitions in
     /// the block are supported. Static access values also qualify as stored
@@ -859,8 +874,8 @@ where
         Ok(At::<'point, S>::output(value.id(), CrateOnly(())))
     }
 
-    /// Publish a store from an available value or a built-in literal of
-    /// the address schema. Literal interning follows publication admission.
+    /// Publish a store from an available value or a trusted host literal
+    /// of the address schema. Literal interning follows publication admission.
     pub fn store<T: IrField, A: AddrSpace>(
         &self,
         value: impl ProtectedStoreOperand<'point, T, B>,

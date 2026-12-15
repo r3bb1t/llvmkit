@@ -19,6 +19,13 @@ mod sealed {
 
     pub trait Schema {}
     pub trait Observation {}
+    pub trait PrimitiveLiteral: Sized {
+        fn intern<'ctx, B: ModuleBrand>(
+            self,
+            owner: ModuleRef<'ctx, B>,
+            token: CrateOnly,
+        ) -> Value<'ctx, B>;
+    }
     pub trait Store<'ctx, S, B: ModuleBrand> {
         fn admit(self, owner: ModuleRef<'ctx, B>, token: CrateOnly) -> IrResult<Value<'ctx, B>>;
     }
@@ -166,10 +173,48 @@ impl<'ctx, T: IrField, B: ModuleBrand> ViewIn<'ctx, B> for StaticAccessValueId<T
     }
 }
 
-/// A typed store operand for `S`. Admitted schema values and their IDs
-/// retain their interpretation. Built-in scalar schemas also accept the
-/// corresponding typed raw values and supported LLVM literals. Custom
-/// declarations require a value carrying their selected interpretation.
+/// A field layout accepting a same-type Rust primitive literal.
+/// Implemented for `bool`, the signed integer layouts `i8` through `i128`,
+/// and `f32` and `f64`. A field with an unsigned Rust kind uses its
+/// declared signless layout.
+pub trait LiteralFieldLayout: FieldLayout + sealed::PrimitiveLiteral {}
+
+impl<L: FieldLayout + sealed::PrimitiveLiteral> LiteralFieldLayout for L {}
+
+/// A host literal selecting a declared field schema. It holds the primitive
+/// payload without an owner, an IR handle, or an availability proof.
+pub struct FieldLiteral<T: IrField<Layout: LiteralFieldLayout>> {
+    layout: T::Layout,
+}
+
+impl<T: IrField<Layout: LiteralFieldLayout>> FieldLiteral<T> {
+    /// Select `T` for this value of its exact Rust layout.
+    ///
+    /// The caller chooses its nominal interpretation. The layout determines
+    /// the LLVM constant, without a downstream conversion of an IR handle.
+    #[inline]
+    pub const fn from_layout(layout: T::Layout) -> Self {
+        Self { layout }
+    }
+
+    /// Intern the owner-local literal and retain its selected schema.
+    #[inline]
+    pub(crate) fn materialize<'ctx, B: ModuleBrand>(
+        self,
+        owner: ModuleRef<'ctx, B>,
+    ) -> StaticAccessValue<'ctx, T, B> {
+        StaticAccessValue::new_admitted(sealed::PrimitiveLiteral::intern(
+            self.layout,
+            owner,
+            CrateOnly(()),
+        ))
+    }
+}
+
+/// A typed store operand for `S`. Admitted schema values, their IDs and
+/// [field literals](FieldLiteral) retain their interpretation.
+/// Built-in scalar schemas also accept their typed raw values and primitive
+/// literals. A custom schema requires its selected interpretation.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be stored under access schema `{S}`",
     label = "incompatible store operand"
@@ -207,6 +252,28 @@ impl<'ctx, T: IrField, B: ModuleBrand> sealed::Store<'ctx, T, B> for StaticAcces
     }
 }
 
+impl<'ctx, T: IrField<Layout: LiteralFieldLayout>, B: ModuleBrand> sealed::Store<'ctx, T, B>
+    for FieldLiteral<T>
+{
+    #[inline]
+    fn admit(self, owner: ModuleRef<'ctx, B>, _: CrateOnly) -> IrResult<Value<'ctx, B>> {
+        Ok(self.materialize(owner).as_erased())
+    }
+}
+
+impl<'point, T: IrField<Layout: LiteralFieldLayout>, B: ModuleBrand>
+    ProtectedStoreInput<'point, T, B> for FieldLiteral<T>
+{
+    #[inline]
+    fn materialize(
+        self,
+        owner: ModuleRef<'_, B>,
+        token: CrateOnly,
+    ) -> Available<'point, ValueId<B>> {
+        Available::new(self.materialize(owner).as_erased().id(), token)
+    }
+}
+
 // Admit only the concrete scalar handle families. General lifting traits
 // have a brand parameter, which a downstream implementation can supply.
 macro_rules! scalar_view_store {
@@ -237,12 +304,47 @@ macro_rules! scalar_store {
     };
 }
 
+macro_rules! primitive_literals {
+    ($($literal:ty => $type_method:ident, $constant:ident);+ $(;)?) => {$(
+        impl sealed::PrimitiveLiteral for $literal {
+            #[inline]
+            fn intern<'ctx, B: ModuleBrand>(
+                self,
+                owner: ModuleRef<'ctx, B>,
+                _: CrateOnly,
+            ) -> Value<'ctx, B> {
+                owner.$type_method().$constant(self).as_erased()
+            }
+        }
+    )+};
+}
+
+primitive_literals! {
+    bool => bool_type, const_int;
+    i8 => i8_type, const_int;
+    u8 => i8_type, const_int;
+    i16 => i16_type, const_int;
+    u16 => i16_type, const_int;
+    i32 => i32_type, const_int;
+    u32 => i32_type, const_int;
+    i64 => i64_type, const_int;
+    u64 => i64_type, const_int;
+    i128 => i128_type, const_int;
+    u128 => i128_type, const_int;
+    f32 => f32_type, const_float;
+    f64 => f64_type, const_double;
+}
+
 macro_rules! literal_store {
-    ($schema:ty, $literal:ty, $type_method:ident, $constant:ident) => {
+    ($schema:ty, $literal:ty) => {
         impl<'ctx, B: ModuleBrand> sealed::Store<'ctx, $schema, B> for $literal {
             #[inline]
-            fn admit(self, owner: ModuleRef<'ctx, B>, _: CrateOnly) -> IrResult<Value<'ctx, B>> {
-                Ok(owner.$type_method().$constant(self).as_erased())
+            fn admit(
+                self,
+                owner: ModuleRef<'ctx, B>,
+                token: CrateOnly,
+            ) -> IrResult<Value<'ctx, B>> {
+                Ok(sealed::PrimitiveLiteral::intern(self, owner, token))
             }
         }
 
@@ -253,7 +355,7 @@ macro_rules! literal_store {
                 owner: ModuleRef<'_, B>,
                 token: CrateOnly,
             ) -> Available<'point, ValueId<B>> {
-                let id = owner.$type_method().$constant(self).as_erased().id();
+                let id = sealed::PrimitiveLiteral::intern(self, owner, token).id();
                 Available::new(id, token)
             }
         }
@@ -261,9 +363,9 @@ macro_rules! literal_store {
 }
 
 macro_rules! integer_stores {
-    ($($schema:ty => $width:ty, $type_method:ident, [$($literal:ty),+]),+ $(,)?) => {$(
+    ($($schema:ty => $width:ty, [$($literal:ty),+]),+ $(,)?) => {$(
         scalar_store!($schema, $width, IntValue, ConstantIntValue, IntValueId);
-        $(literal_store!($schema, $literal, $type_method, const_int);)+
+        $(literal_store!($schema, $literal);)+
     )+};
 }
 
@@ -274,17 +376,17 @@ macro_rules! float_stores {
 }
 
 integer_stores! {
-    bool => bool, bool_type, [bool],
-    i8 => i8, i8_type, [i8, u8],
-    i16 => i16, i16_type, [i16, u16],
-    i32 => i32, i32_type, [i32, u32],
-    i64 => i64, i64_type, [i64, u64],
-    i128 => i128, i128_type, [i128, u128],
-    u8 => i8, i8_type, [i8, u8],
-    u16 => i16, i16_type, [i16, u16],
-    u32 => i32, i32_type, [i32, u32],
-    u64 => i64, i64_type, [i64, u64],
-    u128 => i128, i128_type, [i128, u128],
+    bool => bool, [bool],
+    i8 => i8, [i8, u8],
+    i16 => i16, [i16, u16],
+    i32 => i32, [i32, u32],
+    i64 => i64, [i64, u64],
+    i128 => i128, [i128, u128],
+    u8 => i8, [i8, u8],
+    u16 => i16, [i16, u16],
+    u32 => i32, [i32, u32],
+    u64 => i64, [i64, u64],
+    u128 => i128, [i128, u128],
 }
 
 float_stores!(
@@ -297,8 +399,8 @@ float_stores!(
     crate::PpcFp128
 );
 
-literal_store!(f32, f32, f32_type, const_float);
-literal_store!(f64, f64, f64_type, const_double);
+literal_store!(f32, f32);
+literal_store!(f64, f64);
 
 scalar_store!(Width<N>, Width<N>, IntValue, ConstantIntValue, IntValueId, const N: u32);
 scalar_store!(Ptr<N>, Space<N>, PointerValue, ConstantPointerNull, PointerValueId, const N: u32);
