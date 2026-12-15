@@ -1,0 +1,21 @@
+   Compiling proc-macro2 v1.0.106
+   Compiling quote v1.0.45
+   Compiling unicode-ident v1.0.24
+   Compiling equivalent v1.0.2
+   Compiling hashbrown v0.17.0
+   Compiling winnow v1.0.2
+   Compiling syn v2.0.117
+   Compiling toml_parser v1.1.2+spec-1.1.0
+   Compiling indexmap v2.14.0
+   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling toml_edit v0.25.12+spec-1.1.0
+   Compiling thiserror v2.0.18
+   Compiling llvmkit-tablegen v0.0.4 (<probe-dir>/source/crates/llvmkit-tablegen)
+   Compiling proc-macro-crate v3.5.0
+   Compiling thiserror-impl v2.0.18
+   Compiling llvmkit-macros v0.0.4 (<probe-dir>/source/crates/llvmkit-macros)
+   Compiling llvmkit-ir v0.0.4 (<probe-dir>/source/crates/llvmkit-ir)
+    Checking itoa v1.0.18
+    Checking bitflags v2.11.1
+    Checking boxcar v0.2.14
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 37.46s

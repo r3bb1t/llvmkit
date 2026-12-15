@@ -1,0 +1,8 @@
+PASS: fresh writer, external declaration, immediate loop, epoch expiry.
+PASS control: an invariant ordinary lifetime can unify across owners.
+REJECT: observer
+REJECT: sink
+REJECT: escape
+REJECT: cross_point
+REJECT: forge_layout
+REJECT: wrong_field

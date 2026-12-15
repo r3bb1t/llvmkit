@@ -62,6 +62,11 @@ and [value_symbol_table.rs](../../crates/llvmkit-ir/src/value_symbol_table.rs).
 
 ## Evidence that needs attention first
 
+The [clean-build Phase 1 checkpoint](ownership-implementation/m6c/experiments/README.md)
+confirms the nominal identity violation independently of any runtime
+failure and records the completed borrowing and generation spike. The
+following observations describe the original handoff and its controls.
+
 A downstream Rust 1.96 metadata probe defined two different schemas on
 `Tag<for<'a> fn(&'a ())>` and `Tag<fn(&'static ())>`. It compiled functions
 that return `StructOf`, `SchemaValue` and `LoweredField` under the second
@@ -84,15 +89,11 @@ schema-bearing address and value wrappers. A motion from a covariant
 view into an indexed static projection such as `FieldSelector::project`
 or aggregate read needs this audit before strengthening the signature.
 
-The [isolated borrowing and generation spike](ownership-implementation/m6c/feasibility.sh)
-is unfinished. Its only attempted invocation stopped before invoking
-`rustc` because that shell lacked the Rust toolchain on PATH. It was
-then edited and saved. There is no pass or fail evidence from that script.
-It is intended to test short reads, a formatter's capture of the writer,
-point proof escape and cross-point mixing, an external declaration over
-sealed fields, and retained generation expiry. The ordinary invariant
-lifetime case is a proposed positive control. Invariance alone does not
-supply an independently fresh scope identity.
+At the original handoff, the [isolated borrowing and generation spike](ownership-implementation/m6c/feasibility.sh)
+had only been attempted in a shell without Rust on PATH. The Phase 1
+checkpoint records its later successful positive and negative controls.
+In particular, ordinary invariant lifetimes can unify across independently
+borrowed owners. Fresh scope identity requires a generative boundary.
 
 Existing native LLVM probes found that a quoted identified type name
 containing NUL was rejected, that a homogeneous scalable-vector structure
