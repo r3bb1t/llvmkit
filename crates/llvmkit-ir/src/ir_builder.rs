@@ -7871,7 +7871,7 @@ where
             self.gep_source_type::<Schema, _>(address.access, &[address.ptr.as_erased()], &name)?;
         let access = field.project(source);
         let indices = field_gep_indices(self.mutable_ref(), field.index());
-        let ptr = self.emit_scalar_gep(source, address.ptr, &indices, flags, name)?;
+        let ptr = self.emit_scalar_gep(source, access, address.ptr, &indices, flags, name)?;
         Ok(TypedPointerValue::new_admitted(ptr, access))
     }
 
@@ -7925,7 +7925,7 @@ where
         let index = index.into_int_value(self.mutable_ref())?.as_erased();
         let (source, name) =
             self.gep_source_type::<T, _>(address.access, &[address.ptr.as_erased(), index], &name)?;
-        let ptr = self.emit_scalar_gep(source, address.ptr, &[index], flags, name)?;
+        let ptr = self.emit_scalar_gep(source, source, address.ptr, &[index], flags, name)?;
         Ok(TypedPointerValue::new_admitted(ptr, source))
     }
 
@@ -7969,7 +7969,7 @@ where
         let index = index.into_int_value(owner)?.as_erased();
         // GetIndexedType skips the first index. It strides source elements,
         // so the scalar integer lift suffices and the indexed type is source.
-        let result = self.emit_scalar_gep(source, ptr, &[index], flags, name)?;
+        let result = self.emit_scalar_gep(source, source, ptr, &[index], flags, name)?;
         Ok(DynamicPointerValue::new_admitted(
             result,
             source,
@@ -8249,10 +8249,10 @@ where
     ) -> IrResult<Value<'ctx, B>> {
         let AdmittedGep {
             source,
+            indexed_type,
             base,
             indices,
             flags,
-            ..
         } = path;
         let result_slot = result_ty.slot_trusting_same_module();
         if self.fold_operands_resolved(core::iter::once(base).chain(indices.iter().copied()))
@@ -8264,6 +8264,7 @@ where
         }
         let payload = GepInstData::new(
             source.slot_trusting_same_module(),
+            indexed_type.slot_trusting_same_module(),
             base.slot_trusting_same_module(),
             indices
                 .iter()
@@ -8322,13 +8323,21 @@ where
         path: AdmittedScalarGep<'ctx, A, B>,
         name: impl AsRef<str>,
     ) -> IrResult<PointerValue<'ctx, A, B>> {
-        self.emit_scalar_gep(path.source, path.base, &path.indices, path.flags, name)
+        self.emit_scalar_gep(
+            path.source,
+            path.indexed_type,
+            path.base,
+            &path.indices,
+            path.flags,
+            name,
+        )
     }
 
     /// Publish or fold a structurally admitted scalar indexing operation.
     fn emit_scalar_gep<A: crate::AddrSpace>(
         &self,
         source_ty: Type<'ctx, B>,
+        indexed_type: Type<'ctx, B>,
         ptr: PointerValue<'ctx, A, B>,
         indices: &[Value<'ctx, B>],
         flags: GepNoWrapFlags,
@@ -8358,6 +8367,7 @@ where
         }
         let payload = GepInstData::new(
             source_ty.slot_trusting_same_module(),
+            indexed_type.slot_trusting_same_module(),
             ptr_value.slot_trusting_same_module(),
             indices
                 .iter()

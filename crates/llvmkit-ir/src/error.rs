@@ -2720,6 +2720,12 @@ pub enum OperandEditError {
         /// Opcode of the user.
         opcode: Opcode,
     },
+    /// The selected role requires more specific editing rules.
+    #[error("the selected operand role on {opcode:?} requires an opcode-specific editor")]
+    UnsupportedRole {
+        /// Opcode of the user.
+        opcode: Opcode,
+    },
     /// The replacement is unavailable at the use.
     #[error("replacement does not dominate the instruction operand use")]
     NotDominating,

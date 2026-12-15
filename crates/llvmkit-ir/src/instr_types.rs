@@ -13,6 +13,8 @@
 //! in the value arena. Public per-opcode handles live in
 //! [`crate::instructions`].
 
+use core::cell::Cell;
+
 use crate::publication_cell::{PublicationCell, PublicationStorage};
 
 use super::atomicrmw_binop::AtomicRmwBinOp;
@@ -2138,11 +2140,15 @@ pub(crate) struct GepInstData {
     pub(crate) ptr: PublicationCell<ValueSlot>,
     pub(crate) indices: Box<[PublicationCell<ValueSlot>]>,
     pub(crate) flags: GepNoWrapFlags,
+    // Derived only from the source and operands after the first index.
+    // Unknown after an edit until that new path has been admitted.
+    indexed_element: Cell<Option<crate::r#type::TypeSlot>>,
 }
 
 impl GepInstData {
     pub(crate) fn new<Indices>(
         source_ty: crate::r#type::TypeSlot,
+        indexed_element: crate::r#type::TypeSlot,
         ptr: ValueSlot,
         indices: Indices,
         flags: GepNoWrapFlags,
@@ -2155,7 +2161,52 @@ impl GepInstData {
             ptr: PublicationCell::new(ptr),
             indices: indices.into_iter().map(PublicationCell::new).collect(),
             flags,
+            indexed_element: Cell::new(Some(indexed_element)),
         }
+    }
+
+    /// The indexed element is derived from the current source and indices.
+    /// A successful walk can only traverse already defined struct bodies,
+    /// which are immutable. Failure is left uncached because an opaque
+    /// struct can acquire a body.
+    pub(crate) fn indexed_element(&self, module: &ModuleCore) -> Option<crate::r#type::TypeSlot> {
+        if let Some(indexed) = self.indexed_element.get() {
+            return Some(indexed);
+        }
+        let indexed = crate::constants::gep_indexed_type(
+            module,
+            self.source_ty,
+            self.indices.iter().map(PublicationCell::get),
+        )?;
+        self.indexed_element.set(Some(indexed));
+        Some(indexed)
+    }
+
+    pub(crate) fn invalidate_indexed_element(&self) {
+        self.indexed_element.set(None);
+    }
+
+    /// Admit the proposed field path before replacing an index.
+    pub(crate) fn indexed_element_after_replacement(
+        &self,
+        module: &ModuleCore,
+        index: usize,
+        replacement: ValueSlot,
+    ) -> IrResult<crate::r#type::TypeSlot> {
+        let indices = self.indices.iter().enumerate().map(|(position, current)| {
+            if position == index {
+                replacement
+            } else {
+                current.get()
+            }
+        });
+        crate::constants::gep_indexed_type(module, self.source_ty, indices)
+            .ok_or(IrError::GepInvalidIndices)
+    }
+
+    /// Retain the path proved by admission of the just-written index.
+    pub(crate) fn remember_indexed_element(&self, indexed: crate::r#type::TypeSlot) {
+        self.indexed_element.set(Some(indexed));
     }
 }
 impl Clone for GepInstData {
@@ -2169,6 +2220,7 @@ impl Clone for GepInstData {
                 .map(|c| PublicationCell::new(c.get()))
                 .collect(),
             flags: self.flags,
+            indexed_element: Cell::new(self.indexed_element.get()),
         }
     }
 }

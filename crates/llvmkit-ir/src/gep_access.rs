@@ -8,11 +8,15 @@ use crate::{
     VectorValue, VectorValueId, ViewIn,
 };
 
-/// Scalar or vector GEP address shape with an exact selected LLVM access type.
+/// A scalar or vector address carrying an exact selected LLVM access type.
 ///
 /// A vector result describes one address per lane, all with the same
-/// selected access type. The schema describes the indexing interpretation
-/// and is independent of the allocation or whether a memory access is safe.
+/// selected access type. On return from the GEP builder, the selection
+/// follows the admitted indexing path. The schema describes an access
+/// interpretation independently of the allocation and memory safety.
+/// The address ID retains that interpretation across edits. To inspect the
+/// current indexing path of an instruction, use
+/// [`GepInst::indexed_element_type`](crate::GepInst::indexed_element_type).
 pub type GepAccess<'ctx, B, C = Mutable> = ScalarOrVector<
     DynamicPointerValue<'ctx, SpaceDyn, B, C>,
     DynamicVectorPointerValue<'ctx, B, C>,
@@ -23,7 +27,7 @@ pub type GepAccessId<B> =
     ScalarOrVector<DynamicPointerValueId<SpaceDyn, B>, DynamicVectorPointerValueId<B>>;
 
 impl<'ctx, B: ModuleBrand, C: Capability> GepAccess<'ctx, B, C> {
-    /// The exact LLVM type selected by the indexing path.
+    /// The exact LLVM type retained by this address interpretation.
     pub fn access_type(self) -> Type<'ctx, B, C> {
         match self {
             Self::Scalar(address) => address.access_type(),

@@ -662,8 +662,11 @@ decl_handle_scaffold!(GepInst);
 
 impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GepInst<'ctx, B, C> {
     fn payload(self) -> &'ctx GepInstData {
-        let module = self.module.module();
-        match &module.context().value_data(self.id).kind {
+        Self::gep_payload(self.module.module().context().value_data(self.id))
+    }
+
+    fn gep_payload(data: &'ctx crate::value::ValueData) -> &'ctx GepInstData {
+        match &data.kind {
             ValueKindData::Instruction(i) => match &i.kind {
                 InstructionKindData::Gep(g) => g,
                 _ => unreachable!("GepInst invariant: kind is GEP"),
@@ -675,6 +678,25 @@ impl<'ctx, B: ModuleBrand + 'ctx, C: Capability> GepInst<'ctx, B, C> {
     pub fn source_element_type(self) -> Type<'ctx, B, C> {
         Type::new(self.payload().source_ty, self.module)
     }
+    /// The exact LLVM element type selected by the current indexing path.
+    ///
+    /// The projection describes the structural path at the time of this
+    /// call. Nominal schema, allocation bounds and memory-operation
+    /// eligibility require independent evidence.
+    ///
+    /// # Errors
+    ///
+    /// A retired instruction, interrupted publication or currently invalid
+    /// path is refused. Edits to the noninitial indices can change the
+    /// projection while keeping the result pointer's type and identity.
+    pub fn indexed_element_type(self) -> IrResult<Type<'ctx, B, C>> {
+        let data = self.module.live_value_data(self.id)?;
+        let indexed = Self::gep_payload(data)
+            .indexed_element(self.module.module())
+            .ok_or(IrError::GepInvalidIndices)?;
+        Ok(Type::new(indexed, self.module))
+    }
+
     /// The scalar pointer or pointer vector used as the base.
     pub fn pointer(self) -> GepPointer<'ctx, B, C> {
         let id = self.payload().ptr.get();

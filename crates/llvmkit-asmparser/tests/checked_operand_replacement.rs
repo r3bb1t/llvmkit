@@ -104,6 +104,82 @@ entry:
     Ok(())
 }
 
+/// LLVM's getIndexedType uses the struct index value, so equal LLVM index
+/// types do not guarantee that the current path selects the same field.
+#[test]
+fn parsed_gep_projection_follows_current_struct_index() -> IrResult<()> {
+    let source = r"
+define ptr @f(ptr %base) {
+entry:
+  %address = getelementptr { i32, i64 }, ptr %base, i32 0, i32 0
+  %unused = getelementptr { i32, i64 }, ptr %base, i32 0, i32 0
+  ret ptr %address
+}
+";
+    let module = parse_dynamic(source).unwrap().verify()?;
+    let function = module.function_dyn("f").unwrap();
+    let pass = iterative_patch(
+        |phases: &mut FunctionPhases<'_, '_, '_, DynBrand, PatchBody>| {
+            phases.edit(|editor| {
+                let entry = editor.function().entry_block()?.unwrap();
+                let mut instructions = entry.instructions()?;
+                let instruction = instructions.next().unwrap();
+                let unused = instructions.next().unwrap();
+                let Some(InstructionKind::Gep(gep)) = instruction.kind() else {
+                    panic!("expected a GEP");
+                };
+                let Some(InstructionKind::Gep(unused_gep)) = unused.kind() else {
+                    panic!("expected an unused GEP");
+                };
+                let original = gep.indexed_element_type()?;
+                assert!(matches!(
+                    instruction.classify().operand_target(OperandRole::Address),
+                    Err(IrError::OperandEdit(
+                        OperandEditError::UnsupportedRole { .. }
+                    ))
+                ));
+                let module = editor.module();
+                let i32_ty = module.i32_type();
+                let second = i32_ty.const_int(1i32).as_erased().id();
+                let invalid = i32_ty.const_int(2i32).as_erased().id();
+                let expected = module.i64_type().as_type();
+                let field = OperandRole::GepIndex(1);
+                let target = instruction.classify().operand_target(field)?;
+                editor.replace_operand_erased(&target, second)?;
+                assert_eq!(gep.indexed_element_type()?, expected);
+                assert_eq!(unused_gep.indexed_element_type()?, original);
+                editor.erase(&unused.as_non_terminator().unwrap())?;
+                assert!(matches!(
+                    unused_gep.indexed_element_type(),
+                    Err(IrError::ErasedValueId)
+                ));
+                assert_eq!(original, i32_ty.as_type());
+
+                let target = instruction.classify().operand_target(field)?;
+                assert!(matches!(
+                    editor.replace_operand_erased(&target, invalid),
+                    Err(IrError::GepInvalidIndices)
+                ));
+                assert_eq!(gep.indexed_element_type()?, expected);
+                let first = i32_ty.const_int(0i32).as_erased().id();
+                editor.replace_operand_erased(&target, first)?;
+                assert_eq!(gep.indexed_element_type()?, original);
+                let target = instruction.classify().operand_target(field)?;
+                editor.replace_operand_erased(&target, second)?;
+                assert_eq!(gep.indexed_element_type()?, expected);
+                Ok(())
+            })
+        },
+    );
+    let output = run_function_pass(pass, module, function, &mut Analyses::new())?.verify()?;
+    assert!(
+        output
+            .to_string()
+            .contains("getelementptr { i32, i64 }, ptr %base, i32 0, i32 1")
+    );
+    Ok(())
+}
+
 /// No upstream counterpart for the checked editor. The use-list updates
 /// follow the `Use::set` contract (`llvm/include/llvm/IR/Use.h`).
 #[test]

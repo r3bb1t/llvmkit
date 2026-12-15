@@ -3423,8 +3423,7 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // The index sequence must index into the source element type
         // (`Verifier::visitGetElementPtrInst` checks
         // `GetElementPtrInst::getIndexedType(SourceTy, Idxs)` is non-null).
-        let idx_ids = g.indices.iter().map(|cell| cell.get());
-        if crate::constants::gep_indexed_type(self.module, g.source_ty, idx_ids).is_none() {
+        if g.indexed_element(self.module).is_none() {
             return Err(self.fail(
                 f,
                 bb,
@@ -3438,8 +3437,8 @@ impl<'ctx, B: ModuleBrand + 'ctx> Verifier<'ctx, B> {
         // `PointerType *PtrTy = dyn_cast<PointerType>(GEP.getType()->getScalarType());`
         // and the `PtrTy` half of `Check(PtrTy && GEP.getResultElementType()
         // == ElTy, "GEP is not of right type for indices!")`. The second half
-        // has no counterpart: `GepInstData` stores no result element type, so
-        // there is nothing to disagree with `ElTy` (`docs/divergences.md`
+        // is implicit in this representation. The indexed-element memo
+        // tracks the current source and operands (`docs/divergences.md`
         // entry 120).
         let result_ty = inst.ty().slot_trusting_same_module();
         if !self

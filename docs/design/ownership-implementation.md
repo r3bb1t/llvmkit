@@ -1322,6 +1322,9 @@ and scalar access schemas. The checks below describe the full milestone.
 - [x] Retain the selected physical type through fixed and scalable vector
   GEP emission, folding and address ID resolution. Reject mismatched lane
   counts and keep scalar memory operations unavailable on these addresses.
+- [x] Retain successful indexed-type evidence in classified GEP
+  observations. Admit new structural paths at checked index edits and
+  invalidate the cached projection before mutation.
 - [x] Admit scalar load/store addresses at a protected point. Retain
   schema and availability through immediate unnamed loads and compatible
   stores. Check exhaustion and interruption on the shared publication

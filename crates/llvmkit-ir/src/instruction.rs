@@ -458,8 +458,15 @@ impl InstructionKindData {
         slots
     }
 
-    fn require_editable_operands(&self) -> IrResult<()> {
+    fn require_editable_operand<P>(&self, role: OperandRole<P>) -> IrResult<()> {
         let opcode = self.opcode();
+        if opcode == Opcode::GetElementPtr {
+            return if matches!(role, OperandRole::GepIndex(_)) {
+                Ok(())
+            } else {
+                Err(OperandEditError::UnsupportedRole { opcode }.into())
+            };
+        }
         if opcode.is_binary_op()
             || matches!(
                 opcode,
@@ -2689,7 +2696,7 @@ pub(super) fn rewrite_matching_operand_cells(
     let mut position = 0;
     instruction.kind.visit_operand_cells(
         |_| (),
-        |cell, _| {
+        |cell, role| {
             let selected = match selection {
                 OperandSelection::All => true,
                 OperandSelection::One(wanted) => {
@@ -2699,6 +2706,14 @@ pub(super) fn rewrite_matching_operand_cells(
                 }
             };
             if selected && cell.slot() == from {
+                // Index 0 strides the source type without selecting a field.
+                // All other changes discard the derived path before the write,
+                // including rewrites reached through rebuilt constants.
+                if let OperandRole::GepIndex(1..) = role
+                    && let InstructionKindData::Gep(gep) = &instruction.kind
+                {
+                    gep.invalidate_indexed_element();
+                }
                 cell.set(edit, to);
             }
         },
@@ -3658,8 +3673,8 @@ impl<'ctx, B: ModuleBrand, C: Capability> Classified<'ctx, B, C> {
     }
 
     /// Retain the current editable occurrence at `role`. Binary arithmetic
-    /// and logic, floating-point negation and comparison, loads and stores
-    /// support this edit. For a PHI, use [`PhiKind::incoming_target`].
+    /// and logic, floating-point negation and comparison, loads, stores and
+    /// GEP indices support this edit. For a PHI, use [`PhiKind::incoming_target`].
     ///
     /// A later change to the user expires the target, including when a
     /// subsequent edit restores the old operand.
@@ -3667,7 +3682,7 @@ impl<'ctx, B: ModuleBrand, C: Capability> Classified<'ctx, B, C> {
         let user = self.view();
         user.module.require_live(user.id)?;
         let kind = &user.data().kind;
-        kind.require_editable_operands()?;
+        kind.require_editable_operand(role)?;
         let (_, slot) = kind
             .find_operand(role, |block| BlockId::from_raw(user.module.id(), block))
             .ok_or_else(|| OperandEditError::MissingRole {

@@ -1011,6 +1011,7 @@ where
                 .map(Value::slot_trusting_same_module);
             InstructionKindData::Gep(GepInstData::new(
                 source.slot_trusting_same_module(),
+                access.slot_trusting_same_module(),
                 ptr,
                 indices,
                 GepNoWrapFlags::empty(),

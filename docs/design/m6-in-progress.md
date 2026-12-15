@@ -1,5 +1,30 @@
 # M6 implementation checkpoints
 
+## Classified GEP indexing and checked index edits
+
+`GepInst::indexed_element_type` observes the current structural path.
+Builders and the verifier share a private memo of successful indexing.
+The common rewrite invalidates it before changing a noninitial index.
+The checked editor admits a replacement index and retains the new
+projection at publication. An invalid replacement preserves the
+previous operands and type. Editing the base still requires a different
+contract.
+
+A schema-bearing address ID retains its declared access interpretation.
+The classified instruction reports the currently selected element
+type, which can differ after an edit. Operation eligibility remains a
+separate check. The memo adds eight bytes to the GEP payload on x86-64.
+The sizes of the containing instruction and value records stay at
+184 and 320 bytes in the measured build.
+
+The `crates` tree `d5213c7a6c9b50e89f9526a7049e85c37cdb1dde` passed
+387 unit tests, 38 focused IR tests, seven provenance checks and 118
+parser, cloning and analysis tests on Rust 1.96.0. LLVM 22.1.4
+verified llvmkit's edited field selection and use lists. Native LLVM
+also rejected the out-of-range field. Workspace Clippy passed for
+all targets and features with `-D warnings`. An infallible path
+projection would additionally require verified-body membership.
+
 ## Memory instruction alignment limit
 
 Explicit alignment on allocation, load, store, RMW and compare-exchange

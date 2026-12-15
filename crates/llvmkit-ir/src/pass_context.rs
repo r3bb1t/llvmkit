@@ -1132,8 +1132,9 @@ where
     /// Replace the occurrence retained by [`crate::Classified::operand_target`].
     ///
     /// The editor checks the user, placement, revision, exact old operand,
-    /// type, dominance and the swifterror rule for stores before changing
-    /// any uses. Memory alignment and access flags are carried over.
+    /// type, dominance and any opcode-specific operand rules before changing
+    /// uses. For a GEP index, this includes admitting the new indexing path.
+    /// Access flags and other unchanged operand roles retain their values.
     /// PHIs use [`Self::replace_phi_incoming_erased`].
     ///
     /// A borrowed [`crate::Use`] can be historical, even if its operand
@@ -1177,7 +1178,8 @@ where
         if !DominatorTree::from_admitted(function).dominates_use(replacement, current) {
             return Err(OperandEditError::NotDominating.into());
         }
-        let context = self.module_mut().core_ref().context();
+        let core = self.module_mut().core_ref();
+        let context = core.context();
         let ValueKindData::Instruction(instruction) = &context.value_data(user_slot).kind else {
             unreachable!("the admitted view names an instruction");
         };
@@ -1197,6 +1199,12 @@ where
                 return Err(OperandEditError::SwiftErrorStoreOperand.into());
             }
         }
+        let gep_projection = match (&instruction.kind, current.role()) {
+            (InstructionKindData::Gep(gep), OperandRole::GepIndex(index @ 1..)) => {
+                Some((gep, gep.indexed_element_after_replacement(core, index, to)?))
+            }
+            _ => None,
+        };
         let edit = self
             .publication_authority()
             .begin_publication(Some(&self.writer_revision))?;
@@ -1209,6 +1217,9 @@ where
         );
         edit.remove_use(from, ValueUse::Instruction(user_slot));
         edit.add_use(to, ValueUse::Instruction(user_slot));
+        if let Some((gep, indexed)) = gep_projection {
+            gep.remember_indexed_element(indexed);
+        }
         edit.complete();
         if let Some(worklist) = self.worklist.as_mut() {
             worklist.push(old.id());
