@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When to seal a basic block</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --background: Canvas;
+    --foreground: CanvasText;
+    --viz-series-1: light-dark(#0665ad, #74bdff);
+    --viz-series-2: light-dark(#237047, #59d69b);
+    --orange: light-dark(#995507, #ffa650);
+    --red: light-dark(#be382c, #ff847b);
+    font: 1rem/1.5 system-ui, sans-serif;
+  }
+  body { max-width: 46rem; margin: auto; padding: 1rem; }
+  h1, h2, h3 { margin: 0; line-height: 1.3; }
+  h1 { font-size: 1.25rem; }
+  h3 { font-size: 1rem; }
+  .viz-controls { display: flex; gap: .5rem; flex-wrap: wrap; }
+  button { background: ButtonFace; color: ButtonText; border: 1px solid ButtonBorder;
+           min-height: 44px; padding: .3rem .8rem; border-radius: .6rem; font: inherit; }
+  button[aria-pressed=true] { border-color: var(--viz-series-1);
+    background: color-mix(in srgb, var(--viz-series-1) 15%, Canvas); }
+</style>
+</head>
+<body>
+<main>
+<div id="lk-seal-max">
+  <style>
+    #lk-seal-max {
+      --paper:var(--background);
+      --ink:var(--foreground);
+      --soft:color-mix(in srgb,var(--ink) 70%,var(--paper));
+      --thin:color-mix(in srgb,var(--ink) 21%,var(--paper));
+      --wire:color-mix(in srgb,var(--ink) 47%,var(--paper));
+      --first:color-mix(in srgb,var(--viz-series-1) 76%,var(--ink));
+      --second:color-mix(in srgb,var(--viz-series-2) 76%,var(--ink));
+      --stop:color-mix(in srgb,var(--red) 76%,var(--ink));
+      --first-text:color-mix(in srgb,var(--first) 57%,var(--ink));
+      --second-text:color-mix(in srgb,var(--second) 57%,var(--ink));
+      --stop-text:color-mix(in srgb,var(--stop) 58%,var(--ink));
+      color:var(--ink);
+      width:100%;
+      min-width:0;
+    }
+    #lk-seal-max .max-heading {margin-bottom:12px}
+    #lk-seal-max .max-graph {width:100%;display:block}
+    #lk-seal-max .max-graph text {font-family:inherit;font-variant-numeric:tabular-nums}
+    #lk-seal-max .max-graph .code {font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+    #lk-seal-max path {stroke-linecap:round;stroke-linejoin:round}
+    #lk-seal-max .max-summary {line-height:1.55;text-align:center;max-width:39em;margin-inline:auto}
+    @media (prefers-reduced-motion:no-preference) {
+      #lk-seal-max .max-new {animation:lk-join .45s ease-out both}
+      @keyframes lk-join {from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+    }
+  </style>
+  <h1 class="max-heading">Building max(a, b)</h1>
+  <p>The exit block already returns the value passed by its predecessor. Try adding a second path before and after sealing the exit.</p>
+  <div class="viz-controls" role="group" aria-label="Compare construction of the same return block">
+    <button class="btn btn-primary" type="button" data-scene="first" aria-pressed="true">First path</button>
+    <button class="btn" type="button" data-scene="new" aria-pressed="false">New jump</button>
+    <button class="btn" type="button" data-scene="early" aria-pressed="false">Sealed too soon</button>
+  </div>
+  <svg class="max-graph" role="img" aria-label="Two paths to a shared return block"></svg>
+  <div class="max-summary" data-hint aria-live="polite" aria-atomic="true"></div>
+</div>
+<script>
+(() => {
+  const root=document.getElementById('lk-seal-max')
+  const svg=root.querySelector('svg')
+  const buttons=Array.from(root.querySelectorAll('button[data-scene]'))
+  const hint=root.querySelector('[data-hint]')
+  const descriptions={
+    first:'The lifter has written the return. It still has to explore the right path.',
+    new:'The right path jumps to the same exit. The return instruction stays exactly as it was.',
+    early:'If we had sealed the exit after the first path, the builder would reject this new jump.'
+  }
+  const valid=s=>Object.hasOwn(descriptions,s)
+  let scene='first',width=0
+  const ink=k=>'var(--'+k+')'
+  const tint=(k,n)=>'color-mix(in srgb,'+ink(k)+' '+n+'%,var(--paper))'
+  function node(tag,attrs) {
+    const obj=document.createElementNS('http://www.w3.org/2000/svg',tag)
+    for (const [k,v] of Object.entries(attrs)) obj.setAttribute(k,String(v))
+    svg.appendChild(obj)
+    return obj
+  }
+  function label(x,y,t,k='ink',size=14,weight=400,code=false,align='middle') {
+    node('text',{x,y:y+size*.34,'text-anchor':align,fill:ink(k),'font-size':size,
+      'font-weight':weight,class:code?'code':''}).textContent=t
+  }
+  function line(d,k,sw=1.5,opts={}) {
+    node('path',{d,fill:'none',stroke:ink(k),'stroke-width':sw,...opts})
+  }
+  function rectangle(x,y,w,h,stroke,fill,sw=1,dash='none') {
+    node('rect',{x,y,width:w,height:h,rx:11,stroke:ink(stroke),fill,
+      'stroke-width':sw,'stroke-dasharray':dash})
+  }
+  function arrow(x,y,k,sw) {
+    line('M'+(x-5)+' '+(y-6)+' l5 6 5 -6',k,sw)
+  }
+  function draw(animate=false){
+    width=Math.floor(root.getBoundingClientRect().width)
+    if(width<1) return
+    const c=width/2,compact=width<430
+    const first=scene==='first',stopped=scene==='early'
+    const offset=Math.min(width*.255,166)
+    const armWidth=Math.min(196,width*.455)
+    const endWidth=Math.min(420,width-8),left=c-endWidth/2,right=c+endWidth/2
+    const inputOffset=Math.min(endWidth*.288,109)
+    for(const button of buttons){
+      const active=button.dataset.scene===scene
+      button.classList.toggle('btn-primary',active)
+      button.setAttribute('aria-pressed',String(active))
+    }
+    svg.replaceChildren()
+    svg.setAttribute('height',351)
+    svg.setAttribute('viewBox','0 0 '+width+' 351')
+    svg.setAttribute('aria-label','If a is larger, the left block sets x to a and jumps to return x. '+
+      (first?'The other block is unexplored.':stopped?'The right block sets x to b, but its jump is refused because the exit was sealed.':
+      'The right block sets x to b and jumps to the same return.'))
+    rectangle(c-73,19,146,40,'wire',tint('ink',3))
+    label(c,39,'a > b ?', 'ink',15,500,true)
+    for(const side of [-1,1]){
+      const rightArm=side>0,x=c+side*offset,from=c+side*36
+      const pending=rightArm&&first
+      const color=rightArm?(pending?'wire':'second'):'first'
+      const textColor=pending?'soft':color+'-text'
+      line('M'+from+' 68 C'+from+' 83 '+x+' 78 '+x+' 105',color,1.7)
+      arrow(x,105,color,1.7)
+      label(x+side*(compact?17:24),79,rightArm?'No':'Yes','soft',12)
+      rectangle(x-armWidth/2,115,armWidth,66,color,pending?ink('paper'):tint(color,7),1.2,pending?'5 4':'none')
+      label(x,134,rightArm?'Right block':'Left block',textColor,13,500)
+      label(x,159,pending?'Unexplored':rightArm?'x = b':'x = a',pending?'soft':'ink',pending?13:16,500,!pending)
+      const to=c+side*inputOffset
+      if(pending){
+        label(x,214,'?', 'soft',20,500)
+        continue
+      }
+      const rejected=stopped&&rightArm
+      const edge=rejected?'stop':color
+      const end=rejected?224:239
+      const d='M'+x+' 190 C'+x+' 210 '+to+' 210 '+to+' '+end
+      line(d,edge,2.1,animate&&rightArm?{class:'max-new',pathLength:1,'stroke-dasharray':'1 1'}:{})
+      if(rejected) {
+        line('M'+(to-5)+' 228 l10 10 M'+(to+5)+' 228 l-10 10','stop',2.4)
+      } else arrow(to,end,edge,2.1)
+      const padding=compact?11:15
+      label(to-side*padding,218,rejected?'Rejected':rightArm?'New jump':'Jump',edge+'-text',
+        compact?12:13,500,false,rightArm?'end':'start')
+    }
+    rectangle(left,249,endWidth,87,stopped?'stop':'wire',ink('paper'),1.2)
+    label(left+16,273,'Exit block','soft',13,500,false,'start')
+    label(right-16,273,'return x','ink',16,500,true,'end')
+    line('M'+(left+1)+' 294 H'+(right-1),'thin',1)
+    label(c,314,stopped?'Sealed · no new jumps':first?'Open · 1 incoming jump':'Open · 2 incoming jumps',
+          stopped?'stop-text':'ink',compact?13:14,500)
+    hint.textContent=descriptions[scene]
+  }
+  for(const button of buttons)button.addEventListener('click',()=>{
+    const key=button.dataset.scene
+    if(!valid(key)||key===scene)return
+    scene=key
+    draw(true)
+  })
+  draw()
+  new ResizeObserver(()=>{
+    if(Math.floor(root.getBoundingClientRect().width)!==width)draw()
+  }).observe(root)
+})()
+</script>
+<p><code>ret</code> ends the instruction stream. <code>seal</code> closes the incoming edges. Each path supplies its own value for <code>x</code> through a PHI in the exit block.</p>
+<p>In the proposed API, <code>function.finish()</code> closes the remaining predecessor lists and rejects missing inputs. Seal earlier only when you already know the predecessors.</p>
+</main>
+</body>
+</html>

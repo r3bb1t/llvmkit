@@ -1,0 +1,15 @@
+error[E0507]: cannot move out of `*h` which is behind a mutable reference
+   --> target/stable/fixtures/borrowed_map_move_reject.rs:13:43
+    |
+ 13 |     let h=map.get_mut(&0).unwrap();let _h=h.ret(&mut f,1)?;
+    |                                           ^ ------------- `*h` moved due to this method call
+    |                                           |
+    |                                           move occurs because `*h` has type `block_probe::BasicBlock<'_>`, which does not implement the `Copy` trait
+    |
+note: `block_probe::BasicBlock::<'f, P>::ret` takes ownership of the receiver `self`, which moves `*h`
+   --> src/single_block.rs:160:16
+    |
+140 | impl<'f, P: Parameters> BasicBlock<'f, P> {
+...
+160 |     pub fn ret(self, f: &mut Function<'f>, value: i64) -> Result<BasicBlock<'f, P, Terminated>> {
+    |                ^^^^

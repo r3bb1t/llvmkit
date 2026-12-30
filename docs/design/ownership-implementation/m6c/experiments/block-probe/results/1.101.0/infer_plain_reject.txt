@@ -1,0 +1,23 @@
+error[E0277]: expected an open destination in this function
+   --> target/stable/fixtures/infer_plain_reject.rs:13:59
+    |
+ 13 |     let plain=f.append_block::<(i64,)>()?;entry.br(&mut f,&plain)?;
+    |                                                 --        ^^^^^^ the trait `Destination<'_>` is not implemented for `&block_probe::BasicBlock<'_, (i64,)>`
+    |                                                 |
+    |                                                 required by a bound introduced by this call
+    |
+    = note: pass &block for a plain target or block.incoming(values) for a target with PHIs
+help: the trait `Destination<'_>` is not implemented for `&BasicBlock<'_, (i64,), Unterminated>`
+      but it is implemented for `&BasicBlock<'_, (), _>`
+   --> src/single_block.rs:58:1
+    |
+ 58 | impl<'f, S> Destination<'f> for &BasicBlock<'f, (), S> {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for that trait implementation, expected `()`, found `(i64,)`
+note: required by a bound in `BlockBuilder::<'f>::br`
+   --> src/lib.rs:511:18
+    |
+499 | impl<'f> BlockBuilder<'f> {
+...
+511 |     pub fn br<D: Destination<'f>>(self, f: &mut Function<'f>, target: D) -> Result<()> {
+    |                  ^^^^^^^^^^^^^^^ required by this bound in `BlockBuilder::<'f>::br`

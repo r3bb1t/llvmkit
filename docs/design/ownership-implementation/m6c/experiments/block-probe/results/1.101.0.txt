@@ -1,0 +1,129 @@
+rustc 1.101.0 (4fe83d837 2026-12-22)
+PASS inferred plain blocks, ordinary and scoped helper, retained add IDs
+Bytes on this target | BasicBlock 8, terminated 8, ThisBlock 0
+PASS single block, typed self-edges, both creation styles, late PHI, recoverable conflict, split maps
+Bytes on this target | BlockId 8, BlockLabel 8, BlockBuilder 8, SwitchInst 8, SwitchId 8
+PASS 0 runtime loop iterations, interleaved switches, typed targets, direct and scoped calls
+PASS 1 runtime loop iterations, interleaved switches, typed targets, direct and scoped calls
+PASS 37 runtime loop iterations, interleaved switches, typed targets, direct and scoped calls
+PASS 1000 runtime loop iterations, interleaved switches, typed targets, direct and scoped calls
+PASS 11 runtime loop iterations, interleaved switches, typed targets, direct and scoped calls
+PASS late PHI, parallel edges, rejected premature seal, repair, new case and successful seal
+PASS forgotten switch and body blocked completion, unsealed block detected and repaired
+PASS wrong_key_width E0277
+PASS argument_as_key E0277
+PASS float_key E0277
+PASS wrong_constant_width E0277
+PASS wrong_phi_type E0277
+PASS missing_argument E0277
+PASS extra_argument E0277
+PASS wrong_order E0277
+PASS nonempty_to_plain E0277
+PASS label_as_target E0277
+PASS bare_block_with_phi E0277
+PASS bare_default_with_phi E0277
+PASS bare_branch_with_phi E0277
+PASS bare_after_phi E0277
+PASS bare_after_seal E0382
+PASS scoped_bare E0277
+PASS id_as_authority E0599
+PASS clone_target E0599
+PASS clone_switch E0599
+PASS clone_body E0599
+PASS double_ret E0382
+PASS reuse_switch_source E0382
+PASS return_width E0308
+PASS second_switch E0382
+PASS after_finish E0382
+PASS id_after_finish E0599
+PASS after_seal E0382
+PASS double_seal E0382
+PASS stale_target E0505
+PASS stale_in_map E0505
+PASS old_shape E0505
+PASS late_phi_type E0277
+PASS new_shape E0277
+PASS untyped_phi E0277
+PASS non_integer_signature E0277
+PASS br_after_seal E0382
+PASS saved_switch_map E0382
+PASS guard_reuse E0382
+PASS foreign_argument E0716
+PASS foreign_destination E0716
+PASS foreign_loan E0716
+PASS foreign_return E0716
+PASS foreign_id E0716
+PASS foreign_selector E0716
+PASS foreign_predecessor E0716
+PASS cross_function_map E0716
+PASS two_loans E0502
+PASS finish_while_borrowed E0505
+PASS scope_escape lifetime may not live long enough
+PASS scoped_width E0277
+PASS scoped_nonconstant E0277
+PASS scope_after_finish E0382
+PASS owner_escape lifetime may not live long enough
+PASS swap_live_target E0502
+PASS scoped_seal E0505
+PASS wrong_signature_in_map E0308
+PASS reopen_through_observation E0599
+PASS untrusted_constant E0277
+PASS move_borrow E0382
+PASS move_borrow_phi E0382
+PASS wrong_condition E0308
+PASS wrong_self_width E0277
+PASS missing_self_phi E0277
+PASS extra_self_phi E0277
+PASS wrong_other_phi E0277
+PASS unconditional_loop E0382
+PASS switch_self_default E0382
+PASS self_default_missing E0277
+PASS no_relative_case E0277
+PASS no_relative_entry E0277
+PASS no_relative_after_seal E0277
+PASS no_relative_after_split E0277
+PASS no_relative_after_split_seal E0277
+PASS no_reseal E0599
+PASS no_double_ret E0599
+PASS no_double_branch E0599
+PASS no_split_after_ret E0599
+PASS no_split_after_switch E0599
+PASS no_split_twice E0382
+PASS no_double_switch E0599
+PASS no_target_after_seal E0277
+PASS no_target_after_both E0277
+PASS no_saved_before_move E0505
+PASS no_stale_before_seal E0505
+PASS late_no_reopen E0599
+PASS late_no_old_shape E0277
+PASS late_no_old_borrow E0505
+PASS late_no_bypass E0599
+PASS single_clone E0599
+PASS borrowed_map_move E0507
+PASS uniform_map E0308
+PASS single_plain_switch E0277
+PASS single_nonconstant E0277
+PASS single_scoped E0277
+PASS single_scoped_escape lifetime may not live long enough
+PASS foreign_self_phi E0716
+PASS foreign_other_target E0716
+PASS foreign_condition E0716
+PASS foreign_graph E0716
+PASS sealed_target_trait E0277
+PASS builder_after_ret E0599
+PASS builder_after_switch E0599
+PASS builder_after_cond E0599
+PASS builder_after_split E0382
+PASS builder_after_seal E0308
+PASS scoped_after_ret E0599
+PASS scope_writer_escape lifetime may not live long enough
+PASS writer_ends E0505
+PASS writer_graph_loan E0502
+PASS borrowed_writer_ret E0599
+PASS foreign_writer_argument E0716
+PASS foreign_observation E0716
+PASS infer_plain E0277
+PASS stale_split_reference E0505
+PASS 58 adapted split controls and 56 additional single-block controls
+PASS case and PHI diagnostics identify the expected type without confusing the two
+COUNTEREXAMPLE copied destination admitted a case after seal in the weak model

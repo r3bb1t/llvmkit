@@ -1,0 +1,15 @@
+error[E0599]: no method named `builder` found for struct `block_probe::BasicBlock<'_, (), Terminated>` in the current scope
+  --> target/stable/fixtures/builder_after_ret_reject.rs:13:19
+   |
+13 |     let _x=header.builder(&mut f).int_add(wide,3_i64)?;
+   |                   ^^^^^^^ method not found in `block_probe::BasicBlock<'_, (), Terminated>`
+   |
+note: there's an earlier shadowed binding `header` of type `block_probe::BasicBlock<'_>` that has method `builder` available
+  --> target/stable/fixtures/builder_after_ret_reject.rs:9:9
+   |
+ 9 |     let header=f.append_block::<()>()?;
+   |         ^^^^^^ `header` of type `block_probe::BasicBlock<'_>` that has method `builder` defined earlier here
+...
+12 | let header=header.ret(&mut f,1)?;
+   |     ------ earlier `header` shadowed here with type `block_probe::BasicBlock<'_, (), Terminated>`
+   = note: the method was found for `block_probe::BasicBlock<'f, P>`

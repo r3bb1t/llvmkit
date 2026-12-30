@@ -1,0 +1,26 @@
+error[E0277]: expected an open destination in this function
+   --> target/1.96.0/fixtures/no_relative_case_reject.rs:13:30
+    |
+ 13 |     sw.add_case(&mut f,1_i32,ThisBlock)?;
+    |        --------              ^^^^^^^^^ the trait `Destination<'_>` is not implemented for `block_probe::ThisBlock`
+    |        |
+    |        required by a bound introduced by this call
+    |
+    = note: pass &block for a plain target or block.incoming(values) for a target with PHIs
+help: the following other types implement trait `Destination<'f>`
+   --> src/lib.rs:199:1
+    |
+199 | impl<'f> Destination<'f> for &BlockLabel<'f> {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&BlockLabel<'f>`
+200 | impl<'f> Destination<'f> for Incoming<'_, 'f> {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `block_probe::Incoming<'_, 'f>`
+    |
+   ::: src/single_block.rs:58:1
+    |
+ 58 | impl<'f, S> Destination<'f> for &BasicBlock<'f, (), S> {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&block_probe::BasicBlock<'f, (), S>`
+note: required by a bound in `SwitchInst::<'f, W>::add_case`
+   --> src/lib.rs:569:41
+    |
+569 |     pub fn add_case<K: CaseValue<W>, D: Destination<'f>>(
+    |                                         ^^^^^^^^^^^^^^^ required by this bound in `SwitchInst::<'f, W>::add_case`

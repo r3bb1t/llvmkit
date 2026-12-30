@@ -1,0 +1,12 @@
+error[E0505]: cannot move out of `header` because it is borrowed
+  --> target/1.96.0/fixtures/stale_split_reference_reject.rs:13:21
+   |
+ 9 |     let header=f.append_block::<()>()?;
+   |         ------ binding `header` declared here
+...
+12 | let to=&header;
+   |        ------- borrow of `header` occurs here
+13 |     let (dest,body)=header.split();entry.br(&mut f,to)?;
+   |                     ^^^^^^                         -- borrow later used here
+   |                     |
+   |                     move out of `header` occurs here

@@ -1,0 +1,19 @@
+error[E0308]: mismatched types
+  --> target/stable/fixtures/uniform_map_reject.rs:13:51
+   |
+13 |     let header=header.ret(&mut f,1)?;map.insert(1,header);
+   |                                          ------   ^^^^^^ expected `BasicBlock<'_>`, found `BasicBlock<'_, (), Terminated>`
+   |                                          |
+   |                                          arguments to this method are incorrect
+   |
+   = note: expected struct `BasicBlock<'_, _, Unterminated>`
+              found struct `BasicBlock<'_, _, Terminated>`
+help: the return type of this call is `block_probe::BasicBlock<'_, (), Terminated>` due to the type of the argument passed
+  --> target/stable/fixtures/uniform_map_reject.rs:13:38
+   |
+13 |     let header=header.ret(&mut f,1)?;map.insert(1,header);
+   |                                      ^^^^^^^^^^^^^------^
+   |                                                   |
+   |                                                   this argument influences the return type of `insert`
+note: method defined here
+  --> /rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/std/src/collections/hash/map.rs:889:0

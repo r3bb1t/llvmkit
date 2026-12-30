@@ -1,0 +1,17 @@
+error[E0382]: borrow of moved value: `header`
+   --> target/1.96.0/fixtures/move_borrow_reject.rs:13:42
+    |
+  9 |     let header=f.append_block::<()>()?;
+    |         ------ move occurs because `header` has type `block_probe::BasicBlock<'_>`, which does not implement the `Copy` trait
+...
+ 13 |     let _done=header.cond_br(&mut f,test,&header,&exit).map_err(|e|e.reason)?;
+    |                      --------------------^^^^^^^-------
+    |                      |                   |
+    |                      |                   value borrowed here after move
+    |                      `header` moved due to this method call
+    |
+note: `block_probe::BasicBlock::<'f, P>::cond_br` takes ownership of the receiver `self`, which moves `header`
+   --> src/single_block.rs:182:9
+    |
+182 |         self,
+    |         ^^^^

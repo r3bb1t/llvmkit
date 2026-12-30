@@ -1,0 +1,28 @@
+error[E0277]: expected an open destination in this function
+   --> target/stable/fixtures/no_relative_after_seal_reject.rs:13:42
+    |
+ 13 |     let _done=header.cond_br(&mut f,test,ThisBlock,&exit).map_err(|e|e.reason)?;
+    |                      -------             ^^^^^^^^^ the trait `Destination<'_>` is not implemented for `block_probe::ThisBlock`
+    |                      |
+    |                      required by a bound introduced by this call
+    |
+    = note: pass &block for a plain target or block.incoming(values) for a target with PHIs
+help: the following other types implement trait `Destination<'f>`
+   --> src/lib.rs:199:1
+    |
+199 | impl<'f> Destination<'f> for &BlockLabel<'f> {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&BlockLabel<'f>`
+200 | impl<'f> Destination<'f> for Incoming<'_, 'f> {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `block_probe::Incoming<'_, 'f>`
+    |
+   ::: src/single_block.rs:58:1
+    |
+ 58 | impl<'f, S> Destination<'f> for &BasicBlock<'f, (), S> {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&block_probe::BasicBlock<'f, (), S>`
+note: required by a bound in `block_probe::single_block::<impl BlockBuilder<'f>>::cond_br`
+   --> src/single_block.rs:124:23
+    |
+122 | impl<'f> BlockBuilder<'f> {
+123 |     /// A split body or sealed block cannot use a relative target.
+124 |     pub fn cond_br<Y: Destination<'f>, N: Destination<'f>>(
+    |                       ^^^^^^^^^^^^^^^ required by this bound in `block_probe::single_block::<impl BlockBuilder<'f>>::cond_br`

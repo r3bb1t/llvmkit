@@ -1,0 +1,28 @@
+let header: BasicBlock<'_>
+let header: BasicBlock<'_, (), Terminated>
+block_probe::single_block
+pub struct ThisBlock
+A relative branch operand. It has no stored identity, so it cannot name a different block or extend a sealed predecessor list.
+block_probe::single_block::BasicBlock
+impl<'f, P> BasicBlock<'f, P, Unterminated>
+pub fn cond_br<Y, N>(
+    self,
+    f: &mut Function<'f>,
+    condition: Condition<'f>,
+    yes: Y,
+    no: N
+) -> std::result::Result<BasicBlock<'f, P, Terminated>, Rejected<Self>>
+where
+    Y: BranchTarget<'f, P>,
+    N: BranchTarget<'f, P>,
+    // Bounds from impl:
+    P: Parameters,
+P = (), Y = ThisBlock, N = &BasicBlock<'_>
+Use ThisBlock for a self-branch or pass another block by reference.
+let header_id: BlockId<'_>
+let header: BasicBlock<'f, (i64,)>
+let header: BasicBlock<'f, (i64,), Terminated>
+let header: BasicBlock<'_, (i64,), Terminated>
+let first: IntValueId<'_, i64>
+let second: IntValueId<'_, i64>
+let exit: BlockBuilder<'_>

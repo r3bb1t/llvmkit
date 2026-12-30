@@ -1,0 +1,11 @@
+error[E0277]: expected an open destination or ThisBlock with the source block's PHI values
+   --> target/1.96.0/fixtures/wrong_self_width_reject.rs:13:40
+    |
+ 13 |     let _done=join.cond_br(&mut f,test,ThisBlock.incoming((selector,)),&exit).map_err(|e|e.reason)?;
+    |                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `BranchTarget<'_, (i64,)>` is not implemented for `block_probe::single_block::ThisBlockWith<(IntValue<'_, i32>,)>`
+    |
+note: required by a bound in `block_probe::BasicBlock::<'f, P>::cond_br`
+   --> src/single_block.rs:181:23
+    |
+181 |     pub fn cond_br<Y: BranchTarget<'f, P>, N: BranchTarget<'f, P>>(
+    |                       ^^^^^^^^^^^^^^^^^^^ required by this bound in `BasicBlock::<'f, P>::cond_br`

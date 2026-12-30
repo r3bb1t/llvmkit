@@ -18,10 +18,12 @@ to use the same helper. Existing signatures carry no compatibility weight.
 
 | Topic | Working direction |
 | --- | --- |
-| Graph access | Prefer exclusive ownership with short shared observations. Keep exact typed IDs across loans. Reacquire current operands, layout and use lists when needed. |
+| Graph access | Prefer exclusive ownership. Keep observations short while editing. An immutable source can stay borrowed while a separate destination is built. Keep exact typed IDs across loans. |
 | Construction | Separate append-only authority from general editing. Bind a writer to an open block. Give it a fixed insertion point that advances through its own emissions. |
 | Termination | Consume the unique open builder on success. A copyable label identifies a destination and cannot reopen it. The function signature determines the return type. |
 | Control flow | Support typed block parameters when the shape is known. Allow discovery of blocks and incoming edges at runtime. Closing the outgoing instruction stream and sealing incoming edges are independent events. |
+| Completion | [Finish the function](#finishing-a-function) to close remaining predecessor lists. Seal an individual block early when its predecessors are known. Reject incomplete construction. |
+| Analysis | [Read the optimized source](#read-only-analysis-and-reconstruction) and accumulate or return application-defined facts. Reconstruct in an independently owned module. |
 | Results | Return the typed value actually produced. Folding can produce a constant or reuse a definition. Callers needing an instruction can inspect the graph. |
 | Publication | Share authoritative storage, operand registration, folding and immediate publication. Prepare fallible work before committing. Retain the M5 interruption guards while recovery remains necessary. |
 | Admission | Preserve evidence that survives a loan. Report only unresolved conditions, including resource failures. Never silently narrow, replace or reinterpret an operand. |
@@ -87,7 +89,7 @@ calls, including dynamic equality learned from imported IR. See the
 [classification record](../../classified-instruction-operands.md) and
 [schema experiment](schema-variance.md).
 
-## Open question about incoming values
+## Incoming values and the lifetime of a PHI
 
 ```text
          entry
@@ -151,12 +153,97 @@ can be concrete integer constants. A nonconstant integer of the same
 width is unsuitable as a case number. A plain destination can be passed
 as `&block`. A parameterized one takes `block.incoming(values)`.
 
-The [compiled example](experiments/switch-probe/examples/switch.rs) keeps
-the destination and body separate. The provisional preference is to start
-with a single `BasicBlock` and allow explicit splitting when needed. The
-single-object design still needs compiler evidence for self-branches,
-retained destinations, worklists and consuming transitions. The split
-experiment alone does not settle those questions.
+The [switch example](experiments/switch-probe/examples/switch.rs) keeps
+the destination and body separate. The [block experiment](experiments/block-probe/README.md)
+starts with a single `BasicBlock`. In its [loop](experiments/block-probe/examples/loop.rs),
+`ThisBlock` targets the source of a consuming branch without borrowing the
+block being moved. A terminated block can still receive incoming edges.
+When a worklist needs a uniform map, `split()` separates a stable destination
+from the unique authority to finish the body. These spellings are provisional.
+
+## Finishing a function
+
+The [interactive example](experiments/when-to-seal-a-block.html) follows
+construction of `max(a, b)`. Open a local copy in a browser. The left path
+passes `a` into an exit block. Its body already returns the PHI result when
+the right path arrives with `b`.
+
+| Action | Agreed construction contract |
+| --- | --- |
+| `exit.ret(x)` | Consume the authority to append instructions. Further branches may still target the exit if its predecessor list is open. |
+| `exit.seal()` | Explicitly close the exit to new incoming edges. Check outstanding incoming values. A body that was still open can continue emitting instructions. |
+| `function.finish()` | Consume construction authority on success. Close the remaining predecessor lists without requiring a separate call for each block. Reject unfinished bodies, unfinished switches and missing PHI inputs. |
+
+Use the same completion rules for ordinary construction and scoped helpers.
+A successful return ends one instruction stream. It cannot establish that
+the caller has discovered the last predecessor. A dropped builder cannot
+stand in for a terminator. Completion must account for obligations left
+behind by abandoned handles, without inventing branches or incoming values.
+
+**Evidence boundary.** The archived [probe](experiments/block-probe/src/lib.rs)
+predates this decision. Its `Function::finish` returns `UnsealedBlock` for
+an open predecessor list. The agreed finalization rule still needs separate
+evidence, including a late PHI with an omitted input. The wider question
+about verification in [D8](doctrine-drafts.md#related-question-for-d8)
+remains open.
+
+## Read-only analysis and reconstruction
+
+The application can optimize a module containing code lifted from multiple
+entry points, read it across analyses and construct a fresh output module.
+The source can remain available throughout reconstruction.
+
+```text
+   start    export A    export B
+      └─────────┼──────────┘
+                ▼
+        lift and optimize
+                ▼
+         immutable source ──────────┐
+                ▼                   │
+             analyses               │
+                ▼                   ▼
+         application facts ──► reconstruction ──► new module
+```
+
+For example, one export writes a location and another reads it. Together
+they suggest shared storage. An application can record a candidate global
+and investigate aliases, external observers and access semantics before
+eliminating memory operations. Seeing the known entry points alone cannot
+prove that a store is dead.
+
+In this Rust sketch the application defines the helpers and their results.
+Read-only access constrains mutation of the source IR. An ordinary helper
+or a scoped inspection can mutate a caller-owned accumulator, return a
+domain-specific result, or do both.
+
+```rust
+let optimized = optimize(lifted)?;
+let mut knowledge = Knowledge::default();
+discover_globals(&optimized, &mut knowledge)?;
+let signatures = infer_signatures(&optimized, &knowledge)?;
+reconstruct(&optimized, &knowledge, &signatures, &mut output)?;
+```
+
+The scoped form should let the same helper consume a borrowed source view
+and return owned findings. A borrow tied to a temporary inspection must
+stay within that loan. Classifying an instruction can help an analysis,
+but the application chooses what it remembers. A finding can outlive a
+loan without remaining true after an incompatible edit.
+
+The function being built has a definite signature even while the original
+program's calling convention is unknown. A lifter may choose CPU state as
+input and return the value of RAX or a new CPU state. Each return must
+match that choice. A recovered signature belongs to a new function with
+its own identity. Rewriting callers or retiring the original requires
+an explicit edit. CPU state, addresses and recovery policy stay in the
+application.
+
+Source and destination values obey D7 even when the Rust brand types
+coincide. Rebuild definitions in the destination and map the identities
+explicitly. Independent module ownership suffices for this workflow.
+Shared type storage, partitioning access inside one module and analysis
+cache policy remain separate questions.
 
 ## Evidence and limits
 
@@ -172,6 +259,7 @@ or a mandatory guard in the library remains undecided.
 | [Position](experiments/position-probe/README.md) | An exclusive loan of the whole function can tie an operand to one append point. | [Independent sub-borrows](experiments/position-probe/weak.rs) can unify and admit a sibling operand. Invariance alone cannot establish freshness. |
 | [Operand](experiments/operand-probe/README.md) | Inferred result types preserve constant, function-wide or writer-local evidence. | A mixed collection of IDs loses position evidence. Rust also controls how lifetime failures are reported. |
 | [Switch](experiments/switch-probe/README.md) | A switch and its targets can outlive a writer. Borrowing a destination through attachment prevents stale use after sealing. | Duplicate runtime cases and late missing inputs still require checks. A [copied destination](experiments/switch-probe/weak.rs) alone can authorize a stale edge in the weaker model. |
+| [Block](experiments/block-probe/README.md) | A block can remain a destination after its body ends. A self-edge can use the current source. | A map holding a single Rust type cannot mix open and terminated blocks directly. The probe requires explicit sealing. |
 
 To reproduce the captured results from this directory, use Python 3,
 rustup and the corresponding toolchains. The locked dependency must be
@@ -182,6 +270,7 @@ cached or available from the registry.
 (cd experiments/position-probe && python3 check.py 1.96.0 && python3 check.py 1.101.0)
 (cd experiments/operand-probe && python3 check.py 1.96.0 && python3 check.py 1.101.0)
 (cd experiments/switch-probe && python3 check.py 1.96.0 && python3 check.py 1.101.0)
+(cd experiments/block-probe && python3 check.py 1.96.0 && python3 check.py 1.101.0)
 ```
 
 The [earlier clean-build evidence](experiments/README.md) separately covers

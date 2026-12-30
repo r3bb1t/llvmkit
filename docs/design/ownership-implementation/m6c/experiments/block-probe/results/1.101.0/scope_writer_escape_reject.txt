@@ -1,0 +1,20 @@
+error: lifetime may not live long enough
+  --> target/stable/fixtures/scope_writer_escape_reject.rs:13:42
+   |
+13 |     let _x=header.with_builder(&mut f,|w|w);
+   |                                        --^ returning this value requires that `'1` must outlive `'2`
+   |                                        ||
+   |                                        |return type of closure is `&'2 mut IrBuilder<'_, '_>`
+   |                                        has type `&'1 mut IrBuilder<'_, '_>`
+error: lifetime may not live long enough
+  --> target/stable/fixtures/scope_writer_escape_reject.rs:13:42
+   |
+13 |     let _x=header.with_builder(&mut f,|w|w);
+   |                                        --^ returning this value requires that `'3` must outlive `'4`
+   |                                        ||
+   |                                        |return type of closure is `&mut IrBuilder<'4, '_>`
+   |                                        has type `&mut IrBuilder<'3, '_>`
+   |
+   = note: requirement occurs because of a mutable reference to `IrBuilder<'_, '_>`
+   = note: mutable references are invariant over their type parameter
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance

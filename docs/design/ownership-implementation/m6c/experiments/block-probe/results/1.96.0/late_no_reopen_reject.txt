@@ -1,0 +1,15 @@
+error[E0599]: no method named `ret` found for struct `block_probe::BasicBlock<'_, (i64,), Terminated>` in the current scope
+  --> target/1.96.0/fixtures/late_no_reopen_reject.rs:13:23
+   |
+13 |     let header=header.ret(&mut f,1)?;
+   |                       ^^^ method not found in `block_probe::BasicBlock<'_, (i64,), Terminated>`
+   |
+note: there's an earlier shadowed binding `header` of type `block_probe::BasicBlock<'_>` that has method `ret` available
+  --> target/1.96.0/fixtures/late_no_reopen_reject.rs:9:9
+   |
+ 9 |     let header=f.append_block::<()>()?;
+   |         ^^^^^^ `header` of type `block_probe::BasicBlock<'_>` that has method `ret` defined earlier here
+...
+12 | let header=header.ret(&mut f,1)?;let header=header.add_phi::<i64>(&mut f)?;
+   |                                      ------ earlier `header` shadowed here with type `block_probe::BasicBlock<'_, (i64,), Terminated>`
+   = note: the method was found for `block_probe::BasicBlock<'f, P>`
