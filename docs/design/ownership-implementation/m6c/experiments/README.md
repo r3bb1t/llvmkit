@@ -1,5 +1,9 @@
 # M6C Phase 1 compiler evidence
 
+**Follow-up.** The [linked schema runs](../decisions.md#linked-schema-observations)
+record later execution on both Rust toolchains. This document preserves
+the original metadata-only evidence below.
+
 The library was built from a clean Git export of
 [`ee05047b315a89e1fff16cbe98c0cae0296628b6`](https://github.com/r3bb1t/llvmkit/commit/ee05047b315a89e1fff16cbe98c0cae0296628b6).
 It used the x86-64 Linux Rust 1.96.0 compiler, Cargo 1.96.0, all features of

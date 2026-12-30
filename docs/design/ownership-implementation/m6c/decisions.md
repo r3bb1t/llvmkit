@@ -16,6 +16,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Same-brand writers](#same-brand-writers) | Keep owned state independent of loans. Use distinct proof identities for simultaneous owners, including when both use the same Rust brand. |
 | [Folding and defined behavior](#folding-and-defined-behavior) | Establish the operation's requirements before folding. A constant result does not certify the requested computation. |
 | [Publication and failure](#publication-and-failure) | Prepare one complete operation under exclusive access. Keep consumer code and destructors outside the irreversible writes. |
+| [Exact schema identity](#exact-schema-identity) | Require invariant proof carriers, sealed construction and typed field selection. Keep the LLVM type, name and memory access distinct. |
 
 ## Operand availability
 
@@ -525,3 +526,83 @@ exercises an interrupted insertion. LLVM's
 runs its callback after the default insertion. Preserve the stronger
 llvmkit requirement that all observable effects agree, including reverse
 uses and analysis invalidation.
+
+## Exact schema identity
+
+There is a concrete D13 failure in the current field projection.
+A downstream caller can change which Rust schema a witness denotes
+through subtyping. [Rust's TypeId documentation](https://doc.rust-lang.org/std/any/struct.TypeId.html#danger-of-improper-variance)
+explains how distinct `'static` types can have this relationship.
+
+```text
+proof of General { i32 } ── implicit retag ──► claims Specific { i64, i64 }
+                                                  │
+                                              read field 1
+                                                  │
+                                             current panic
+```
+
+**Design requirement.** Make the parameters carrying exact identity
+invariant throughout the proof chain, including nested fields and IDs.
+For example, use the equivalent of `PhantomData<fn(S) -> S>` where the
+exact schema matters. This requirement concerns proof identity. Ordinary
+observation lifetimes may still shorten when sound. Freshness, owner
+membership and liveness are separate requirements.
+
+* A downstream declaration or derive may describe its fields using a
+  closed set of layouts. The library owns proof construction. Include
+  the nominal tag, ordered fields, nested identities and packing in
+  the evidence. A caller-provided name, conversion or trait method
+  cannot establish a relationship with a physical body.
+* Distinguish declaring a fresh identified type, retrieving an established
+  one and binding an existing imported type. Reject an exact binding
+  conflict, including packing or an incompatible nested type. Use a
+  distinct structural operation for literal types. Printed names are
+  presentation or explicit lookup inputs. They cannot merge identities.
+* A static selector must carry the selected field type to emission.
+  Project from the admitted shape directly. Never use an assertion to
+  reconstruct that relationship from an arbitrary stored body. A
+  runtime field index still needs checked selection.
+* An opaque pointer retains address space. A typed access carries its
+  access type separately. It cannot certify the address is dereferenceable,
+  suitably aligned or within the lifetime of an allocation.
+
+[LLVM separates literal and identified structs](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L644-L656).
+[Clang carries extra information in Address](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/OpaquePointers.rst#L205-L218).
+[Mergen computes a byte address before choosing a load width](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/OperandUtils.ipp#L1459-L1488).
+A [reported LLVM migration problem](https://github.com/llvm/llvm-project/issues/148100)
+illustrates the ambiguity of recovering a pointee from a pointer alone.
+
+### Linked schema observations
+
+The [earlier evidence](experiments/README.md) was metadata-only.
+The [new script](experiments/schema-observation.py) builds the default
+library and runs the existing archived caller in a separate process.
+Run from the root of [e65cffdb](https://github.com/r3bb1t/llvmkit/commit/e65cffdb)
+with the new script, or at this docs-only checkpoint. The production
+crate sources are unchanged from the earlier `ee05047b` baseline.
+
+```sh
+python3 docs/design/ownership-implementation/m6c/experiments/schema-observation.py 1.96.0
+python3 docs/design/ownership-implementation/m6c/experiments/schema-observation.py stable
+```
+
+Both Rust 1.96.0 and 1.101.0 gave the following outcomes.
+
+| Fixture | Observation |
+| --- | --- |
+| [Single declaration](experiments/nominal.rs), no overlapping implementations, warnings denied | Retagging `StructOf`, `SchemaValue` and `LoweredField` compiled. This changes nominal identity only. |
+| Same source with the invariant control | Retagging `StaticAccessValue` failed with E0308. |
+| Archived declarations with different layouts | Default compilation warned about conflicting implementations. Denying warnings refused this fixture without its local lint allowance. |
+| [Archived caller](experiments/variance-runtime-main.rs) with the original fixture's `allow(coherence_leak_check)` | Linked successfully with warnings denied elsewhere. The process exited 101 at [read_field](../../../../crates/llvmkit-ir/src/ir_builder.rs#L5078) on the supposedly impossible field selection. |
+
+The physical mismatch is conditional on the distinct-layout declarations.
+The simpler nominal issue stands independently. rust-analyzer resolved
+the type returned by [the schema writer](../../../../crates/llvmkit-ir/src/module/identified_types.rs#L116)
+to [StructOf](../../../../crates/llvmkit-ir/src/struct_schema.rs#L615).
+Inspect the covariant markers in that definition,
+[SchemaValue](../../../../crates/llvmkit-ir/src/struct_schema.rs#L539)
+and [LoweredField](../../../../crates/llvmkit-ir/src/struct_schema.rs#L675).
+No fix is included. Require the nominal case to fail on the redesigned
+API regardless of the future status of the lint. Also retain legitimate
+same-schema controls. Do not rely on a compiler warning to enforce D13.
