@@ -10,6 +10,7 @@ describe possible interfaces. The production library has not adopted them.
 | --- | --- |
 | [Operand availability](#operand-availability) | Keep a block and its proven operands together across visits. Keep application state downstream. Reject the initial representation as a complete D13 solution. |
 | [Repeated destinations](#repeated-destinations) | Supply one exact value per source, destination and PHI. Keep every edge and every corresponding use. Admit a branch as a whole. |
+| [Function completion](#function-completion) | Check outstanding work through a shared borrow. On success consume the writer. On refusal return it unchanged. |
 
 ## Operand availability
 
@@ -110,3 +111,82 @@ equivalent named-block cases, parsing succeeded for each variant. Verification
 rejected the conflicting pair, accepted the repeated value and rejected
 the single occurrence. The source reference is LLVM 22.1.4. This tests LLVM
 semantics only. It does not demonstrate atomic publication in llvmkit.
+
+## Function completion
+
+Automatic closure can be an ownership transition. The final traversal
+need not seal blocks one by one.
+
+```text
+FunctionBuilder ── finish ──► completed function     no writer remains
+                        └──► reason + same builder   fix and retry
+```
+
+Check unfinished bodies and switches in creation order, then outstanding
+incoming values in source and successor order. Include the affected IDs
+in diagnostics. Keep explicit early sealing for a caller who wants to
+exclude later predecessors before `finish`. Auto-closing at success
+requires no change to earlier definitions. There is no public path from
+a completed function to this construction writer. A later editor must
+also reject old construction authority, even when the owner ID survives.
+
+The builder owns the record of outstanding work.
+[Safe Rust permits forgetting a handle](https://doc.rust-lang.org/std/mem/fn.forget.html).
+An abandoned body or switch remains incomplete. Returning the builder
+lets the caller retry if they still hold the required authority. It does
+not resurrect a lost one. Discarding an incomplete draft remains possible.
+A completed body with an open but satisfied incoming list needs no
+further action. Function completion alone cannot certify a whole module.
+
+### What the experiment established
+
+[The driver](experiments/switch-probe/examples/completion.rs) runs one
+helper with ordinary ownership and scoped creation. It ends the exit
+body before requesting a PHI, supplies a repeated incoming pair, fails
+completion on a missing input, then still adds a PHI to an earlier
+block. It supplies both outstanding inputs and completes without explicit
+seals. Failures compare all debug-visible graph fields before and after.
+Forgetting a body, a switch or a destination with a missing input still
+blocks completion. The [model](experiments/switch-probe/src/completion.rs)
+checks by shared reference and wraps the owned graph on success. A stale
+destination cannot obtain the mutable graph back through its shared view.
+See [commands](experiments/switch-probe/README.md#follow-up-on-completion)
+for the runs on Rust 1.96.0 and 1.101.0.
+
+This isolates one function under a fresh guard, integer arguments,
+constants and one late PHI per destination. It omits arbitrary edits,
+use lists, general SSA availability and module publication. A shared
+borrow by itself would be insufficient with mutable graph cells.
+[Current SSA completion](../../../../crates/llvmkit-ir/src/ssa_builder.rs#L1140)
+may complete individual blocks before the final filled-block check.
+The proposed construction boundary requires any such writes to be
+staged separately. [Cranelift exposes bulk sealing](https://docs.rs/cranelift-frontend/latest/cranelift_frontend/struct.FunctionBuilder.html#method.seal_all_blocks).
+[LLVM's tutorial](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/examples/Kaleidoscope/Chapter5/toy.cpp#L810-L830)
+verifies finished functions and discards failed construction.
+[Mergen extends a switch as targets are discovered](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/analysis/PathSolver.ipp#L478-L515).
+The application decides when it has finished discovering targets.
+
+### Zero predecessors
+
+Require exactly the inputs justified by the edges. A PHI with no
+predecessors has no missing input. The explicit empty form below parsed
+and passed LLVM 22.1.2 verification. Replacing the first return with
+`br label %dead` makes verification fail. An empty PHI in the entry
+block also passed verification. This observation concerns structural
+acceptance only. It grants no defined run-time result and supplies no
+default for a missing input.
+
+```llvm
+define i32 @z() {
+entry:
+  ret i32 1
+dead:
+  %z = phi i32
+  ret i32 %z
+}
+```
+
+Use the same parser and verifier commands as for repeated destinations.
+See [LLVM's actual first-pair test](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/AsmParser/LLParser.cpp#L8312-L8355).
+For a caller requiring at least one path, expose that as a stronger
+precondition. Do not silently add an incoming value.

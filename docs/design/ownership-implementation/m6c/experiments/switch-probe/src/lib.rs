@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 //! An isolated, append-only switch and predecessor model. No LLVM dependency.
+mod completion;
+pub use completion::Finished;
 use generativity::Id;
 pub use generativity::{Guard, make_guard};
 use std::marker::PhantomData;

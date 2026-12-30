@@ -355,12 +355,11 @@ the caller has discovered the last predecessor. A dropped builder cannot
 stand in for a terminator. Completion must account for obligations left
 behind by abandoned handles, without inventing branches or incoming values.
 
-**Evidence boundary.** The archived [probe](experiments/block-probe/src/lib.rs)
-predates this decision. Its `Function::finish` returns `UnsealedBlock` for
-an open predecessor list. The agreed finalization rule still needs separate
-evidence, including a late PHI with an omitted input. The wider question
-about verification in [D8](doctrine-drafts.md#related-question-for-d8)
-remains open.
+**Evidence boundary.** The earlier [probe](experiments/block-probe/src/lib.rs)
+requires explicit sealing. The [completion experiment](decisions.md#function-completion)
+exercises automatic closure, refusal and repair, including an omitted late
+input. The wider verification question in [D8](doctrine-drafts.md#related-question-for-d8)
+is separate.
 
 ## Read-only analysis and reconstruction
 

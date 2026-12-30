@@ -67,6 +67,21 @@ explicit obligation in the graph. A failed seal returns the open destination
 with the error. Supply the missing value and retry. The ordinary example
 also demonstrates sealing one target while the switch remains open to others.
 
+## Follow-up on completion
+
+The [alternative completion method](src/completion.rs) uses the same
+graph. The [new driver](examples/completion.rs) exercises the proposed
+`finish` rule under the name `complete` so the earlier explicit-seal
+experiment stays runnable. This is a comparison of contracts. Only the
+automatic rule is proposed. See the [decision and limits](../../decisions.md#function-completion).
+
+```sh
+cargo +1.96.0 run --locked --example completion
+cargo +1.96.0 test --locked --doc
+cargo +stable run --locked --example completion
+cargo +stable test --locked --doc
+```
+
 ## Evidence
 
 Run from the extracted directory with Python 3, rustup and the two compiler
