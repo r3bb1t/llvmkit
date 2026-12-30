@@ -14,6 +14,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Availability while adding paths](#availability-while-adding-paths) | Prove a value reaches its actual use through future appends. A current dominator tree alone is insufficient. |
 | [Module admission](#module-admission) | Expose ordinary modules only after verification. Keep construction, diagnostic input and arbitrary editing distinct. |
 | [Same-brand writers](#same-brand-writers) | Keep owned state independent of loans. Use distinct proof identities for simultaneous owners, including when both use the same Rust brand. |
+| [Folding and defined behavior](#folding-and-defined-behavior) | Establish the operation's requirements before folding. A constant result does not certify the requested computation. |
 
 ## Operand availability
 
@@ -352,3 +353,85 @@ to [`Module::dynamic`](../../../../crates/llvmkit-ir/src/module.rs#L6641).
 [LLVM's insertion-point API](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h)
 permits repositioning. Keep that power away from a helper entrusted
 with one append point.
+
+## Folding and defined behavior
+
+The distinction matters even with literals of identical static type.
+[This standalone caller](experiments/fold-preconditions.rs) built and
+verified a module using [7463c50b](https://github.com/r3bb1t/llvmkit/commit/7463c50b).
+The following are observed results.
+
+| Operation | Default folder | `NoFolder` | Both verify |
+| --- | --- | --- | --- |
+| `udiv i32 7, 0` | `ret i32 poison` | division then return | yes |
+| `udiv exact i32 7, 2` | `ret i32 3` | exact division then return | yes |
+
+LLVM 22.1.2 also verified both explicit instructions. That does not
+make them interchangeable for every purpose. Executing the first is
+immediate undefined behavior. The second produces poison. An optimizer
+can refine behavior. [LLVM's constant folder](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/ConstantFolder.h#L56-L66)
+can reach a [division by zero fold](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/ConstantFold.cpp#L726-L738)
+or a plain arithmetic fold. Compare
+[llvmkit's exact folder](../../../../crates/llvmkit-ir/src/ir_builder/constant_folder.rs#L832-L854)
+and the [LangRef rules](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L10614-L10681).
+This is a reason to separate proof of source semantics from a successful
+optimization, even if the arithmetic result is a concrete integer.
+
+```text
+typed inputs ──► operation requirements ──► folder ──► actual typed result
+                         │
+                         └── missing evidence stays explicit
+```
+
+* An ordinary wrapping add needs no divide-by-zero or overflow proof.
+  Preserve types through folding. Keep facts about the returned definition
+  distinct from facts about the operation requested. Never claim that an
+  instruction exists merely because an operation was requested.
+* For a defined scalar unsigned division, obtain a defined nonzero
+  divisor. To promise a defined result, also account for the numerator.
+  Signed division must exclude signed minimum divided by minus one.
+  `exact` requires a divisibility guarantee to exclude poison. For vector
+  operations establish the relevant conditions for every participating
+  lane. Keep these obligations local to their operations.
+* A conditional branch can establish nonzero on the appropriate successor
+  for **that exact stable value**. A freshly loaded value or a second
+  `freeze` of the same input cannot inherit that fact. An arbitrary
+  `undef`-dependent computation need not agree across uses. If the
+  application chooses to [freeze](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L13401-L13415),
+  reuse that result for both the test and the division. Freezing alone
+  cannot establish nonzero.
+* Keep faithful import and explicit instruction construction separate
+  from proof that executions are defined. A checked builder must never
+  fabricate a trap, fallback constant, `freeze`, branch or unchecked
+  assumption. Reject a known violated precondition before considering
+  the folder. For a runtime condition, a Rust `Result` at build time
+  cannot tell which way the generated program will branch.
+
+[Mergen's arithmetic translation](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/Semantics_Arithmetic.ipp#L1302-L1378)
+uses both direct constant arithmetic and IR folding. Handling source
+language errors or machine exceptions belongs in the application.
+[LLVM's UB manual](https://llvm.org/docs/UndefinedBehavior.html)
+describes the danger of moving a division above its guard.
+
+**For review under D10.** Prefer proof-requiring construction for the
+ordinary defined operation. Preserve an explicit way to represent LLVM
+instructions with unproved execution preconditions, including imported
+ones. The owner of that capability and its public spelling are open.
+Neither mode can infer a proof of whole-program behavior from verification.
+
+### Reproduce the folding comparison
+
+Run from the worktree root on Rust 1.96.0. The output is textual IR.
+
+```sh
+out=$(mktemp -d)
+cargo +1.96.0 build --locked -p llvmkit-ir --lib --message-format=json > "$out/build.jsonl"
+lib=$(python3 -c 'import json,sys
+print(next(r["filenames"][0] for r in map(json.loads, sys.stdin)
+           if r.get("target", {}).get("name") == "llvmkit_ir"))' < "$out/build.jsonl")
+rustc +1.96.0 --edition 2024 --extern llvmkit_ir="$lib" \
+    -L "dependency=$(dirname "$lib")/deps" \
+    docs/design/ownership-implementation/m6c/experiments/fold-preconditions.rs \
+    -o "$out/compare"
+"$out/compare"
+```
