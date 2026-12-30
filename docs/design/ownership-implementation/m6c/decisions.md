@@ -11,6 +11,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Operand availability](#operand-availability) | Keep a block and its proven operands together across visits. Keep application state downstream. Reject the initial representation as a complete D13 solution. |
 | [Repeated destinations](#repeated-destinations) | Supply one exact value per source, destination and PHI. Keep every edge and every corresponding use. Admit a branch as a whole. |
 | [Function completion](#function-completion) | Check outstanding work through a shared borrow. On success consume the writer. On refusal return it unchanged. |
+| [Availability while adding paths](#availability-while-adding-paths) | Prove a value reaches its actual use through future appends. A current dominator tree alone is insufficient. |
 
 ## Operand availability
 
@@ -190,3 +191,44 @@ Use the same parser and verifier commands as for repeated destinations.
 See [LLVM's actual first-pair test](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/AsmParser/LLParser.cpp#L8312-L8355).
 For a caller requiring at least one path, expose that as a stronger
 precondition. Do not silently add an incoming value.
+
+## Availability while adding paths
+
+For a late PHI input, ask whether the value is available on the
+**original incoming edge**. The position where a helper happens to be
+running is irrelevant. An ordinary instruction in the predecessor is
+available before its terminator. An `invoke` result is available on its
+normal edge, including as a PHI input, even if other paths into the
+normal block prevent its general use there.
+
+```text
+left defines x ──► middle ──► source ──► join receives x
+                     ▲
+other ─ ─ ─ ─ ─ ─ ─ ┘     a later branch can skip x
+```
+
+Keep a statically established relationship for a known source and its
+operands. A saved ID alone carries no such relationship. Where discovery
+requires a check, accept a durable use only if all allowed future paths
+preserve it. The [growth experiment](experiments/availability-under-growth/README.md)
+connects all still-extendible sources through one analysis node to all
+open targets. It catches the bypass above, yet allows an open intermediate
+block if all possible new paths still execute the definition. This is
+a sufficient test for ordinary definitions under the stated assumptions.
+It is a candidate algorithm, with no commitment to scanning on each use.
+
+If a proof is missing, keep the obligation in the draft, let the caller
+supply an explicit block parameter, or wait until the relevant edges are
+closed. Never register a speculative operand as established. A check
+valid only in the current graph can support observation under a shared
+loan. Even a currently unreachable block can acquire predecessors. Do
+not generalize the [current dominance query](../../../../crates/llvmkit-ir/src/dominators.rs#L446)
+into a persistent proof. [LLVM treats PHI inputs specially](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Dominators.cpp#L130-L179).
+[Sealed SSA construction](https://c9x.me/compile/bib/braun13cc.pdf)
+explains why incomplete predecessor sets matter.
+[Mergen gathers sources before creating loop PHIs](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/LifterClass_Concolic.hpp#L610-L656).
+Its choices about which state to merge or widen stay with the client.
+
+The open issue is the Rust representation of durable source evidence in
+a heterogeneous worklist. Do not assign a generic proof to edge-defined
+results without checking their LLVM-specific rules.
