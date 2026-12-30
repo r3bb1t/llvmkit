@@ -15,6 +15,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Module admission](#module-admission) | Expose ordinary modules only after verification. Keep construction, diagnostic input and arbitrary editing distinct. |
 | [Same-brand writers](#same-brand-writers) | Keep owned state independent of loans. Use distinct proof identities for simultaneous owners, including when both use the same Rust brand. |
 | [Folding and defined behavior](#folding-and-defined-behavior) | Establish the operation's requirements before folding. A constant result does not certify the requested computation. |
+| [Publication and failure](#publication-and-failure) | Prepare one complete operation under exclusive access. Keep consumer code and destructors outside the irreversible writes. |
 
 ## Operand availability
 
@@ -435,3 +436,92 @@ rustc +1.96.0 --edition 2024 --extern llvmkit_ir="$lib" \
     -o "$out/compare"
 "$out/compare"
 ```
+
+## Publication and failure
+
+The useful unit of preparation is an operation with known effects.
+One admission at the top of an arbitrary loop cannot predict its
+storage requirements. No public budget, pre-counting or suspended
+instruction stream is required.
+
+```text
+convert inputs → check facts → plan effects → reserve → publish → observe
+       consumer code allowed                │ library │ consumer code allowed
+```
+
+1. Resolve external inputs, including conversions and a custom folder,
+   without exposing partially changed state. Admit the actual result.
+   Materialize any owned input and finish running downstream destructors
+   that would otherwise fall inside publication. Keep the site fixed.
+2. Determine all affected entries and projected counts before making
+   semantic changes. Include new constants, names, use lists, successors,
+   layout, revision changes and duplicate occurrences where applicable.
+   If a component cannot be prepared without writes, account for it as
+   a separate explicit effect or retain recovery. A refusal must preserve
+   previously successful operations. A changed allocation capacity is
+   private and cannot be an observable graph change.
+3. A private, single-use prepared operation may commit directly **only**
+   once all remaining steps are total. Do not expose callbacks, allow a
+   foreign destructor, allocate unprepared storage or do fallible lookup
+   between the first and last dependent write. Dropping or forgetting a
+   prepared operation must never commit it. The public operation still
+   publishes immediately. A later callback failure leaves a completed
+   operation visible.
+4. Keep M5 interruption protection until a stronger replacement is
+   established at **every** writer. An unexpected interruption during
+   a write must keep the graph unavailable, including to a caller that
+   caught the unwind inside its own scoped callback. Do not turn this
+   recovery path into a normal admission check.
+
+### Consequence for Rust results
+
+```rust
+let field = record.field(RecordFields::OFFSET); // static selection
+let x = w.load(field)?;                        // actual emission
+let y = w.int_add(x, four)?;                   // storage can still refuse
+```
+
+These are sketches. A width error is absent from the last line when
+both operands are already proved compatible. The narrow error covers
+genuine publication failures. A direct return is appropriate for a
+total projection or operation with established resources. A known width
+does not by itself make an unbounded allocation or counter total.
+Ordinary and scoped callers share this rule.
+
+### Evidence and counterexample
+
+[The isolated model](experiments/publication.rs) appends an instruction,
+both occurrences of a repeated operand and a revision. The weak control
+calls a downstream destructor between writes. When it unwinds the graph
+has a use without its instruction. The prepared version preserves the
+earlier graph through conversion and destructor unwinds, a forgotten
+preparation and deliberate exhaustion of a tiny revision counter. An
+unwind after a successful operation preserves its writes. The driver
+checks the actual unwind payload. Run from the repository root.
+
+```sh
+out=$(mktemp -d)
+for c in 1.96.0 stable
+do
+    rustc +"$c" --edition 2024 -D warnings \
+        docs/design/ownership-implementation/m6c/experiments/publication.rs -o "$out/check"
+    "$out/check"
+done
+```
+
+Both Rust 1.96.0 and 1.101.0 passed against the design baseline
+[47af431e](https://github.com/r3bb1t/llvmkit/commit/47af431e).
+This is a finite trace using [Vec capacity guarantees](https://doc.rust-lang.org/std/vec/struct.Vec.html#guarantees).
+It has no graph aliases, interners, name table, nested publication or
+allocator fault injection. It neither proves totality of real storage
+nor handles process abort. See [Rust exception safety](https://doc.rust-lang.org/nomicon/exception-safety.html).
+
+rust-analyzer traced [builder publication](../../../../crates/llvmkit-ir/src/ir_builder.rs#L12240)
+through [use registration](../../../../crates/llvmkit-ir/src/instruction.rs#L3808)
+and [edit completion](../../../../crates/llvmkit-ir/src/module/publication_authority.rs#L39).
+The [production fault case](../../../../crates/llvmkit-ir/src/ir_builder/emission_fault_tests.rs#L118-L176)
+exercises an interrupted insertion. LLVM's
+[callback inserter](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h#L60-L90)
+runs its callback after the default insertion. Preserve the stronger
+llvmkit requirement that all observable effects agree, including reverse
+uses and analysis invalidation.
