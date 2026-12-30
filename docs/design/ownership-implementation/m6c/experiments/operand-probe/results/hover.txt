@@ -1,0 +1,42 @@
+let arg: Int<'_, i64, AllBlocks>
+let four: Int<'_, i64, Constant>
+let base: Int<'_, i64, AllBlocks>
+let common: Int<'_, i64, AllBlocks>
+let kept: Int<'_, i64, AllBlocks>
+let local: Int<'_, i64, ThisWriter<'_>>
+let local_id: IntId<'_, i64>
+let folded: Int<'_, i64, Constant>
+let scoped_const: Int<'_, i64, Constant>
+let scoped_id: IntId<'_, i64>
+let reused: Int<'_, i64, ThisWriter<'_>>
+let recovered: Int<'_, i64, AllBlocks>
+let unfolded: Int<'_, i64, ThisWriter<'_>>
+let earlier: Int<'_, i64, AllBlocks>
+operand_probe::Writer
+impl<'p, 'f, S, F> Writer<'p, 'f, S, F>
+pub fn int_add<A, B>(&mut self, left: A, right: B) -> Result<Sum<'p, 'f, A, B, S, F>>
+where
+    A: IntegerValue<'f>,
+    B: IntegerValue<'f, Width = A::Width>,
+    A::Evidence: AvailableAt<'p>,
+    B::Evidence: AvailableAt<'p>,
+    // Bounds from impl:
+    S: AvailableAt<'p>,
+    F: Folder,
+S = ThisWriter<'_>, F = Fold, A = Int<'_, i64, AllBlocks>, B = Int<'_, i64, Constant>
+Add integers of one width. An ordinary result inherits the insertion site's guarantee. With Fold, two known constants produce a constant in every block.
+operand_probe::Int
+impl<'f, W, S> Int<'f, W, S>
+pub fn id(self) -> IntId<'f, W>
+W = i64, S = ThisWriter<'_>
+Keep the ID and deliberately give up the availability proof.
+operand_probe::Writer
+impl<'p, 'f, S, F> Writer<'p, 'f, S, F>
+pub fn available<W>(&mut self, id: IntId<'f, W>) -> Result<Int<'f, W, S>>
+where
+    W: Width,
+    // Bounds from impl:
+    S: AvailableAt<'p>,
+    F: Folder,
+S = ThisWriter<'_>, F = Fold, W = i64
+Re-establish a saved identity at this writer. No implicit check inside int_add.

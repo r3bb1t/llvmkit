@@ -1,0 +1,36 @@
+rustc 1.96.0 (ac68faa20 2026-05-25)
+PASS across loans: argument, literals, entry additions, scoped results, two-width constant folds
+PASS 0 implicit availability checks. Explicit scope queries distinguished a reused operand from a local add.
+PASS NoFolder emits even with two constants. Entry result remained usable in another block.
+PASS sibling refused raw local IDs, no change to the trace
+PASS original block resumed, 1 explicit admission for 1000 adds
+Bytes on this target: ID 8, argument 8, constant 8, entry 8, local 8
+PASS saved_id E0277
+PASS id_on_right E0277
+PASS id_erases_fact E0277
+PASS width E0271
+PASS width_reverse E0271
+PASS cross_block E0499
+PASS drop_writer E0499
+PASS assert_global E0308
+PASS constant_and_argument E0308
+PASS both_global E0308
+PASS constant_reuse E0499
+PASS sibling_cast E0277
+PASS scope_escape lifetime may not live long enough
+PASS entry_with_scope lifetime may not live long enough
+PASS map E0308
+PASS foreign_argument E0716
+PASS foreign_constant E0716
+PASS foreign_entry E0716
+PASS retag_writer E0308
+PASS forge E0451
+PASS no_fold E0308
+PASS no_fold_scope lifetime may not live long enough
+PASS no_fold_cross E0499
+PASS nonvalue E0277
+PASS nonvalue_rhs E0277
+PASS 25 positive/negative pairs
+PASS single, distinct errors for wrong kind and missing evidence.
+PASS generic helper with 3 chained additions across scopes, widths and folding policies.
+PASS rustc traces the lost evidence to the id() call.

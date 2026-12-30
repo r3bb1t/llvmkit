@@ -1,0 +1,9 @@
+error[E0308]: `?` operator has incompatible types
+  --> no_fold_reject.rs:15:32
+   |
+15 |     let _:Int<'_,i64,Constant>=plain.int_add(four,four)?;
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Int<'_, i64, Constant>`, found `Int<'_, i64, ThisWriter<'_>>`
+   |
+   = note: `?` operator cannot convert from `operand_probe::Int<'_, _, ThisWriter<'_>>` to `operand_probe::Int<'_, _, operand_probe::Constant>`
+   = note: expected struct `operand_probe::Int<'_, _, operand_probe::Constant>`
+              found struct `operand_probe::Int<'_, _, ThisWriter<'_>>`

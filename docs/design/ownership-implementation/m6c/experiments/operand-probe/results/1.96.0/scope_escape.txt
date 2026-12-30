@@ -1,0 +1,12 @@
+error: lifetime may not live long enough
+  --> scope_escape_reject.rs:15:36
+   |
+15 |     let _x=writer.with_position(|w|w.int_add(arg,four))?;
+   |                                  --^^^^^^^^^^^^^^^^^^^ returning this value requires that `'1` must outlive `'2`
+   |                                  ||
+   |                                  |return type of closure is std::result::Result<operand_probe::Int<'_, i64, ThisWriter<'2>>, operand_probe::Error>
+   |                                  has type `&mut Writer<'1, '_, ThisWriter<'1>>`
+   |
+   = note: requirement occurs because of the type `operand_probe::Int<'_, i64, ThisWriter<'_>>`, which makes the generic argument `'_` invariant
+   = note: the struct `operand_probe::Int<'f, W, S>` is invariant over the parameter `'f`
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance

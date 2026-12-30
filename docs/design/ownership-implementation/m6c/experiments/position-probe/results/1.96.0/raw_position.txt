@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+   --> raw_position_reject.rs:12:11
+    |
+ 12 | w.int_add(bi,x)?;
+    |   ------- ^^ expected `Available<'_, '_, i64>`, found `ValueId<'_, i64>`
+    |   |
+    |   arguments to this method are incorrect
+    |
+    = note: expected struct `Available<'_, '_, i64>`
+               found struct `ValueId<'_, i64>`
+note: method defined here
+   --> src/lib.rs:198:12
+    |
+198 |     pub fn int_add<T>(
+    |            ^^^^^^^

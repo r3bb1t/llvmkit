@@ -1,0 +1,14 @@
+error[E0716]: temporary value dropped while borrowed
+  --> foreign_id_reject.rs:9:1
+   |
+ 9 | make_guard!(other);let (mut g,mut c)=Function::new(other)?;let z=g.arg();let mut w=a.writer(&mut f);
+   | ^^^^^^^^^^^^^^^^^^ creates a temporary value which is freed while still in use
+...
+14 | }
+   | -
+   | |
+   | temporary value is freed at the end of this statement
+   | borrow might be used here, when `lifetime_brand` is dropped and runs the `Drop` code for type `generativity::LifetimeBrand`
+   |
+   = note: consider using a `let` binding to create a longer lived value
+   = note: this error originates in the macro `make_guard` (in Nightly builds, run with -Z macro-backtrace for more info)

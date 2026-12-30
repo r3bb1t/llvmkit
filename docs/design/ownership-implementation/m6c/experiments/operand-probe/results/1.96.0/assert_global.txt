@@ -1,0 +1,10 @@
+error[E0308]: mismatched types
+  --> assert_global_reject.rs:15:35
+   |
+15 |     let _:Int<'_,i64,AllBlocks> = local;
+   |           ---------------------   ^^^^^ expected `Int<'_, i64, AllBlocks>`, found `Int<'_, i64, ThisWriter<'_>>`
+   |           |
+   |           expected due to this
+   |
+   = note: expected struct `operand_probe::Int<'_, _, operand_probe::AllBlocks>`
+              found struct `operand_probe::Int<'_, _, ThisWriter<'_>>`

@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What happens to an exact ID when a PHI simplifies?</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --background: Canvas;
+    --foreground: CanvasText;
+    --viz-series-1: light-dark(#0665ad, #74bdff);
+    --viz-series-2: light-dark(#237047, #59d69b);
+    --red: light-dark(#be382c, #ff847b);
+    font: 1rem/1.5 system-ui, sans-serif;
+  }
+  body { max-width: 46rem; margin: auto; padding: 1rem; }
+  h2, h3 { margin: 0; line-height: 1.3; }
+  h2 { font-size: 1.25rem; }
+  h3 { font-size: 1rem; }
+  .viz-controls { display: flex; gap: .5rem; flex-wrap: wrap; }
+  button { background: ButtonFace; color: ButtonText; border: 1px solid ButtonBorder;
+           min-height: 44px; padding: .3rem .8rem; border-radius: .6rem; font: inherit; }
+  button[aria-pressed=true] { border-color: var(--viz-series-1);
+    background: color-mix(in srgb, var(--viz-series-1) 15%, Canvas); }
+  .text-small { font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+<div id="lk-phi-rax">
+  <style>
+    #lk-phi-rax {
+      --paper:var(--background);
+      --ink:var(--foreground);
+      --faint:color-mix(in srgb,var(--ink) 70%,var(--paper));
+      --rule:color-mix(in srgb,var(--ink) 17%,var(--paper));
+      --weak:color-mix(in srgb,var(--ink) 5%,var(--paper));
+      --line:color-mix(in srgb,var(--ink) 48%,var(--paper));
+      --exact:color-mix(in srgb,var(--viz-series-1) 76%,var(--ink));
+      --track:color-mix(in srgb,var(--viz-series-2) 76%,var(--ink));
+      --gone:color-mix(in srgb,var(--red) 76%,var(--ink));
+      --exactFill:color-mix(in srgb,var(--viz-series-1) 10%,var(--paper));
+      --trackFill:color-mix(in srgb,var(--viz-series-2) 10%,var(--paper));
+      --goneFill:color-mix(in srgb,var(--red) 7%,var(--paper));
+      --exactText:color-mix(in srgb,var(--viz-series-1) 42%,var(--ink));
+      --trackText:color-mix(in srgb,var(--viz-series-2) 42%,var(--ink));
+      --goneText:color-mix(in srgb,var(--red) 45%,var(--ink));
+      width:100%;
+      min-width:0;
+      color:var(--ink);
+    }
+    #lk-phi-rax .lk-title {padding-right:65px;margin-bottom:12px}
+    #lk-phi-rax .lk-field {display:block;width:100%;overflow:visible}
+    #lk-phi-rax .lk-field text {font-family:inherit;font-variant-numeric:tabular-nums}
+    #lk-phi-rax .lk-field text.lk-code {font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+    #lk-phi-rax .lk-subhead {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;column-gap:8px;row-gap:2px;margin-top:3px}
+    #lk-phi-rax .lk-stage {color:var(--faint)}
+    #lk-phi-rax path,#lk-phi-rax line {stroke-linecap:round;stroke-linejoin:round}
+    @media (prefers-reduced-motion:no-preference) {
+      #lk-phi-rax .lk-new {animation:lk-change .24s ease-out}
+      @keyframes lk-change {from {opacity:.55;transform:translateY(-2px)} to {opacity:1;transform:translateY(0)}}
+    }
+  </style>
+  <h2 class="lk-title">One register, two paths</h2>
+  <div class="viz-controls" role="group" aria-label="State of the join block">
+    <button class="btn" type="button" data-lk="open" aria-pressed="false" aria-label="Save RAX while the join is open">Save RAX</button>
+    <button class="btn" type="button" data-lk="same" aria-pressed="true" aria-label="Seal the join with 5 from both paths">Seal · 5, 5</button>
+    <button class="btn" type="button" data-lk="different" aria-pressed="false" aria-label="Seal the join with 5 and 9">Seal · 5, 9</button>
+  </div>
+  <svg class="lk-field" data-lk-graph="join" role="img" aria-label="Register values flowing into the join"></svg>
+  <div class="lk-subhead">
+    <h3>Saved RAX in the CPU map</h3>
+    <span class="lk-stage text-small" data-lk-caption></span>
+  </div>
+  <svg class="lk-field" data-lk-graph="ids" role="img" aria-label="Comparison of saved register identities"></svg>
+  <div class="sr-only" aria-live="polite" aria-atomic="true" data-lk-summary></div>
+</div>
+<script>
+(() => {
+  const root = document.getElementById('lk-phi-rax')
+  const join = root.querySelector('[data-lk-graph="join"]')
+  const ids = root.querySelector('[data-lk-graph="ids"]')
+  const caption = root.querySelector('[data-lk-caption]')
+  const live = root.querySelector('[data-lk-summary]')
+  const choices = [...root.querySelectorAll('button[data-lk]')]
+  const cases = {
+    open: {
+      b:'?', name:'Open join', value:'Inputs pending', moment:'First builder loan',
+      graph:'Only path A is known, with RAX equal to 5. The open join has a provisional i64 PHI numbered 17. Other paths may arrive.',
+      lookup:'Both exact IDs point to PHI 17. The proposed tracked handle H1 also resolves to PHI 17.'
+    },
+    same: {
+      b:'5', name:'Sealed join', value:'Always 5', moment:'Next builder loan · after sealing',
+      graph:'Paths A and B both supply i64 5. At the sealed join, the PHI is redundant.',
+      lookup:'Current llvmkit replaces the PHI with 5 and erases it. A saved exact ID for PHI 17 fails to resolve. Proposal A keeps PHI 17 in the IR. Proposal B erases it and resolves the saved handle H1 to i64 5.'
+    },
+    different: {
+      b:'9', name:'Sealed join', value:'5 or 9', moment:'Next builder loan · after sealing',
+      graph:'Path A supplies i64 5 and path B supplies i64 9. The PHI selects the value from the path taken.',
+      lookup:'The PHI is still needed. Both exact IDs and the proposed tracked handle resolve to PHI 17.'
+    }
+  }
+  const valid = k => typeof k === 'string' && Object.hasOwn(cases,k)
+  let state = 'same'
+  let width = 0
+  const color = x => 'var(--'+x+')'
+  function node(parent, name, attrs) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg',name)
+    for (const [k,v] of Object.entries(attrs)) el.setAttribute(k,String(v))
+    parent.appendChild(el)
+    return el
+  }
+  function start(svg,w,h,label) {
+    svg.replaceChildren()
+    svg.setAttribute('viewBox','0 0 '+w+' '+h)
+    svg.setAttribute('height',h)
+    svg.setAttribute('aria-label',label)
+    const defs = node(svg,'defs',{})
+    for (const key of ['line','exact','track']) {
+      const marker = node(defs,'marker',{id:'lk-arr-'+svg.dataset.lkGraph+'-'+key,orient:'auto',markerWidth:10,markerHeight:10,markerUnits:'userSpaceOnUse',refX:8,refY:5})
+      node(marker,'path',{d:'M1 1L8 5L1 9',fill:'none',stroke:color(key),'stroke-width':1.65})
+    }
+  }
+  function path(p,d,c='line',sw=1.2,dash='',arrow=false) {
+    const a = {d,fill:'none',stroke:color(c),'stroke-width':sw}
+    if (dash) a['stroke-dasharray'] = dash
+    if (arrow) a['marker-end']='url(#lk-arr-'+p.ownerSVGElement.dataset.lkGraph+'-'+c+')'
+    node(p,'path',a)
+  }
+  function box(p,x,y,w,h,fill='paper',edge='rule',r=6,dash='') {
+    const a={x,y,width:w,height:h,rx:r,fill:color(fill),stroke:edge?color(edge):'none','stroke-width':1.1}
+    if (dash) a['stroke-dasharray']=dash
+    return node(p,'rect',a)
+  }
+  function label(p,x,y,content,size=13,c='ink',weight=400,anchor='middle',code=false) {
+    const t=node(p,'text',{x,y:y+size*.34,'text-anchor':anchor,fill:color(c),'font-size':size,'font-weight':weight,class:code?'lk-code':''})
+    t.textContent=content
+  }
+  function group(svg,change=false) {return node(svg,'g',{class:change?'lk-new':''})}
+  function drawJoin(w,s,change) {
+    const small=w<470
+    const mid=w/2, step=Math.min(w*.252,165)
+    const left=mid-step,right=mid+step
+    const field=Math.min(168,w*.425)
+    const wide=Math.min(w-14,small?288:356)
+    const y=114
+    const split=mid+(small?2:6)
+    start(join,w,192,s.graph)
+    function register(x,name,val,missing) {
+      const g=group(join,change&&name==='B')
+      const x0=x-field/2
+      label(g,x,22,missing?'Path B · unknown':'Path '+name,13,missing?'faint':'ink',500)
+      box(g,x0,38,field,36,missing?'paper':'weak',missing?'line':'rule',6,missing?'4 4':'')
+      path(g,'M'+(x0+field*.43)+' 39v34','rule')
+      label(g,x0+field*.215,56,'RAX',13,missing?'faint':'ink',500,'middle',true)
+      label(g,x0+field*.715,56,missing?'?':'i64 '+val,14,missing?'faint':'ink',500,'middle',true)
+    }
+    register(left,'A','5',false)
+    register(right,'B',s.b,state==='open')
+    for (const dir of [-1,1]) {
+      const x=mid+step*dir
+      const x2=mid+dir*wide*.25
+      const pending=dir===1&&state==='open'
+      const g=group(join,change&&dir===1)
+      path(g,'M'+x+' 82 C'+x+' 97 '+x2+' 91 '+x2+' 106',pending?'line':'exact',1.55,pending?'3 4':'',true)
+    }
+    const outer=group(join)
+    box(outer,mid-wide/2,y,wide,60,'paper','line',8)
+    box(outer,mid-wide/2+1,y+1,wide/2+split-mid-2,58,'exactFill','',7)
+    path(outer,'M'+split+' '+(y+1)+'v58','rule')
+    label(outer,(mid-wide/2+split)/2,y+18,'Join block',12,'faint',400)
+    label(outer,(mid-wide/2+split)/2,y+39,'PHI #17 · i64',small?13:14,'exactText',500,'middle',true)
+    const out=group(join,change)
+    const pos=(mid+wide/2+split)/2
+    label(out,pos,y+18,state==='open'?'Open':'Sealed',12,'faint')
+    label(out,pos,y+39,s.value,small?14:15,'ink',500)
+  }
+  function drawRows(w,s,change) {
+    const small=w<545
+    const height=small?91:72
+    const top=small?8:35
+    const mapW=small?Math.min(126,w*.35):Math.min(128,w*.19)
+    const resultW=small?Math.min(141,w*.398):Math.min(126,w*.19)
+    const mapX=small?3:Math.round(w*.241)
+    const resultX=small?w-resultW-3:Math.round(w*.58)
+    const irX=w*.893
+    start(ids,w,top+3*height+3,s.lookup)
+    if (!small) {
+      const titles=group(ids)
+      label(titles,3,21,'Design',12,'faint',400,'start')
+      label(titles,mapX+mapW/2,21,'Stored in map',12,'faint')
+      label(titles,resultX+resultW/2,21,'Map lookup',12,'faint')
+      label(titles,irX,21,'Used in IR',12,'faint')
+    }
+    const names=['llvmkit today','A · Keep PHI','B · Track value']
+    names.forEach((name,i)=>{
+      const base=top+i*height
+      const y=base+(small?58:36)
+      const track=i===2
+      const gone=state==='same'&&i===0
+      const simplified=state==='same'&&i!==1
+      const idType=track?'track':'exact'
+      const returnType=gone?'gone':simplified?'track':'exact'
+      const value=gone?'Erased ID':simplified?'i64 5':'PHI #17'
+      const g=group(ids)
+      const detail=group(ids,change)
+      if (i||!small) path(g,'M1 '+base+'H'+(w-1),'rule',1)
+      if (small) {
+        label(g,3,base+20,name,14,'ink',500,'start')
+        label(detail,w-3,base+20,simplified?'IR uses 5':'IR uses #17',12,'faint',400,'end')
+      } else {
+        label(g,3,y-9,name,w<600?13:14,'ink',500,'start')
+        label(g,3,y+11,track?'Tracked handle':'Exact ID',12,'faint',400,'start')
+        label(detail,irX,y,simplified?'i64 5':'PHI #17',14,'ink',500,'middle',true)
+      }
+      box(g,mapX,y-18,mapW,36,idType+'Fill',idType,6)
+      const bar=mapX+mapW*.47
+      path(g,'M'+bar+' '+(y-17)+'v34',idType,1)
+      label(g,mapX+mapW*.235,y,'RAX',13,'ink',400,'middle',true)
+      label(g,bar+mapW*.265,y,track?'H1':'#17',14,idType+'Text',600,'middle',true)
+      const x=mapX+mapW+10
+      const end=resultX-10
+      const center=(x+end)/2
+      if (gone) {
+        path(detail,'M'+x+' '+y+'H'+(center-11)+' M'+(center+11)+' '+y+'H'+end,'gone',1.45,'4 4')
+        path(detail,'M'+(center-5)+' '+(y-5)+'l10 10m0 -10l-10 10','gone',1.9)
+      } else {
+        path(detail,'M'+x+' '+y+'H'+end,idType,1.55,'',true)
+        if (track) {
+          node(detail,'path',{d:'M'+(center-6)+' '+y+'l6 -6 6 6 -6 6Z',fill:color('paper'),stroke:color('track'),'stroke-width':1.4})
+        }
+      }
+      box(detail,resultX,y-18,resultW,36,returnType+'Fill',returnType,18,gone?'4 3':'')
+      label(detail,resultX+resultW/2,y,value,14,returnType+'Text',500,'middle',!gone)
+    })
+  }
+  function render(change=false) {
+    width=Math.floor(root.getBoundingClientRect().width)
+    if(width<=0) return
+    const s=cases[state]
+    choices.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.lk===state)))
+    caption.textContent=s.moment
+    drawJoin(width,s,change)
+    drawRows(width,s,change)
+    live.textContent=s.graph+' '+s.lookup
+  }
+  function restore(snapshot) {
+    const key=snapshot?.modelContent?.raxJoin
+    state=valid(key)?key:'same'
+    render()
+  }
+  choices.forEach(b=>b.addEventListener('click',()=>{
+    const key=b.dataset.lk
+    if(!valid(key)||state===key) return
+    state=key
+    render(true)
+  }))
+  restore(null)
+  new ResizeObserver(()=>{
+    if(Math.floor(root.getBoundingClientRect().width)!==width) render()
+  }).observe(root)
+})()
+</script>
+</main>
+</body>
+</html>

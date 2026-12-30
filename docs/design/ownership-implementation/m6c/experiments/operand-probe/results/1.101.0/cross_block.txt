@@ -1,0 +1,10 @@
+error[E0499]: cannot borrow `f` as mutable more than once at a time
+  --> cross_block_reject.rs:15:18
+   |
+13 |     let mut writer=left.writer(&mut f);
+   |                                ------ first mutable borrow occurs here
+14 |     let local=writer.int_add(base,four)?;
+15 |     right.writer(&mut f).int_add(local,four)?;
+   |                  ^^^^^^          ----- first borrow later used here
+   |                  |
+   |                  second mutable borrow occurs here

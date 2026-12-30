@@ -1,0 +1,7 @@
+error[E0515]: cannot return value referencing temporary value
+ --> target/fixtures/self_minted_factory_refused.rs:8:24
+  |
+8 |     make_guard!(local);make(local)
+  |     ------------------ ^^^^^^^^^^^ returns a value referencing data owned by the current function
+  |     |
+  |     temporary value created here

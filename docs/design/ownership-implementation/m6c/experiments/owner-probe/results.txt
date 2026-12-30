@@ -1,0 +1,32 @@
+rustc 1.96.0 (ac68faa20 2026-05-25)
+PASS two live lifters from one factory, ordinary helpers only
+PASS independent i64 arithmetic, i32 branch input, bool return
+PASS 0 discovered successors, 3 trace events
+PASS 1 discovered successors, 10 trace events
+PASS 9 discovered successors, 66 trace events
+PASS 1000 discovered successors, 7003 trace events
+Bytes on this target: owner 0, open 8, label 8, typed value 8, usize 8
+PASS foreign_writer paired rejection E0716
+PASS foreign_operand paired rejection E0716
+PASS foreign_return paired rejection E0716
+PASS foreign_label paired rejection E0716
+PASS scope_foreign paired rejection E0716
+PASS merge_owner_maps paired rejection E0716
+PASS same_guard_twice paired rejection E0382
+PASS mixed_width paired rejection E0308
+PASS non_integer paired rejection E0277
+PASS bad_return paired rejection E0308
+PASS bad_branch_argument paired rejection E0308
+PASS reuse_after_ret paired rejection E0382
+PASS reuse_after_branch paired rejection E0382
+PASS reopen_label paired rejection E0599
+PASS arithmetic_cannot_ret paired rejection E0599
+PASS two_loans paired rejection E0499
+PASS live_read paired rejection E0502
+PASS loop_guards paired rejection E0716
+PASS one_vec paired rejection E0716
+PASS escape_inner_guard paired rejection E0716
+PASS erase_scope paired rejection lifetime may not live long enough
+PASS self_minted_factory paired rejection E0515
+PASS 22 positive/negative pairs
+LIMIT confirmed: a later block's parameter was accepted in entry. Owner equality does not prove availability.

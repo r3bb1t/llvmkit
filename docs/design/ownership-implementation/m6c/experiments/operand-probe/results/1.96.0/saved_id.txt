@@ -1,0 +1,25 @@
+error[E0277]: this writer needs proof that it can use this integer
+   --> saved_id_reject.rs:16:20
+    |
+ 16 |     writer.int_add(id, four)?;
+    |            ------- ^^ availability is unknown here
+    |            |
+    |            required by a bound introduced by this call
+    |
+    = help: the trait `AvailableAt<'_>` is not implemented for `IdentityOnly`
+    = note: For a saved ID, call `writer.available(id)?` to check this use.
+note: the method call chain might not have had the expected associated types
+   --> saved_id_reject.rs:15:18
+    |
+ 14 |     let local=writer.int_add(base,four)?;
+    |               -------------------------- this expression has type `Int<'_, i64, ThisWriter<'_>>`
+ 15 |     let id=local.id();
+    |                  ^^^^ `IntegerValue::Evidence` is `IdentityOnly` here
+note: required by a bound in `Writer::<'p, 'f, S, F>::int_add`
+   --> src/lib.rs:342:22
+    |
+336 |     pub fn int_add<A: IntegerValue<'f>, B: IntegerValue<'f, Width = A::Width>>(
+    |            ------- required by a bound in this associated function
+...
+342 |         A::Evidence: AvailableAt<'p>,
+    |                      ^^^^^^^^^^^^^^^ required by this bound in `Writer::<'p, 'f, S, F>::int_add`

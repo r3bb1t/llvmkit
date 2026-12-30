@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+   --> target/fixtures/bad_return_refused.rs:11:57
+    |
+ 11 | let z=f.constant32(12)?;let _=a.returning(&mut f).value(z);
+    |                                                   ----- ^ expected `Value<'_, i64>`, found `Value<'_, i32>`
+    |                                                   |
+    |                                                   arguments to this method are incorrect
+    |
+    = note: expected struct `Value<'_, i64>`
+               found struct `Value<'_, i32>`
+note: method defined here
+   --> src/lib.rs:192:12
+    |
+192 |     pub fn value(self, v: Value<'f, R>) -> Finish<'f> {
+    |            ^^^^^

@@ -1,0 +1,38 @@
+rustc 1.101.0 (4fe83d837 2026-12-22)
+PASS diamond: left ID refused at right and join, admitted again at left; common and merged values work
+PASS one admission for 2004 adds before resumption, ordinary and scoped helpers
+PASS 0 runtime successors, 3 events, 1 explicit admissions
+PASS 1 runtime successors, 9 events, 4 explicit admissions
+PASS 9 runtime successors, 57 events, 28 explicit admissions
+PASS 1000 runtime successors, 6003 events, 3001 explicit admissions
+Bytes on this target: ID 8, Available 8, Guard 0
+PASS cross_block E0499
+PASS explicit_drop E0499
+PASS forget_writer E0499
+PASS reopen_same_block E0499
+PASS project_id_too_late E0499
+PASS sibling_return E0499
+PASS sibling_branch E0499
+PASS after_consumption E0382
+PASS raw_position E0308
+PASS raw_operand_id E0308
+PASS raw_return E0308
+PASS raw_branch E0308
+PASS wrong_width E0308
+PASS forge E0451
+PASS live_reader E0502
+PASS reposition E0616
+PASS escape_scoped lifetime may not live long enough
+PASS escape_projection lifetime may not live long enough
+PASS scope_mix E0521,E0597
+PASS two_live_owners E0716
+PASS foreign_id E0716
+PASS foreign_open E0716
+PASS stored_proof E0499
+PASS loop_carry E0499
+PASS same_typed_helper E0499
+PASS two_writers E0499
+PASS scoped_return_must_be_proven E0308
+PASS scope_uses_raw_id E0308
+PASS 28 positive/negative pairs
+COUNTEREXAMPLE independent block loans accepted an operand from a sibling block.

@@ -1,5 +1,10 @@
 # M6C construction safety investigation handoff
 
+The later [construction and ownership discussion](ownership-implementation/m6c/README.md)
+records design directions, isolated Rust experiments and
+[auxiliary doctrine drafts](ownership-implementation/m6c/doctrine-drafts.md).
+The historical investigation below retains its original checkpoints.
+
 The investigation stopped at [M6 checkpoint `ee05047b`](https://github.com/r3bb1t/llvmkit/commit/ee05047b315a89e1fff16cbe98c0cae0296628b6).
 It used the existing checkout, Rust 1.96.0 and LLVM 22.1.4. This is a
 record of findings and prospective changes for review. The

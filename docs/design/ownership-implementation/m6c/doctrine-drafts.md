@@ -1,0 +1,115 @@
+# M6C auxiliary doctrine drafts
+
+These are working formulations from the [construction discussion](README.md).
+The [published doctrines](../../../../README.md#type-safety-doctrine) remain
+authoritative. The headings below record design intent. The examples describe
+candidates for review and do not assign public API names.
+
+| Draft | Discussion status | What a reviewer should ask |
+| --- | --- | --- |
+| [D12](#d12-preserve-established-facts) | Working direction | Which premise actually expired? |
+| [D13](#d13-enforce-invariants-inside-the-implementation) | Principle accepted | Can an internal caller express the forbidden combination? |
+| [D14](#d14-keep-constraints-local) | Proposed | Which operation needs this bound? |
+| [D15](#d15-self-describing-apis) | Accepted as a separate doctrine for review | Can a caller discover the next legal step? |
+
+## D12. Preserve established facts
+
+Carry the strongest useful facts through construction, observation, helpers,
+storage and folding for as long as their premises hold. Make any weakening
+explicit. Ask for new evidence only at a boundary where a premise is missing
+or could have changed.
+
+For example, saving an integer definition can retain its exact width and
+function identity after a writer ends. An argument in an append-only function
+remains available in its ordinary blocks. A result defined in one branch
+may have that same width and still be unavailable in the other branch. A
+typed ID can identify the result while the caller separately establishes
+its availability at the next use.
+
+For imported IR, classify at the point where a fact becomes known. Two
+dynamically sized integers can be known to have the same width even when
+the width has no static Rust name. Preserve that relationship through a
+shared type or scoped evidence. Never introduce an implicit cast, widening,
+substitution or fallback to repair a mismatch.
+
+A static proof removes the corresponding error. An operation that still
+has to reserve space can still fail for that reason. Name each remaining
+cause at the operation that introduces it.
+
+## D13. Enforce invariants inside the implementation
+
+Apply the type discipline at internal boundaries too. Express prerequisites
+in the inputs of the operation that relies on them. Give internal
+constructors the narrowest authority they need. Share the trusted core
+between ordinary and scoped entry points.
+
+For example, after a matched instruction establishes its operand roles,
+exact type relationship and ownership, pass those classified operands to
+the helper. An internal rematch followed by an assertion would discard the
+proof and leave another caller free to pass the wrong pair. Keep the
+classification intact through folding and use registration.
+
+At an untrusted or dynamic boundary, validate the missing fact before
+constructing its evidence. A public wrapper cannot justify a hidden panic,
+an unchecked assumption, a suppressed failure or a partial graph update.
+Keep interruption recovery until a stronger publication protocol has been
+demonstrated.
+
+## D14. Keep constraints local
+
+Make a builder or operation carry the relationships it needs. Keep
+unrelated type parameters out of helper signatures. Preserve meaningful
+relationships across builders by construction.
+
+| Operation | Required relationship |
+| --- | --- |
+| Integer addition | Same owner, compatible integer shape, equal width and availability at the use |
+| A branch with arguments | The target belongs to this function and each argument matches its parameter and is available on that edge |
+| Return | The operand satisfies the enclosing function's return contract and is available at the return |
+| Termination | Consume the unique authority to append ordinary instructions to that block |
+
+An arithmetic helper for an intermediate integer can be shared by functions
+with different return types. The return builder still knows the enclosing
+signature. Separate builders should make it impossible to accidentally
+choose a new signature or change the current block.
+
+## D15. Self-describing APIs
+
+Public signatures and inferred types should tell callers what has been
+established and which operations are available next. Use ordinary Rust
+syntax, completion, hover documentation and compiler diagnostics to make
+those guarantees discoverable. Keep internal machinery private unless
+exposing it helps callers express or preserve a guarantee.
+
+Treat diagnostic quality as a tested property of the API. For common
+mistakes, check that the diagnostic identifies the missing requirement
+and, where Rust permits, points to a valid next step. Check nearby
+mistakes too. A hint that helps with one error can mislead callers facing
+another.
+
+| Caller action in the isolated model | Expected explanation |
+| --- | --- |
+| Keep an integer result in a local variable | [Hover](experiments/operand-probe/results/hover.txt) shows its width and where it can be used. |
+| Call `.id()` | The identity and width survive. The conversion gives up proof of availability at a use. |
+| Pass that ID directly to `int_add` | [Missing evidence](experiments/operand-probe/results/1.96.0/saved_id.txt) points to `writer.available(id)?`. |
+| Add available integers of different widths | [Wrong width](experiments/operand-probe/results/1.96.0/width.txt) identifies the mismatch. An availability check cannot repair it. |
+
+Apply the rule to ordinary exclusive calls, scoped calls and helpers shared
+between them. Rust controls the final rendering and many borrow-checker
+messages. The meaningful test is whether the error identifies the relevant
+requirement and avoids misleading advice.
+
+## Related question for D8
+
+The published D8 describes verification transitions. A stronger possible
+contract would keep unfinished functions in construction state and expose
+completed IR only after its outstanding obligations are discharged. Parsing
+could likewise return a usable module only after validation. A caller may
+drop or abandon unfinished work in safe Rust. A consuming terminator alone
+cannot prove that a whole function is complete.
+
+This is an open design question. It needs an account of dynamic joins,
+arbitrary edits, verification, parse failures and interrupted publication.
+Structural validity also leaves separate questions about LLVM semantics
+such as poison, target restrictions and runtime behavior. The stronger
+contract has not been established by the isolated models.

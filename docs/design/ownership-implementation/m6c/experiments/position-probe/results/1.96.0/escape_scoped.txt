@@ -1,0 +1,12 @@
+error: lifetime may not live long enough
+  --> escape_scoped_reject.rs:12:26
+   |
+12 | let v=w.with_position(|q|q.arg());
+   |                        --^^^^^^^ returning this value requires that `'1` must outlive `'2`
+   |                        ||
+   |                        |return type of closure is Available<'2, '_, i64>
+   |                        has type `&mut Writer<'1, '_>`
+   |
+   = note: requirement occurs because of the type `Available<'_, '_, i64>`, which makes the generic argument `'_` invariant
+   = note: the struct `Available<'p, 'f, T>` is invariant over the parameter `'p`
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance

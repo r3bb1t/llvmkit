@@ -1,0 +1,16 @@
+error[E0277]: expected an IR integer operand, found `bool`
+   --> nonvalue_reject.rs:15:20
+    |
+ 15 |     writer.int_add(true,four)?;
+    |            ------- ^^^^ expected a typed IR integer
+    |            |
+    |            required by a bound introduced by this call
+    |
+    = help: the trait `IntegerValue<'_>` is not implemented for `bool`
+note: required by a bound in `Writer::<'p, 'f, S, F>::int_add`
+   --> src/lib.rs:336:23
+    |
+333 | impl<'p, 'f, S: AvailableAt<'p>, F: Folder> Writer<'p, 'f, S, F> {
+...
+336 |     pub fn int_add<A: IntegerValue<'f>, B: IntegerValue<'f, Width = A::Width>>(
+    |                       ^^^^^^^^^^^^^^^^ required by this bound in `Writer::<'p, 'f, S, F>::int_add`

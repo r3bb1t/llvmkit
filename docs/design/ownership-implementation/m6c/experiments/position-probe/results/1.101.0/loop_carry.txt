@@ -1,0 +1,7 @@
+error[E0499]: cannot borrow `f` as mutable more than once at a time
+  --> loop_carry_reject.rs:9:69
+   |
+ 9 | let mut prev=None;for slot in [&mut a,&mut b]{let mut q=slot.writer(&mut f);
+   |                                                                     ^^^^^^ `f` was mutably borrowed here in the previous iteration of the loop
+10 | if let Some(v)=prev{q.int_add(v,v)?;}prev=Some(q.arg());}
+   |                ---- first borrow used here, in later iteration of loop
