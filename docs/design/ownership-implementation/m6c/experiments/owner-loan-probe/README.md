@@ -56,6 +56,14 @@ suspend call. The model rechecks portable block ownership on acquiring
 a writer and portable value ownership and origin on admission. The add
 only reports trace storage failure.
 
+## Additional shape control
+
+[shapes.rs](shapes.rs) reuses the same dependency to isolate a different
+question. Can the same typed helper accept both static and dynamically
+established relationships? The harness also compiles this program and
+its invalid variants. See the [decision](../../decisions.md#exact-operand-relationships).
+This model does not combine the proof mechanisms into one writer.
+
 ## Results and limitations
 
 Run from this directory. The baseline for comparison is

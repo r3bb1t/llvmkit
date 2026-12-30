@@ -26,6 +26,26 @@ rlibs = {record["target"]["name"]: Path(f) for record in map(json.loads, artifac
 lib = rlibs["owner_loan_probe"]
 dependencies = rlibs["generativity"].parent
 
+# Test the independent shape witness under the same compiler and dependency.
+shape = Path("shapes.rs").read_text()
+shape_cmd = rustc + ["--extern", f"generativity={rlibs['generativity']}"]
+sp.run(shape_cmd + ["-Dwarnings", "shapes.rs", "-o", out / "shapes"], check=True)
+sp.run([out / "shapes"], check=True)
+for label, change, reason in [
+    ("other_shape", "reuse(true, x, z)", "E0716"),
+    ("unclassified", "reuse(true, a, wide)", "E0308"),
+    ("forge_pair", "Pair::retain(x, z)", "E0716"),
+]:
+    variant = shape.replace("reuse(true, x, y)", change)
+    assert variant != shape
+    source = out / (label + ".rs")
+    source.write_text(variant)
+    failure = sp.run(shape_cmd + ["--emit=metadata", "--out-dir", out, source],
+                     capture_output=True, text=True)
+    if not failure.returncode or f"error[{reason}]" not in failure.stderr:
+        raise SystemExit(f"{label} unexpected outcome {failure.stderr}")
+    print("PASS", label, reason)
+
 start = """#![forbid(unsafe_code)]
 use owner_loan_probe::*;
 fn main() -> Result<()> {

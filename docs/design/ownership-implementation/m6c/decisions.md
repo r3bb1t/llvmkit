@@ -17,6 +17,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Folding and defined behavior](#folding-and-defined-behavior) | Establish the operation's requirements before folding. A constant result does not certify the requested computation. |
 | [Publication and failure](#publication-and-failure) | Prepare one complete operation under exclusive access. Keep consumer code and destructors outside the irreversible writes. |
 | [Exact schema identity](#exact-schema-identity) | Require invariant proof carriers, sealed construction and typed field selection. Keep the LLVM type, name and memory access distinct. |
+| [Exact operand relationships](#exact-operand-relationships) | Use the same generic type when it really denotes one LLVM type. Keep a checked relationship for independently discovered inputs. |
 
 ## Operand availability
 
@@ -606,3 +607,76 @@ and [LoweredField](../../../../crates/llvmkit-ir/src/struct_schema.rs#L675).
 No fix is included. Require the nominal case to fail on the redesigned
 API regardless of the future status of the lint. Also retain legitimate
 same-schema controls. Do not rely on a compiler warning to enforce D13.
+
+## Exact operand relationships
+
+Consider a helper that can reuse either operand and return a value of
+their exact type. A regular generic suffices if `S` means one type.
+Two arbitrary `IntDyn` values could be `i37` and `i64`. A shared Rust
+category alone cannot establish that they agree.
+
+```text
+known i37 + known i37  ────────────────────► same generic helper
+imported x and y       ── check once ──┐           ▲
+classified add         ── already known ┴── exact S ┘
+```
+
+Keep a relationship as data when it must survive storage. Optionally
+open it with a fresh type for a sequence of ordinary operations. A scoped
+closure can perform the same opening internally. A library helper with
+an already classified add should take that add, preserve both operand
+roles and pass on its evidence. Never rematch it, silently cast a value
+or require guessing its width from a finite list.
+
+```rust
+// From the shape-only model. The same helper handles static and imported values.
+fn reuse<S>(first: bool, lhs: Value<S>, rhs: Value<S>) -> Value<S> {
+    if first { lhs } else { rhs }
+}
+
+let saved = {
+    make_guard!(key);
+    let [x, y] = Pair::admit(a, b)?.open(key);
+    let result = reuse(false, x, y);
+    Pair::retain(x, result)
+};
+let returned = saved.with(|[x, y]| reuse(false, x, y).id());
+```
+
+The example shows the transfer of a proof when a helper returns an
+existing definition. The equality survives closing and reopening the
+pair. Two separate openings produce independent types, even when they
+happen to describe identical widths. Combining them requires retaining
+a common proof or explicitly establishing equality across them.
+Use a plain shared generic for static cases. Do not require a separate
+guard or a pair wrapper for every static add.
+
+Choose the precise relationship an opcode needs. Equal vector element
+types alone cannot establish matching lane counts and scalability.
+A vector comparison, for example, preserves lane shape while producing
+an i1 element type. A pointer address space cannot certify a memory
+access schema. A dynamic shape proof supplies no owner, liveness or
+position proof. Keep those independent under D16.
+
+### Evidence for generic helpers
+
+[The shape model](experiments/owner-loan-probe/shapes.rs) uses synthetic
+input descriptors, with no graph, arithmetic, folder or instruction
+storage. Run the [same caller harness](experiments/owner-loan-probe/README.md#results-and-limitations)
+against [ef1ef5e5](https://github.com/r3bb1t/llvmkit/commit/ef1ef5e5)
+with these docs-only additions. On Rust 1.96.0 and 1.101.0, it accepted
+static and recovered exact types, refused differing widths, scalar
+versus vector and fixed versus scalable shapes at admission, and
+rejected independent shape mixing and pair forgery at compile time.
+The compile failures cover callers. The storage boundary still needs
+the D13 controls.
+
+Compare the existing [i37 case](../../../../crates/llvmkit-ir/tests/semantic_integer_instructions.rs#L128-L156),
+[admission method](../../../../crates/llvmkit-ir/src/ir_builder/position.rs#L827)
+and [classified editor](../../../../crates/llvmkit-ir/src/integer_binary.rs#L404).
+[LLVM's verifier](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Verifier.cpp#L4317-L4345)
+requires type equality. MLIR distinguishes
+[matching shape](https://mlir.llvm.org/doxygen/classmlir_1_1OpTrait_1_1SameOperandsAndResultShape.html)
+from [matching type](https://mlir.llvm.org/doxygen/classmlir_1_1OpTrait_1_1SameOperandsAndResultType.html).
+[Mergen's arithmetic helper](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/OperandUtils.ipp#L895-L935)
+illustrates the need to carry the resulting value across folding.
