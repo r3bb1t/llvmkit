@@ -1,5 +1,7 @@
 # M6C decision log
 
+[Short review and choices](review.md) · [Interactive example](experiments/late-branch.html)
+
 These are working design decisions on `feature-71/m6-in-progress`.
 They are open to revision with evidence. The [published doctrines](../../../../README.md#type-safety-doctrine)
 remain authoritative. The [design journal](README.md) and
