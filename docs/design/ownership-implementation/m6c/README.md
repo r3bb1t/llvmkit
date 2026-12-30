@@ -28,6 +28,44 @@ to use the same helper. Existing signatures carry no compatibility weight.
 | Publication | Share authoritative storage, operand registration, folding and immediate publication. Prepare fallible work before committing. Retain the M5 interruption guards while recovery remains necessary. |
 | Admission | Preserve evidence that survives a loan. Report only unresolved conditions, including resource failures. Never silently narrow, replace or reinterpret an operand. |
 
+### Several builders, one active module writer
+
+The [D16 working draft](doctrine-drafts.md#d16-identity-ownership-and-authority-are-independent)
+separates the lifetime of a builder from the duration of a graph write.
+Keep dedicated builders for unfinished functions and blocks. An application
+can own builders for mutually recursive functions at the same time and
+move work between helpers or a queue. End the temporary loan before
+switching blocks. This requires no public suspend or resume operation.
+
+The working choice is one active writer per module. For example, emitting
+a call from `foo` to `bar` adds an instruction to `foo`, registers a use
+of `bar` and updates module change tracking. Publish those effects together
+through the same authoritative storage in both APIs. A short loan may
+cover a sequence of instructions. Independent modules can be written
+concurrently.
+
+```text
+time             ------------------------------------------->
+foo builder      [ emit call to bar ]              [ emit ... ]
+bar builder                           [ emit ... ]
+module writer    [       foo        ] [   bar    ] [   foo    ]
+```
+
+An ordinary helper can borrow a writer for a fixed position. A scoped
+helper can use the same emission operations. Reserve terminators for a
+builder that owns the open body. A successful terminator consumes that
+authority. A caller retaining a label can still target that block while
+its predecessor list is open.
+
+**Still under review.** The exact loan API, the way to protect a caller's
+chosen destination against replacement, and admission for same-brand
+owners need evidence together. A callable identity must preserve its
+agreed signature across loans. It cannot grant a second definition.
+Module completion must distinguish an intentional external declaration
+from an abandoned definition. The existing
+[completion rules](#finishing-a-function) cover obligations within a
+function. The proposed module contract needs a separate demonstration.
+
 ### One helper, ordinary and scoped calls
 
 This excerpt uses the isolated [operand experiment](experiments/operand-probe/src/main.rs).

@@ -11,6 +11,7 @@ candidates for review and do not assign public API names.
 | [D13](#d13-enforce-invariants-inside-the-implementation) | Principle accepted | Can an internal caller express the forbidden combination? |
 | [D14](#d14-keep-constraints-local) | Proposed | Which operation needs this bound? |
 | [D15](#d15-self-describing-apis) | Accepted as a separate doctrine for review | Can a caller discover the next legal step? |
+| [D16](#d16-identity-ownership-and-authority-are-independent) | Accepted for the working draft | What identifies the object, who owns it and what permits this operation? |
 
 ## D12. Preserve established facts
 
@@ -98,6 +99,37 @@ Apply the rule to ordinary exclusive calls, scoped calls and helpers shared
 between them. Rust controls the final rendering and many borrow-checker
 messages. The meaningful test is whether the error identifies the relevant
 requirement and avoids misleading advice.
+
+## D16. Identity, ownership and authority are independent
+
+Represent object identity, ownership, mutation authority and established
+semantic facts independently whenever their lifetimes or validity conditions
+differ. A persistent identity alone grants no mutation authority. Exclusive
+access alone establishes no particular object identity. Releasing temporary
+access preserves every semantic fact whose premises remain valid.
+
+Consider a caller that keeps a block ID, an open block builder and an
+integer defined in that block. It lends a writer to a helper, then emits
+into another block before returning to the first.
+
+| What the caller has | What it establishes |
+| --- | --- |
+| Block ID | Which block to resolve. A copy cannot reopen a terminated body. |
+| Open block builder | The unique right to finish that body. The module owns the graph. |
+| Temporary writer | Access to emit at the admitted position for this loan. |
+| Typed definition | Its identity and type. Each use also needs evidence of availability at that point. |
+
+Appending elsewhere can preserve availability at the original block's
+end. Adding a predecessor to a join can invalidate a claim that a definition
+reaches it along every path. Apply [D12](#d12-preserve-established-facts)
+to the particular fact and the change that could invalidate it.
+
+Apply the same distinction to internal helpers under
+[D13](#d13-enforce-invariants-inside-the-implementation). A helper with
+`&mut T` and another `T` can replace the referent in safe Rust. When a
+helper must preserve its caller's destination, establish that guarantee
+separately. Check both ordinary and scoped calls, including owners that
+share a Rust brand under D7.
 
 ## Related question for D8
 
