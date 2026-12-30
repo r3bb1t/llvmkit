@@ -1,5 +1,8 @@
 # M6C construction and ownership discussion
 
+See the [decision log](decisions.md) for subsequent research, working
+decisions and the limits of the isolated experiments.
+
 This checkpoint preserves a design discussion against
 [`34be0f7a`](https://github.com/r3bb1t/llvmkit/commit/34be0f7a5faaa1a5d71c8257061cc349b2adb2e6).
 Read the [auxiliary doctrine drafts](doctrine-drafts.md) alongside the
@@ -196,12 +199,12 @@ equality. This model used a fresh function identity and permanently fixed
 incoming edges. It did not establish the contract for shared destinations,
 backedges, editing or owners sharing a brand.
 
-**Open design test.** Can a separate crate implement that example in safe
-Rust using public, domain-independent primitives? The experiment gave the
-model library responsibility for storing and projecting the fields.
-Decide how much of that responsibility is necessary. A struct derive,
-the spelling of field updates and a particular container API remain
-experimental. See the [proposed downstream design test](doctrine-drafts.md#downstream-design-test).
+**Downstream design test.** The [separate crate experiment](experiments/d13-probe/README.md)
+implements named, nested state with public primitives in safe Rust.
+The model library retains the relationship between a block and typed
+operands. The [internal acceptance test](decisions.md#internal-acceptance-test)
+explains why this still leaves an open D13 problem. Field syntax and
+container policy belong to the consumer.
 
 ## Conditional branch destinations
 

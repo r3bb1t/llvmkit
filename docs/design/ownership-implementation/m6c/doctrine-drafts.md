@@ -62,6 +62,11 @@ an unchecked assumption, a suppressed failure or a partial graph update.
 Keep interruption recovery until a stronger publication protocol has been
 demonstrated.
 
+Try to recombine individually valid pieces inside the library. Include
+the module that owns the representation in this review. A privacy error
+in a downstream crate establishes only that the caller cannot reach the
+fields. See the [internal swap counterexample](decisions.md#internal-acceptance-test).
+
 ## D14. Keep constraints local
 
 Make a builder or operation carry the relationships it needs. Keep

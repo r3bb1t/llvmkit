@@ -1,0 +1,93 @@
+rustc 1.101.0 (4fe83d837 2026-12-22)
+depth=0 visits=2 returns=2 events=17 availability checks=0
+depth=1 visits=4 returns=3 events=29 availability checks=0
+depth=16 visits=34 returns=18 events=209 availability checks=0
+depth=256 visits=514 returns=258 events=3089 availability checks=0
+PASS fixed full in downstream -- compiled and ran
+PASS fixed crossed in downstream -- rejected (E0308)
+PASS erase by boxing recursively -- rejected (recursion limit)
+PASS same queue different P -- rejected (E0308)
+PASS ID + block wrong pairs storable -- compiled and ran
+PASS ID + correct recover needs check -- compiled and ran
+PASS ID use without check -- rejected (E0308)
+PASS wrong before enqueue -- rejected (this definition is not available on the selected path)
+PASS correct before enqueue -- compiled and ran
+PASS sibling via value -- rejected (E0499)
+PASS direct saved identity -- rejected (E0277)
+PASS sibling via swap references -- rejected (E0499)
+PASS sibling via closure -- rejected (lifetime may not live long enough)
+PASS return ID from closure -- compiled and ran
+PASS sibling via value id -- rejected (E0308)
+PASS wrong function same shape -- rejected (E0716)
+PASS wrong flag at update -- rejected (E0308)
+PASS wrong flag at declaration -- rejected (E0308)
+PASS right type wrong meaning -- compiled and ran
+PASS wrong block at ret -- rejected (E0499)
+PASS ret twice -- rejected (E0382)
+PASS forge local proof -- rejected (E0277)
+PASS split field and block -- rejected (E0616)
+rustc 1.101.0 (4fe83d837 2026-12-22)
+control add accepted, equals left result = false, independent availability check = Ok(())
+whole_job add accepted, equals left result = true, independent availability check = Ok(())
+internal_builder_mix rejected E0616
+internal_recombine rejected E0277
+internal_overlapping_loan rejected E0499
+inner_storage_mix_control add accepted, equals left result = true, independent availability check = Err(Unavailable)
+opaque_control opaque bytes=32 / Closure depth=256 visits=514, independent audit passed
+opaque_swap_jobs opaque bytes=32 / Closure depth=256 visits=514, independent audit passed
+opaque_swap_saved rejected E0609
+opaque_visit_mix rejected E0499
+opaque_later_mix rejected E0499
+opaque_reuse rejected E0382
+opaque_raw_edit_control compiled, deliberate corruption detected by sibling operand
+rustc 1.96.0 (ac68faa20 2026-05-25)
+depth=0 visits=2 returns=2 events=17 availability checks=0
+depth=1 visits=4 returns=3 events=29 availability checks=0
+depth=16 visits=34 returns=18 events=209 availability checks=0
+depth=256 visits=514 returns=258 events=3089 availability checks=0
+PASS fixed full in downstream -- compiled and ran
+PASS fixed crossed in downstream -- rejected (E0308)
+PASS erase by boxing recursively -- rejected (recursion limit)
+PASS same queue different P -- rejected (E0308)
+PASS ID + block wrong pairs storable -- compiled and ran
+PASS ID + correct recover needs check -- compiled and ran
+PASS ID use without check -- rejected (E0308)
+PASS wrong before enqueue -- rejected (this definition is not available on the selected path)
+PASS correct before enqueue -- compiled and ran
+PASS sibling via value -- rejected (E0499)
+PASS direct saved identity -- rejected (E0277)
+PASS sibling via swap references -- rejected (E0499)
+PASS sibling via closure -- rejected (lifetime may not live long enough)
+PASS return ID from closure -- compiled and ran
+PASS sibling via value id -- rejected (E0308)
+PASS wrong function same shape -- rejected (E0716)
+PASS wrong flag at update -- rejected (E0308)
+PASS wrong flag at declaration -- rejected (E0308)
+PASS right type wrong meaning -- compiled and ran
+PASS wrong block at ret -- rejected (E0499)
+PASS ret twice -- rejected (E0382)
+PASS forge local proof -- rejected (E0277)
+PASS split field and block -- rejected (E0616)
+rustc 1.96.0 (ac68faa20 2026-05-25)
+control add accepted, equals left result = false, independent availability check = Ok(())
+whole_job add accepted, equals left result = true, independent availability check = Ok(())
+internal_builder_mix rejected E0616
+internal_recombine rejected E0277
+internal_overlapping_loan rejected E0499
+inner_storage_mix_control add accepted, equals left result = true, independent availability check = Err(Unavailable)
+opaque_control opaque bytes=32 / Closure depth=256 visits=514, independent audit passed
+opaque_swap_jobs opaque bytes=32 / Closure depth=256 visits=514, independent audit passed
+opaque_swap_saved rejected E0609
+opaque_visit_mix rejected E0499
+opaque_later_mix rejected E0499
+opaque_reuse rejected E0382
+opaque_raw_edit_control compiled, deliberate corruption detected by sibling operand
+LLVM verifier version 22.1.2
+trace at depth 0 accepted
+right arm uses left result rejected: Instruction does not dominate all uses!
+  %v6 = add i64 %v0, %v1
+  %v11 = add i64 %v6, %v1
+left arm returns old input accepted
+trace at depth 1 accepted
+trace at depth 16 accepted
+trace at depth 256 accepted
