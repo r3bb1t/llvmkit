@@ -22,6 +22,7 @@ to use the same helper. Existing signatures carry no compatibility weight.
 | Construction | Separate append-only authority from general editing. Bind a writer to an open block. Give it a fixed insertion point that advances through its own emissions. |
 | Termination | Consume the unique open builder on success. A copyable label identifies a destination and cannot reopen it. The function signature determines the return type. |
 | Control flow | Support typed block parameters when the shape is known. Allow discovery of blocks and incoming edges at runtime. Closing the outgoing instruction stream and sealing incoming edges are independent events. |
+| Conditional branches | Keep `cond_br` and [choose each destination independently](#conditional-branch-destinations). A fresh sealed successor inherits availability from the branch. |
 | Completion | [Finish the function](#finishing-a-function) to close remaining predecessor lists. Seal an individual block early when its predecessors are known. Reject incomplete construction. |
 | Analysis | [Read the optimized source](#read-only-analysis-and-reconstruction) and accumulate or return application-defined facts. Reconstruct in an independently owned module. |
 | Results | Return the typed value actually produced. Folding can produce a constant or reuse a definition. Callers needing an instruction can inspect the graph. |
@@ -126,6 +127,80 @@ pointee schema. Preserve classified operand relationships through helper
 calls, including dynamic equality learned from imported IR. See the
 [classification record](../../classified-instruction-operands.md) and
 [schema experiment](schema-variance.md).
+
+## Trace construction and shared blocks
+
+A frontend can visit the same source address repeatedly and emit a
+different sequence of IR blocks for each visit. It owns the worklist,
+the meaning of each variable and its current typed value ID. It can fold
+an operation immediately, save the result and continue after releasing
+the writer. The source address alone cannot establish IR block identity.
+
+For example, the [Mergen walkthrough](https://nac-l.github.io/2025/01/25/lifting_0.html)
+shows how repeated visits to a dispatcher become a sequence of operations.
+The [unrolled example](https://nac-l.github.io/assets/img/test_vm_cfg_unrolled.svg)
+can carry a result directly to its next use. If a frontend instead shares
+one block across paths, a value that differs by path may need a block
+parameter. Both workflows are first-class. Automatic SSA variable management
+is optional. Registers, path selection and decisions to share code belong
+to the application.
+
+## Conditional branch destinations
+
+**Decision.** Keep a single consuming `cond_br`. Each arm can target an
+existing destination whose incoming edges are still open, or request a
+fresh block sealed to the edge being created. This covers a branch to
+existing labels, a fork into fresh blocks and a mixture of the two.
+The caller makes the choice explicitly. Creating an ordinary block does
+not seal it.
+
+The mixed case arises at the end of a loop. The header accepts the edge
+back into the loop. The exit only needs the edge that leaves it.
+
+```text
+           entry
+             |
+    +----> header
+    |        |
+    |       body     x = a + b
+    |        |
+    +--yes-- again? --no--> exit     return x
+```
+
+In this Rust sketch, `body` owns the open instruction stream and
+`header` is a destination without block parameters. The spelling
+`NewBlock::sealed()` and the result fields are provisional.
+
+```rust
+let x = body.int_add(a, b)?;
+let branch = body.cond_br(again, &header, NewBlock::sealed())?;
+let exit = branch.else_block;
+exit.ret(x)?;
+```
+
+The exit has an open body and a closed predecessor list. An ordinary
+definition available before the branch, such as `x`, remains available
+there. The same rule applies to an ordinary writer and a scoped loan.
+An independent ID still needs evidence at its use. A definition made
+inside one child cannot be used in its sibling on the strength of the
+fork alone.
+
+The guarantee depends on excluding later incoming edges throughout
+append-only construction. A saved block ID, a pending switch case or
+an internal helper must never provide another way into the sealed exit.
+Choose an open destination when more paths may arrive. If an editor
+later changes the graph, it must invalidate or reestablish affected
+availability proofs.
+
+[Mergen's `solvePath`](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/analysis/PathSolver.ipp)
+resolves the arms independently.
+[LLVM's `ForExprAST::codegen`](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/examples/Kaleidoscope/Chapter5/toy.cpp)
+uses an existing loop header and a fresh exit. The sealing guarantee is
+an llvmkit design choice. An isolated Rust model accepted mixed targets
+and parent values. It rejected a sibling's local value and a branch back
+into a sealed child. The model covered type relationships only. Graph
+publication, error recovery, dynamic worklists and owners sharing a Rust
+brand remain open for this API.
 
 ## Incoming values and the lifetime of a PHI
 
