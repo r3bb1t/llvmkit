@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llvmkit · Can this use survive a new branch?</title>
+<style>
+:root{color-scheme:light dark;--paper:#f5f6ef;--surface:#fff;--ink:#172e2d;--faint:#526765;--line:#cbd6d1;--good:#00695a;--wash:#e0f6e8;--hot:#b33814;--alert:#ffefe0}
+@media(prefers-color-scheme:dark){:root{--paper:#111d1d;--surface:#182a2a;--ink:#f4f3e8;--faint:#b5cbc9;--line:#455957;--good:#86ebc2;--wash:#133c33;--hot:#ff9b72;--alert:#402720}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.48 system-ui,sans-serif}
+main{width:min(960px,100%);margin:auto;padding:clamp(14px,4vw,36px)}
+header{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:10px;font-size:12px;letter-spacing:.13em;text-transform:uppercase}
+h1{font-size:clamp(25px,4vw,40px);line-height:1.13;letter-spacing:-.04em;margin:22px 0 10px}
+p{margin:0 0 14px}
+.lead{max-width:70ch;color:var(--faint)}
+nav{display:flex;gap:6px;padding:4px;background:var(--surface);border-radius:13px;border:1px solid var(--line);margin:18px 0 12px}
+button{color:inherit;font:inherit;font-weight:650;font-size:clamp(12px,1.9vw,16px);border:0;cursor:pointer;background:transparent;flex:1;padding:12px 2px;line-height:1.2;border-radius:9px}
+button:hover{background:var(--wash)}
+button:focus-visible{outline:3px solid var(--hot);outline-offset:3px}
+button[aria-pressed=true]{color:var(--surface);background:var(--ink)}
+section{display:grid;grid-template-columns:1.14fr 1fr;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:clamp(10px,2.4vw,23px);gap:22px}
+svg{display:block;width:100%;margin:auto;max-width:440px}
+svg text{font:600 16px system-ui;fill:var(--ink);text-anchor:middle}
+svg .small{fill:var(--faint);font:14px ui-monospace,monospace}
+svg rect{fill:var(--surface);stroke:var(--line);stroke-width:1.4}
+.edge{fill:none;stroke:var(--faint);stroke-width:2.5;marker-end:url(#arrow)}
+#route{stroke:var(--danger);marker-end:url(#branch)}
+#tail{stroke:var(--danger);marker-end:url(#branch)}
+#decision rect{fill:var(--fill);stroke:var(--danger)}
+#decision text{fill:var(--danger)}
+[data-mode="0"],[data-mode="2"]{--danger:var(--good);--fill:var(--wash)}
+[data-mode="1"]{--danger:var(--hot);--fill:var(--alert)}
+[data-mode="0"] #route{display:none}
+.status{color:var(--danger);font-size:12px;font-weight:750;letter-spacing:.12em;text-transform:uppercase}
+h2{font-size:clamp(21px,3vw,26px);line-height:1.17;margin:9px 0 14px}
+pre{margin:10px 0 14px;background:var(--paper);padding:14px;border-radius:10px;overflow:auto;line-height:1.45;font-size:clamp(12px,1.55vw,14px)}
+article{min-width:0}
+#explanation{color:var(--faint)}
+#result{color:var(--danger);font-weight:620;margin:0}
+footer{padding:16px 3px;color:var(--faint);font-size:14px}
+@media(max-width:680px){section{grid-template-columns:1fr;gap:12px}svg{max-width:350px}article{padding:3px 4px 8px}pre{padding:10px;font-size:12px}header{font-size:10px}}
+</style>
+</head>
+<body>
+<main data-mode="0">
+<header><strong>llvmkit / M6C</strong><span>Control flow · 01</span></header>
+<h1>Can this use survive a new branch?</h1>
+<p class="lead">The left block computes <code>x</code>. Follow each route to the return. Every route that uses <code>x</code> must have computed it first.</p>
+<nav aria-label="Graph scenario">
+<button aria-pressed="true" data-mode="0">1 · Before</button>
+<button aria-pressed="false" data-mode="1">2 · New path</button>
+<button aria-pressed="false" data-mode="2">3 · Repair</button>
+</nav>
+<section>
+<svg viewBox="0 0 368 412" role="img" aria-labelledby="graph-title graph-description">
+<title id="graph-title">Paths to a return instruction</title>
+<desc id="graph-description">Only the left path reaches the return of x. The other block returns zero.</desc>
+<defs>
+<marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="var(--faint)"/></marker>
+<marker id="branch" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="var(--danger)"/></marker>
+</defs>
+<path class="edge" d="M184 50V65H87V92"/>
+<path class="edge" d="M184 50V65H281V92"/>
+<path class="edge" d="M87 154V178H149V202"/>
+<path class="edge" id="route" d="M281 154V178H219V202"/>
+<path class="edge" id="tail" d="M184 265V293"/>
+<path class="edge" d="M184 335V361"/>
+<rect x="110" y="6" width="148" height="44" rx="10"/><text x="184" y="34">entry</text>
+<rect x="5" y="94" width="164" height="60" rx="10"/><text x="87" y="118">left</text><text x="87" y="141" class="small">x = a + 1</text>
+<rect x="199" y="94" width="164" height="60" rx="10"/><text x="281" y="118">other</text><text x="281" y="141" class="small" id="other">return 0</text>
+<g id="decision"><rect x="46" y="204" width="276" height="61" rx="10"/><text x="184" y="228">middle</text><text x="184" y="251" class="small" id="middle">x is available</text></g>
+<rect x="85" y="295" width="198" height="40" rx="10"/><text x="184" y="320">source</text>
+<rect x="50" y="363" width="268" height="43" rx="10"/><text id="join" x="184" y="390">join · return x via PHI</text>
+</svg>
+<article aria-live="polite">
+<div class="status" id="status">Verifier accepts</div>
+<h2 id="heading">Only one path reaches the join</h2>
+<p id="explanation">The other path returns early. The source sends x to the join. This is safe in the graph shown.</p>
+<pre id="ir">join:
+  %p = phi i32 [ %x, %source ]
+  ret i32 %p</pre>
+<p id="result">During discovery, this proof still depends on who may enter middle.</p>
+</article>
+</section>
+<footer>These are alternative completed graphs. Once a block returns, an append-only builder cannot replace its return. Choose the edges during construction or use an explicit editor.</footer>
+</main>
+<script>
+const cases = [
+  ["return 0","x is available","join · return x via PHI","Verifier accepts","Only one path reaches the join","The other path returns early. The source sends x to the join. This is safe in the graph shown.","join:\n  %p = phi i32 [ %x, %source ]\n  ret i32 %p","During discovery, this proof still depends on who may enter middle."],
+  ["go to middle","x is missing on one path","join · invalid use of x","Verifier rejects","One path skips the definition","The new path goes straight to middle. The source and join still have exactly the same incoming edges as before. They now receive control from a path where x was never computed.","join:\n  %p = phi i32 [ %x, %source ]\n  ret i32 %p","Closing only the source and join is insufficient. The bypass enters earlier."],
+  ["supply 0","v = PHI(x or 0)","join · return v via PHI","Verifier accepts","Choose at the first meeting point","The caller explicitly chooses 0 for the other path. The PHI in middle uses x when control arrives from left and 0 when it arrives from other. Both paths can now pass v through source.","middle:\n  %v = phi i32 [ %x, %left ],\n               [ 0, %other ]\n  br label %source\nsource:\n  br label %join\njoin:\n  %p = phi i32 [ %v, %source ]\n  ret i32 %p","The application chooses the values. The proposed API enforces the type and where each value may be used."]
+];
+const buttons = document.querySelectorAll("button");
+function show(index){
+  document.querySelector("main").dataset.mode = index;
+  for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.mode === String(index)));
+  ["other","middle","join","status","heading","explanation","ir","result"].forEach((id,i)=>document.getElementById(id).textContent=cases[index][i]);
+  document.getElementById("graph-description").textContent=cases[index][5];
+}
+for(const button of buttons) button.addEventListener("click",()=>show(Number(button.dataset.mode)));
+show(0);
+</script>
+</body>
+</html>

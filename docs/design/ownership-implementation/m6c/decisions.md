@@ -18,6 +18,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Publication and failure](#publication-and-failure) | Prepare one complete operation under exclusive access. Keep consumer code and destructors outside the irreversible writes. |
 | [Exact schema identity](#exact-schema-identity) | Require invariant proof carriers, sealed construction and typed field selection. Keep the LLVM type, name and memory access distinct. |
 | [Exact operand relationships](#exact-operand-relationships) | Use the same generic type when it really denotes one LLVM type. Keep a checked relationship for independently discovered inputs. |
+| [Observation during construction](#observation-during-construction) | Distinguish a literal constant from an inferred value. Preserve durable facts across loans and scope conclusions to their premises. |
 
 ## Operand availability
 
@@ -199,6 +200,13 @@ For a caller requiring at least one path, expose that as a stronger
 precondition. Do not silently add an incoming value.
 
 ## Availability while adding paths
+
+[Open the interactive branch example](experiments/late-branch.html)
+in a local browser. Compare the original route, the bypass and the
+explicit repair. All three are alternative completed graphs. Both
+llvmkit and LLVM 22.1.2 verified the repair, where a PHI in `middle`
+takes `%x` from `left` and zero from `other` before passing its result
+through `source`.
 
 For a late PHI input, ask whether the value is available on the
 **original incoming edge**. The position where a helper happens to be
@@ -680,3 +688,76 @@ requires type equality. MLIR distinguishes
 from [matching type](https://mlir.llvm.org/doxygen/classmlir_1_1OpTrait_1_1SameOperandsAndResultType.html).
 [Mergen's arithmetic helper](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/OperandUtils.ipp#L895-L935)
 illustrates the need to carry the resulting value across folding.
+
+## Observation during construction
+
+A frontend storing an integer result needs to answer two questions.
+
+| Question | Authority for the answer |
+| --- | --- |
+| Is the exact result a `ConstantInt`? | Inspect the actual definition, including a result returned by the folder. |
+| Does analysis currently prove a constant value? | Inspect the graph and any path assumptions under which the analysis is justified. |
+
+One answer can change while the other stays the same. I ran
+[the standalone query](experiments/known-bits-at-joins.rs) against
+[27e7de52](https://github.com/r3bb1t/llvmkit/commit/27e7de52).
+It uses three independently completed and verified functions.
+Each has a PHI whose first input is 42.
+
+| Other path | Actual constant object | `compute_known_bits` gives a constant |
+| --- | --- | --- |
+| Returns early | no | 42 |
+| Supplies 42 | no | 42 |
+| Supplies 43 | no | no |
+
+The query checks the broader `Constant` category. The PHI fails even
+that test. The negative analysis result in the last row says that the
+full constant is unknown. Other bits can still be known. No pass replaced
+the PHI in this experiment.
+
+**Construction rule.** Allow direct observation of already established
+facts under a short read, including the actual folded result. An
+application can retain its typed ID and exact literal bits across later
+writer loans while the underlying definition is preserved. It can also
+store conditional analysis results as its own data. A result relying on
+the current predecessor set, memory, flags or assumptions cannot become
+a durable operand proof solely because it was saved. Give analysis of a
+draft only the inputs it can soundly reason about. Model missing PHI
+inputs as unknown for a conservative analysis or decline the query.
+Never feed an incomplete PHI to a finished-graph analysis as if all
+inputs were present. Even a sealed PHI can depend on other open PHIs.
+
+```text
+actual constant 42       → store the exact value and its type
+PHI inferred to be 42    → retain the PHI ID and the reason for the inference
+new input 43             → retain the ID, reconsider that inference
+```
+
+[The Mergen article](https://nac-l.github.io/2025/01/25/lifting_0.html)
+discusses using LLVM reasoning to choose where to continue. The
+[solver](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/analysis/PathSolver.ipp#L426-L469)
+keeps branch assumptions separate and leaves an unresolved default
+for heuristic outcomes. The client owns the choice to follow a path,
+fork work or defer a decision. A compiler folding conditions has the
+same underlying need. An unconditional IR rewrite requires a proof
+valid at the use, independent of temporary client assumptions.
+
+See [llvmkit's PHI analysis](../../../../crates/llvmkit-ir/src/analysis/value_tracking.rs#L2142)
+and [LLVM's incoming context and intersection](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/Analysis/ValueTracking.cpp#L1918-L1977).
+Reproduce on Rust 1.96.0 from the repository root.
+
+```sh
+out=$(mktemp -d)
+cargo +1.96.0 build --locked -p llvmkit-asmparser --lib --message-format=json > "$out/build.jsonl"
+read_lib() {
+    python3 -c 'import json,sys
+print(next(r["filenames"][0] for r in map(json.loads, sys.stdin)
+           if r.get("target", {}).get("name") == sys.argv[1]))' "$1" < "$out/build.jsonl"
+}
+parser=$(read_lib llvmkit_asmparser)
+rustc +1.96.0 --edition 2024 -D warnings --extern llvmkit_ir="$(read_lib llvmkit_ir)" \
+    --extern llvmkit_asmparser="$parser" -L "dependency=$(dirname "$parser")/deps" \
+    docs/design/ownership-implementation/m6c/experiments/known-bits-at-joins.rs \
+    -o "$out/check"
+"$out/check"
+```
