@@ -12,6 +12,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Repeated destinations](#repeated-destinations) | Supply one exact value per source, destination and PHI. Keep every edge and every corresponding use. Admit a branch as a whole. |
 | [Function completion](#function-completion) | Check outstanding work through a shared borrow. On success consume the writer. On refusal return it unchanged. |
 | [Availability while adding paths](#availability-while-adding-paths) | Prove a value reaches its actual use through future appends. A current dominator tree alone is insufficient. |
+| [Module admission](#module-admission) | Expose ordinary modules only after verification. Keep construction, diagnostic input and arbitrary editing distinct. |
 
 ## Operand availability
 
@@ -232,3 +233,83 @@ Its choices about which state to merge or widen stay with the client.
 The open issue is the Rust representation of durable source evidence in
 a heterogeneous worklist. Do not assign a generic proof to edge-defined
 results without checking their LLVM-specific rules.
+
+## Module admission
+
+Reserve the convenient public type `Module<B>` for a verified graph.
+Keep the proof inside the implementation and make each transition
+visible in the method's contract. This is a working proposal for D8,
+pending doctrine review.
+
+```text
+parse_verified(text) ──┐
+                       │
+ModuleBuilder.finish ──┼──► verified Module ── inspect ──► same Module
+                       │           │
+ModuleEditor.finish ───┘           └── into_editor ──► draft again
+```
+
+* Parsing is a one-call verified import by default. Keep the distinction
+  between malformed input, a violated IR rule, a recognized unsupported
+  feature and a resource failure. Report the stage and source location
+  where possible. Early detection of a malformed PHI should keep its
+  precise diagnostic. Do not promise that syntax alone distinguishes all
+  unsupported IR. An optional diagnostic reader may return errors, spans
+  and a partial syntax view. It must not mint a module or proof-bearing
+  operand. Inference of missing declarations and semantic upgrades
+  require an explicit import policy. No implicit graph repair.
+* Construction offers scoped and ordinary observations of facts already
+  established. A caller can inspect a folded constant or a finished block
+  while other functions remain incomplete. Only the module boundary can
+  discharge remaining cross-function, symbol, metadata and global rules.
+  A completed function in a draft cannot be used to enter an arbitrary
+  verified-module pass pipeline.
+* Inspection preserves verification. Arbitrary editing consumes it
+  **before** mutation. The editor must establish verification for its
+  exact output before returning a module, including when a callback
+  unwinds or exits early. No stale verified alias can survive. An
+  abandoned editor need not recover the old graph automatically.
+  Validation can reuse evidence only for the precise graph and rules
+  covered. Keep the independent verifier until constructive coverage
+  is demonstrated.
+
+```rust
+// Proposed spellings. Both readers consume a shared source view.
+let source = Module::parse_verified(text)?;
+let facts = analyze(&source)?;
+let mut output = ModuleBuilder::new(name)?;
+rebuild(&source, &facts, &mut output)?;
+let result = output.finish()?;
+```
+
+[bin_lift checks its completed output](https://github.com/r3bb1t/bin_lift/blob/63be22cbf5a6e2227308f5351af5df85f5d85167/crates/lift-llvmkit/tests/end_to_end.rs#L92-L136).
+[Mergen runs successive optimization pipelines](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/MergenPB.hpp#L36-L105).
+Neither workload needs to publish an unfinished graph as verified.
+[llvm-as](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/tools/llvm-as/llvm-as.cpp#L121-L153)
+performs verification as a distinct step after parsing.
+[llvmlite exposes both steps](https://llvmlite.readthedocs.io/en/v0.26.0/user-guide/binding/modules.html).
+
+### Why the distinction matters
+
+At [7f91c539](https://github.com/r3bb1t/llvmkit/commit/7f91c539),
+rust-analyzer resolved [the parser](../../../../crates/llvmkit-asmparser/src/parser.rs#L251)
+to `Module<DynBrand, Unverified>` and
+[verification](../../../../crates/llvmkit-ir/src/module.rs#L7705) to
+`Module<B, Verified>`. Calling those two operations on the
+[late-path examples](experiments/availability-under-growth/README.md#cross-checks-against-actual-ir)
+gave a concrete reason to keep both phases internally.
+
+| Input | Current llvmkit parse | Separate verification |
+| --- | --- | --- |
+| Same predecessor twice with different PHI inputs | Reject | No module |
+| New path bypasses the definition | Accept | Reject |
+| Invoke result used on the matching normal edge | Accept | Accept |
+| Invoke result used on the unwind edge | Accept | Reject |
+| `define i32 @z() { ret i32 poison }` | Accept | Accept |
+
+The same poison return also passed LLVM 22.1.2. The
+[LLVM UB manual](https://llvm.org/docs/UndefinedBehavior.html)
+explains why structural admission cannot prove defined behavior for
+all executions. D10 still needs a distinct contract for potentially
+undefined operations. A verifier result cannot authorize dropping
+poison, assuming a denominator is nonzero or substituting a default.

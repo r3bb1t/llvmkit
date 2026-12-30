@@ -171,8 +171,9 @@ could likewise return a usable module only after validation. A caller may
 drop or abandon unfinished work in safe Rust. A consuming terminator alone
 cannot prove that a whole function is complete.
 
-This is an open design question. It needs an account of dynamic joins,
-arbitrary edits, verification, parse failures and interrupted publication.
+The [working module boundary](decisions.md#module-admission) reserves
+ordinary modules for verified IR. The proposal still needs review,
+including interrupted publication and the interaction with D10.
 Structural validity also leaves separate questions about LLVM semantics
 such as poison, target restrictions and runtime behavior. The stronger
 contract has not been established by the isolated models.
