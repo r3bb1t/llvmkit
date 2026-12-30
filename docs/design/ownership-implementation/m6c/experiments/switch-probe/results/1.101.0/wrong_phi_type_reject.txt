@@ -1,0 +1,16 @@
+error[E0277]: this block expects incoming PHI values matching `(i64,)`
+   --> target/stable/fixtures/wrong_phi_type_reject.rs:12:35
+    |
+ 12 |     sw.add_case(&mut f,7_i32,join.incoming((selector,)))?;
+    |                                   ^^^^^^^^ ----------- `(IntValue<'_, i32>,)` doesn't satisfy the trait bound
+    |                                   |
+    |                                   received `(IntValue<'_, i32>,)` here
+    |
+    = help: the trait `PhiValues<'_, (i64,)>` is not implemented for `(IntValue<'_, i32>,)`
+note: required by a bound in `switch_probe::BasicBlock::<'f, P>::incoming`
+   --> src/lib.rs:419:24
+    |
+414 | impl<'f, P: Parameters> BasicBlock<'f, P> {
+...
+419 |     pub fn incoming<A: PhiValues<'f, P>>(&self, values: A) -> Incoming<'_, 'f> {
+    |                        ^^^^^^^^^^^^^^^^ required by this bound in `BasicBlock::<'f, P>::incoming`

@@ -1,0 +1,10 @@
+error[E0505]: cannot move out of `exit` because it is borrowed
+  --> target/1.96.0/fixtures/old_shape_reject.rs:12:11
+   |
+ 8 |     let (exit,exit_body) = f.append_block::<()>()?;
+   |          ---- binding `exit` declared here
+...
+11 |     let to=exit.incoming(());
+   |            ---- borrow of `exit` occurs here
+12 |     let _=exit.add_phi::<i64>(&mut f)?;sw.add_case(&mut f,7_i32,to)?;
+   |           ^^^^ move out of `exit` occurs here                   -- borrow later used here

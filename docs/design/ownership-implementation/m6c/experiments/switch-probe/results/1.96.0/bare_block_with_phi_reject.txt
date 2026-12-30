@@ -1,0 +1,21 @@
+error[E0277]: expected an open destination in this function
+   --> target/1.96.0/fixtures/bare_block_with_phi_reject.rs:12:30
+    |
+ 12 |     sw.add_case(&mut f,7_i32,&join)?;
+    |        --------              ^^^^^ the trait `Destination<'_>` is not implemented for `&switch_probe::BasicBlock<'_, (i64,)>`
+    |        |
+    |        required by a bound introduced by this call
+    |
+    = note: pass &block for a plain target or block.incoming(values) for a target with PHIs
+help: the trait `Destination<'_>` is not implemented for `&switch_probe::BasicBlock<'_, (i64,)>`
+      but it is implemented for `&switch_probe::BasicBlock<'_, ()>`
+   --> src/lib.rs:194:1
+    |
+194 | impl<'f> Destination<'f> for &BasicBlock<'f> {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for that trait implementation, expected `()`, found `(i64,)`
+note: required by a bound in `SwitchInst::<'f, W>::add_case`
+   --> src/lib.rs:543:41
+    |
+543 |     pub fn add_case<K: CaseValue<W>, D: Destination<'f>>(
+    |                                         ^^^^^^^^^^^^^^^ required by this bound in `SwitchInst::<'f, W>::add_case`

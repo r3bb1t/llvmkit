@@ -1,0 +1,22 @@
+error[E0277]: this switch case requires an integer constant of type i32
+   --> target/stable/fixtures/argument_as_key_reject.rs:12:24
+    |
+ 12 |     sw.add_case(&mut f,selector,join.incoming((wide,)))?;
+    |        --------        ^^^^^^^^ found `IntValue<'_, i32>` here
+    |        |
+    |        required by a bound introduced by this call
+    |
+    = help: the trait `CaseValue<i32>` is not implemented for `IntValue<'_, i32>`
+    = note: use a matching Rust integer or ConstantInt
+help: the trait `CaseValue<W>` is implemented for `ConstantInt<W>`
+   --> src/lib.rs:93:1
+    |
+ 93 | impl<W: Integer> CaseValue<W> for ConstantInt<W> {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `SwitchInst::<'f, W>::add_case`
+   --> src/lib.rs:543:24
+    |
+538 | impl<'f, W: Integer> SwitchInst<'f, W> {
+...
+543 |     pub fn add_case<K: CaseValue<W>, D: Destination<'f>>(
+    |                        ^^^^^^^^^^^^ required by this bound in `SwitchInst::<'f, W>::add_case`

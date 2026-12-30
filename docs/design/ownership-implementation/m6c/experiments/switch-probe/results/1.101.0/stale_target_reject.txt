@@ -1,0 +1,10 @@
+error[E0505]: cannot move out of `join` because it is borrowed
+  --> target/stable/fixtures/stale_target_reject.rs:12:5
+   |
+ 9 |     let (join,body) = f.append_block::<(i64,)>()?;
+   |          ---- binding `join` declared here
+10 |     let mut sw = entry.switch(&mut f,selector,exit.incoming(()))?;
+11 |     let to=join.incoming((wide,));
+   |            ---- borrow of `join` occurs here
+12 |     join.seal(&mut f).map_err(|e|e.reason)?;sw.add_case(&mut f,7_i32,to)?;
+   |     ^^^^ move out of `join` occurs here                              -- borrow later used here

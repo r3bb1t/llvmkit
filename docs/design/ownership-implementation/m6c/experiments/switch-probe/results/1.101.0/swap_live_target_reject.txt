@@ -1,0 +1,7 @@
+error[E0502]: cannot borrow `join` as mutable because it is also borrowed as immutable
+  --> target/stable/fixtures/swap_live_target_reject.rs:12:20
+   |
+11 |     let mut join=join;let (mut alt,_)=f.append_block::<(i64,)>()?;let to=join.incoming((wide,));
+   |                                                                          ---- immutable borrow occurs here
+12 |     std::mem::swap(&mut join,&mut alt);sw.add_case(&mut f,0_i32,to)?;
+   |                    ^^^^^^^^^ mutable borrow occurs here         -- immutable borrow later used here

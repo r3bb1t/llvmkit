@@ -129,6 +129,35 @@ these choices with the current behavior. Open a local copy in a browser.
 Its register map is an application example. Neither tracking policy is
 settled here.
 
+## Switches across separate builder loans
+
+The [switch experiment](experiments/switch-probe/README.md) explores the
+next step against [`83d7b0c0`](https://github.com/r3bb1t/llvmkit/commit/83d7b0c0a7b8554265d5ed3bfcd6861bfdc604d9).
+The [PHI walkthrough](experiments/one-phi-two-paths.html) shows the
+difference between choosing a value on an executed path and supplying a
+missing value during construction. Open a local copy in a browser.
+
+The proposed construction API separates three decisions.
+
+| Transition | What remains possible |
+| --- | --- |
+| Terminate the body with `switch` | Add cases through the owned `SwitchInst` while the graph is free between calls. |
+| Finish a switch | Use its ID for queries. Other sources can still branch to open destinations. |
+| Seal a destination | Preserve earlier edges. A still-open switch can grow towards other destinations. |
+
+Use the LLVM names `BasicBlock`, `SwitchInst`, `ConstantInt` and
+`add_case` where their meaning fits. Case numbers discovered at runtime
+can be concrete integer constants. A nonconstant integer of the same
+width is unsuitable as a case number. A plain destination can be passed
+as `&block`. A parameterized one takes `block.incoming(values)`.
+
+The [compiled example](experiments/switch-probe/examples/switch.rs) keeps
+the destination and body separate. The provisional preference is to start
+with a single `BasicBlock` and allow explicit splitting when needed. The
+single-object design still needs compiler evidence for self-branches,
+retained destinations, worklists and consuming transitions. The split
+experiment alone does not settle those questions.
+
 ## Evidence and limits
 
 The isolated models are independent Cargo workspaces. Their small traces
@@ -142,6 +171,7 @@ or a mandatory guard in the library remains undecided.
 | [Owner](experiments/owner-probe/README.md) | A caller-created guard separates functions and supports ordinary owned state. | A function identity cannot prove dominance. Different fresh owners cannot share a homogeneous map of those branded values. |
 | [Position](experiments/position-probe/README.md) | An exclusive loan of the whole function can tie an operand to one append point. | [Independent sub-borrows](experiments/position-probe/weak.rs) can unify and admit a sibling operand. Invariance alone cannot establish freshness. |
 | [Operand](experiments/operand-probe/README.md) | Inferred result types preserve constant, function-wide or writer-local evidence. | A mixed collection of IDs loses position evidence. Rust also controls how lifetime failures are reported. |
+| [Switch](experiments/switch-probe/README.md) | A switch and its targets can outlive a writer. Borrowing a destination through attachment prevents stale use after sealing. | Duplicate runtime cases and late missing inputs still require checks. A [copied destination](experiments/switch-probe/weak.rs) alone can authorize a stale edge in the weaker model. |
 
 To reproduce the captured results from this directory, use Python 3,
 rustup and the corresponding toolchains. The locked dependency must be
@@ -151,6 +181,7 @@ cached or available from the registry.
 (cd experiments/owner-probe && python3 check.py)
 (cd experiments/position-probe && python3 check.py 1.96.0 && python3 check.py 1.101.0)
 (cd experiments/operand-probe && python3 check.py 1.96.0 && python3 check.py 1.101.0)
+(cd experiments/switch-probe && python3 check.py 1.96.0 && python3 check.py 1.101.0)
 ```
 
 The [earlier clean-build evidence](experiments/README.md) separately covers

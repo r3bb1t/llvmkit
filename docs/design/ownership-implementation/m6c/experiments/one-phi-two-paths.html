@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two paths, one PHI</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --background: Canvas;
+    --foreground: CanvasText;
+    --viz-series-1: light-dark(#0665ad, #74bdff);
+    --viz-series-2: light-dark(#237047, #59d69b);
+    --orange: light-dark(#995507, #ffa650);
+    --red: light-dark(#be382c, #ff847b);
+    font: 1rem/1.5 system-ui, sans-serif;
+  }
+  body { max-width: 46rem; margin: auto; padding: 1rem; }
+  h2, h3 { margin: 0; line-height: 1.3; }
+  h2 { font-size: 1.25rem; }
+  h3 { font-size: 1rem; }
+  .viz-controls { display: flex; gap: .5rem; flex-wrap: wrap; }
+  button { background: ButtonFace; color: ButtonText; border: 1px solid ButtonBorder;
+           min-height: 44px; padding: .3rem .8rem; border-radius: .6rem; font: inherit; }
+  button[aria-pressed=true] { border-color: var(--viz-series-1);
+    background: color-mix(in srgb, var(--viz-series-1) 15%, Canvas); }
+  .text-small { font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+<div id="lk-join-demo">
+  <style>
+    #lk-join-demo {
+      --paper:var(--background);
+      --ink:var(--foreground);
+      --faint:color-mix(in srgb,var(--ink) 70%,var(--paper));
+      --rule:color-mix(in srgb,var(--ink) 22%,var(--paper));
+      --quiet:color-mix(in srgb,var(--ink) 6%,var(--paper));
+      --wire:color-mix(in srgb,var(--ink) 38%,var(--paper));
+      --left:color-mix(in srgb,var(--viz-series-1) 78%,var(--ink));
+      --right:color-mix(in srgb,var(--viz-series-2) 78%,var(--ink));
+      --wait:color-mix(in srgb,var(--orange) 65%,var(--ink));
+      width:100%;
+      min-width:0;
+      color:var(--ink);
+    }
+    #lk-join-demo .lk-heading {padding-right:86px;margin-bottom:12px}
+    #lk-join-demo .lk-flow {width:100%;display:block}
+    #lk-join-demo .lk-flow text {font-family:inherit;font-variant-numeric:tabular-nums}
+    #lk-join-demo .lk-flow .lk-mono {font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+    #lk-join-demo .lk-flow path {stroke-linecap:round;stroke-linejoin:round}
+    #lk-join-demo .lk-flow .lk-signal {animation:lk-arrive .42s ease-out both}
+    @keyframes lk-arrive {from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+    @media (prefers-reduced-motion:reduce) {
+      #lk-join-demo .lk-flow .lk-signal {animation:none}
+    }
+    #lk-join-demo .lk-note {text-align:center;line-height:1.55}
+    #lk-join-demo .lk-choices[hidden],#lk-join-demo .lk-note[hidden] {display:none}
+    #lk-join-demo .lk-choices {margin-top:4px}
+    #lk-join-demo .lk-line {display:grid;grid-template-columns:26px minmax(0,1fr);align-items:baseline;gap:6px;padding-block:9px;border-top:1px solid var(--rule)}
+    #lk-join-demo .lk-line b {font-weight:500}
+    #lk-join-demo .lk-line span {line-height:1.5}
+  </style>
+  <h2 class="lk-heading">Two paths, one value for x</h2>
+  <div class="viz-controls" role="group" aria-label="Choose an execution path or look at the unfinished program">
+    <button class="btn btn-primary" type="button" aria-pressed="true" data-mode="left">Run left</button>
+    <button class="btn" type="button" aria-pressed="false" data-mode="right">Run right</button>
+    <button class="btn" type="button" aria-pressed="false" data-mode="draft">Still building</button>
+  </div>
+  <svg class="lk-flow" role="img" aria-label="Two blocks supply a value to a PHI in the join block"></svg>
+  <div aria-live="polite" aria-atomic="true">
+    <div class="lk-note" data-note></div>
+    <div class="lk-choices" data-choices hidden>
+      <div class="lk-line"><b>A</b><span>Wait for the right input before writing <code>x + 1</code>.</span></div>
+      <div class="lk-line"><b>B</b><span>Write <code>x + 1</code> now. Supply the right input before finishing.</span></div>
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const root = document.getElementById('lk-join-demo')
+  const svg = root.querySelector('svg')
+  const note = root.querySelector('[data-note]')
+  const choices = root.querySelector('[data-choices]')
+  const buttons = Array.from(root.querySelectorAll('button[data-mode]'))
+  const isMode = m => ['left','right','draft'].includes(m)
+  let mode = 'left'
+  let measured = 0
+  const color = key => 'var(--'+key+')'
+  const paint = (key,n) => 'color-mix(in srgb,'+color(key)+' '+n+'%,var(--paper))'
+  function node(tag,attrs) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg',tag)
+    for (const [k,v] of Object.entries(attrs)) el.setAttribute(k,String(v))
+    svg.appendChild(el)
+    return el
+  }
+  function box(x,y,w,h,r,fill,stroke,sw=1,dash='none') {
+    node('rect',{x,y,width:w,height:h,rx:r,fill,stroke,'stroke-width':sw,'stroke-dasharray':dash})
+  }
+  function text(x,y,value,size=14,ink='ink',weight=400,mono=false,anchor='middle') {
+    const t=node('text',{x,y:y+size*.34,'text-anchor':anchor,fill:color(ink),
+      'font-size':size,'font-weight':weight,class:mono?'lk-mono':''})
+    t.textContent=value
+  }
+  function path(d,tone,width,attrs={}) {
+    node('path',{d,fill:'none',stroke:color(tone),'stroke-width':width,...attrs})
+  }
+  function render(animate=false) {
+    const w=measured=Math.floor(root.getBoundingClientRect().width)
+    if(w<1) return
+    const mid=w/2, small=w<430, draft=mode==='draft'
+    const shade=draft?'ink':mode
+    const result=mode==='left'?5:9
+    const offset=Math.min(w*.255,173)
+    const blockW=Math.min(185,w*.455)
+    const joinW=Math.min(w-8,426)
+    const joinL=mid-joinW/2
+    const joinR=mid+joinW/2
+    const slot=Math.min(joinW*.275,108)
+    const top=151
+    buttons.forEach(b=>{
+      const active=b.dataset.mode===mode
+      b.classList.toggle('btn-primary',active)
+      b.setAttribute('aria-pressed',String(active))
+    })
+    svg.replaceChildren()
+    svg.setAttribute('viewBox','0 0 '+w+' 335')
+    svg.setAttribute('height','335')
+    svg.setAttribute('aria-label',draft?
+      'Both paths reach the join. The left input is 5. The right input is still missing. Under option B, x has type i64 and the addition can be written, but the draft cannot be completed.':
+      'Execution arrives from the '+mode+' block. The PHI gives x the value '+result+'. Adding one gives '+(result+1)+'.')
+    for(const dir of [-1,1]) {
+      const left=dir<0
+      const side=left?'left':'right'
+      const on=mode===side
+      const missing=!left && draft
+      const x=mid+dir*offset
+      const end=mid+dir*slot
+      const c=missing?'wait':on||draft?side:'wire'
+      const label=left?'Left block':'Right block'
+      box(x-blockW/2,19,blockW,72,12,missing?paint('wait',6):on?paint(side,9):color('paper'),
+        color(c),on?1.8:1,missing?'5 4':'none')
+      text(x,39,label,small?13:14,on||draft?'ink':'faint',on?500:400)
+      if (missing) {
+        text(x,66,'Missing',15,'ink',500)
+      } else {
+        text(x,66,left?'5':'9',22,on||draft?'ink':'faint',500,true)
+      }
+      const d='M'+x+' 99 C'+x+' 120 '+end+' 113 '+end+' 141'
+      path(d,on&&animate?'rule':c,on?2.4:1.5)
+      if(on&&animate) path(d,c,2.4,{pathLength:1,'stroke-dasharray':'1 1',class:'lk-signal'})
+      path('M'+(end-5)+' 135 L'+end+' 141 L'+(end+5)+' 135',c,on?2.4:1.5)
+      if(on) {
+        const labelX=mid+dir*(slot-47)
+        text(labelX,119,'Taken',12,'ink',500)
+      }
+    }
+    box(joinL,top,joinW,171,13,color('paper'),color('wire'))
+    text(mid,top+21,draft?'Join block · draft B':'Join block',15,'ink',500)
+    path('M'+(joinL+1)+' '+(top+40)+' H'+(joinR-1),'rule',1)
+    const leftX=joinL+(small?13:21)
+    const valX=joinL+joinW*.69
+    const pillW=Math.min(148,joinW*.49)
+    const first=top+72
+    const second=top+124
+    text(leftX,first,'PHI',15,'ink',500,true,'start')
+    text(leftX,second,'Add one',14,'ink',400,false,'start')
+    box(valX-pillW/2,first-18,pillW,36,8,draft?color('quiet'):paint(shade,11),'none')
+    text(valX,first,draft?'x : i64':'x = '+result,16,'ink',500,true)
+    path('M'+valX+' '+(first+21)+' v11 m-4 -4 l4 4 4 -4',draft?'wire':shade,1.4)
+    text(valX,second,draft?'y = x + 1':'y = '+result+' + 1 = '+(result+1),small?14:15,'ink',500,true)
+    if(draft) text(mid,top+152,'Cannot finish yet',12,'faint',500)
+    else text(mid,top+152,'Result from the '+mode+' path',12,'faint')
+    choices.hidden=!draft
+    note.hidden=draft
+    note.textContent=draft?'':'The '+mode+' block ran, so the PHI picked '+result+'.'
+  }
+  function restore(state) {
+    const saved=state?.modelContent?.phiExample
+    mode=isMode(saved)?saved:'left'
+    render()
+  }
+  buttons.forEach(button=>button.addEventListener('click',()=>{
+    const next=button.dataset.mode
+    if(!isMode(next)||next===mode) return
+    mode=next
+    render(true)
+  }))
+  restore(null)
+  new ResizeObserver(()=>{
+    if(Math.floor(root.getBoundingClientRect().width)!==measured) render()
+  }).observe(root)
+})()
+</script>
+
+</main>
+</body>
+</html>

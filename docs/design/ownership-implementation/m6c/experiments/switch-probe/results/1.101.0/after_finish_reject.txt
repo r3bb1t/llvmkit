@@ -1,0 +1,18 @@
+error[E0382]: borrow of moved value: `sw`
+   --> target/stable/fixtures/after_finish_reject.rs:12:24
+    |
+ 10 |     let mut sw = entry.switch(&mut f,selector,exit.incoming(()))?;
+    |         ------ move occurs because `sw` has type `SwitchInst<'_, i32>`, which does not implement the `Copy` trait
+ 11 |
+ 12 |     sw.finish(&mut f)?;sw.add_case(&mut f,7_i32,join.incoming((wide,)))?;
+    |        --------------  ^^ value borrowed here after move
+    |        |
+    |        `sw` moved due to this method call
+    |
+note: `switch_probe::SwitchInst::<'f, W>::finish` takes ownership of the receiver `self`, which moves `sw`
+   --> src/lib.rs:565:19
+    |
+538 | impl<'f, W: Integer> SwitchInst<'f, W> {
+...
+565 |     pub fn finish(self, f: &mut Function<'f>) -> Result<SwitchId<'f, W>> {
+    |                   ^^^^

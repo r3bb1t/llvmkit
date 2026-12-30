@@ -1,0 +1,14 @@
+error[E0716]: temporary value dropped while borrowed
+  --> target/1.96.0/fixtures/foreign_selector_reject.rs:10:5
+   |
+10 |     make_guard!(key2);
+   |     ^^^^^^^^^^^^^^^^^ creates a temporary value which is freed while still in use
+...
+17 | }
+   | -
+   | |
+   | temporary value is freed at the end of this statement
+   | borrow might be used here, when `lifetime_brand` is dropped and runs the `Drop` code for type `generativity::LifetimeBrand`
+   |
+   = note: consider using a `let` binding to create a longer lived value
+   = note: this error originates in the macro `make_guard` (in Nightly builds, run with -Z macro-backtrace for more info)

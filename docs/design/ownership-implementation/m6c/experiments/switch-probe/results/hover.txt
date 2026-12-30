@@ -1,0 +1,33 @@
+let join: BasicBlock<'f, (i64,)>
+let body: BlockBuilder<'f>
+let mut switch: SwitchInst<'f, i32>
+let id: SwitchId<'_, i32>
+switch_probe::BlockBuilder
+impl<'f> BlockBuilder<'f>
+pub fn switch<W, D>(self, f: &mut Function<'f>, selector: IntValue<'f, W>, default: D) -> Result<SwitchInst<'f, W>>
+where
+    W: Integer,
+    D: Destination<'f>,
+W = i32, D = &BasicBlock<'f>
+Consume the source block. Only the case list remains open.
+switch_probe::SwitchInst
+impl<'f, W> SwitchInst<'f, W>
+pub fn add_case<K, D>(&mut self, f: &mut Function<'f>, key: K, dest: D) -> Result<()>
+where
+    K: CaseValue<W>,
+    D: Destination<'f>,
+    // Bounds from impl:
+    W: Integer,
+W = i32, K = i32, D = Incoming<'_, '_>
+Add a constant of exactly the selector width. A rejected case leaves the switch usable.
+switch_probe::SwitchInst
+impl<'f, W> SwitchInst<'f, W>
+pub fn add_case<K, D>(&mut self, f: &mut Function<'f>, key: K, dest: D) -> Result<()>
+where
+    K: CaseValue<W>,
+    D: Destination<'f>,
+    // Bounds from impl:
+    W: Integer,
+W = i64, K = i64, D = &BasicBlock<'f>
+Add a constant of exactly the selector width. A rejected case leaves the switch usable.
+let join: BasicBlock<'_, (i64,)>
