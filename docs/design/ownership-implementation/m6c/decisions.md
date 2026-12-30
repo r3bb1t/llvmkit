@@ -13,6 +13,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Function completion](#function-completion) | Check outstanding work through a shared borrow. On success consume the writer. On refusal return it unchanged. |
 | [Availability while adding paths](#availability-while-adding-paths) | Prove a value reaches its actual use through future appends. A current dominator tree alone is insufficient. |
 | [Module admission](#module-admission) | Expose ordinary modules only after verification. Keep construction, diagnostic input and arbitrary editing distinct. |
+| [Same-brand writers](#same-brand-writers) | Keep owned state independent of loans. Use distinct proof identities for simultaneous owners, including when both use the same Rust brand. |
 
 ## Operand availability
 
@@ -313,3 +314,41 @@ explains why structural admission cannot prove defined behavior for
 all executions. D10 still needs a distinct contract for potentially
 undefined operations. A verifier result cannot authorize dropping
 poison, assuming a denominator is nonzero or substituting a default.
+
+## Same-brand writers
+
+A plain lifetime on a writer, even an invariant one, can be identical
+for two independent mutable borrows. [The weak program](experiments/owner-loan-probe/weak.rs)
+swaps those writers and carries a local operand across owners in safe
+Rust. A helper taking `&mut Writer` needs protection against replacement.
+
+```text
+owned Job A ── bind A ── writer at block 1 ── writer at block 2
+owned Job B ── bind B ── writer at block 1
+                          ↑ same Rust owner type, different proofs
+```
+
+Use a fresh identity for a group of loans **when uniqueness is otherwise
+unknown**. Pair it with a short invariant position loan and exclusive
+access to the graph. Use direct evidence when an existing identity
+already proves uniqueness. Keep runtime ownership and origin checks
+where application storage legitimately mixes independently created
+instances. A successful admission lets the same helper operate directly
+until its proof expires.
+
+The [Rust experiment](experiments/owner-loan-probe/README.md) returned
+owned jobs from a factory and kept them in one collection. Both Rust
+versions rejected replacing active writers and mixing their operands.
+Ordinary code provided one guard per graph binding, reusable across
+successive block loans. The closure form supplied the guard internally.
+Neither form checked ownership during arithmetic. The mechanism and
+spelling remain open. In particular, guard diagnostics are poor and
+this does not solve raw representation integrity inside the library.
+
+rust-analyzer resolved [two simultaneous owners](../../../../crates/llvmkit-ir/tests/builder_typed_memory.rs#L248-L281)
+to [`Module::dynamic`](../../../../crates/llvmkit-ir/src/module.rs#L6641).
+[bin_lift lends a backend to each step](https://github.com/r3bb1t/bin_lift/blob/63be22cbf5a6e2227308f5351af5df85f5d85167/crates/lift-core/src/session.rs#L69-L80).
+[Mergen restores work in separate visits](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/LiftDriver.hpp#L7-L24).
+[LLVM's insertion-point API](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h)
+permits repositioning. Keep that power away from a helper entrusted
+with one append point.

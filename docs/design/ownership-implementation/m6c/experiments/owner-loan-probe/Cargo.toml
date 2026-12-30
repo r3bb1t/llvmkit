@@ -1,0 +1,11 @@
+[package]
+name = "owner-loan-probe"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+
+[dependencies]
+generativity = "=1.2.1"
+
+[workspace]

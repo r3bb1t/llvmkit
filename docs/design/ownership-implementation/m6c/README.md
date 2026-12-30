@@ -62,9 +62,9 @@ builder that owns the open body. A successful terminator consumes that
 authority. A caller retaining a label can still target that block while
 its predecessor list is open.
 
-**Still under review.** The exact loan API, the way to protect a caller's
-chosen destination against replacement, and admission for same-brand
-owners need evidence together. A callable identity must preserve its
+**Still under review.** The [same-brand experiment](decisions.md#same-brand-writers)
+tests replacement and admission together. The public spelling remains
+open. A callable identity must preserve its
 agreed signature across loans. It cannot grant a second definition.
 Module completion must distinguish an intentional external declaration
 from an abandoned definition. The existing
