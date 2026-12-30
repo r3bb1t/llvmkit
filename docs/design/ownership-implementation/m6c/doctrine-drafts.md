@@ -27,6 +27,12 @@ may have that same width and still be unavailable in the other branch. A
 typed ID can identify the result while the caller separately establishes
 its availability at the next use.
 
+When different paths enter a common collection, preserve the relationship
+between a block and the operands known to be available there. A common
+representation can hide the spelling of a path while keeping that
+relationship intact. A collection of independently replaceable IDs
+cannot establish the same fact by itself.
+
 For imported IR, classify at the point where a fact becomes known. Two
 dynamically sized integers can be known to have the same width even when
 the width has no static Rust name. Preserve that relationship through a
@@ -130,6 +136,26 @@ Apply the same distinction to internal helpers under
 helper must preserve its caller's destination, establish that guarantee
 separately. Check both ordinary and scoped calls, including owners that
 share a Rust brand under D7.
+
+For an exact published definition, the working construction contract
+preserves identity through predecessor sealing and function completion.
+An editor may retire a definition. Following replacements requires a
+separate, explicit contract. See the [current PHI behavior](README.md#incoming-values-and-the-lifetime-of-a-phi).
+
+### Downstream design test
+
+**Proposal for review.** Design public primitives so a downstream crate
+can express its own abstractions in safe Rust while retaining the IR
+guarantees on which they depend. Keep the authority to establish an IR
+fact with the code that can justify it.
+
+Try the [queued block example](README.md#application-state-across-builder-loans)
+from outside the library. Can a frontend keep named, typed operands across
+ordinary and scoped builder loans? Can it do so without private access,
+repeated availability checks or the ability to certify an arbitrary ID?
+Leave variable names, storage policy and update syntax to the application.
+This is a test of the public boundary. The location of supporting adapters
+and the need for an additional doctrine remain open.
 
 ## Related question for D8
 

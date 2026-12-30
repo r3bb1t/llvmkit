@@ -26,6 +26,7 @@ to use the same helper. Existing signatures carry no compatibility weight.
 | Completion | [Finish the function](#finishing-a-function) to close remaining predecessor lists. Seal an individual block early when its predecessors are known. Reject incomplete construction. |
 | Analysis | [Read the optimized source](#read-only-analysis-and-reconstruction) and accumulate or return application-defined facts. Reconstruct in an independently owned module. |
 | Results | Return the typed value actually produced. Folding can produce a constant or reuse a definition. Callers needing an instruction can inspect the graph. |
+| Application state | [Keep a block and its available operands together](#application-state-across-builder-loans) when queuing work. The consumer defines the data structure and its meaning. |
 | Publication | Share authoritative storage, operand registration, folding and immediate publication. Prepare fallible work before committing. Retain the M5 interruption guards while recovery remains necessary. |
 | Admission | Preserve evidence that survives a loan. Report only unresolved conditions, including resource failures. Never silently narrow, replace or reinterpret an operand. |
 
@@ -145,6 +146,63 @@ parameter. Both workflows are first-class. Automatic SSA variable management
 is optional. Registers, path selection and decisions to share code belong
 to the application.
 
+## Application state across builder loans
+
+**Working direction.** Borrow the instruction writer from the open block
+builder and the exclusive graph writer. Keep its destination fixed. Let the
+application own the block between loans. Queueing a block should preserve
+the evidence for its saved operands without requiring `into_dynamic()`,
+a graph walk on each visit or a public suspend operation.
+
+Consider a frontend tracking a running total. An argument is available in
+either fresh child. The left child emits an addition that produces a local
+definition. The right child continues with the original input.
+
+```text
+                  input
+                    |
+                 branch
+                /      \
+      left                right
+      x = add input, step
+      total = x           total = input
+          |                 |
+          v                 v
+      [left, x]        [right, input]   application worklist
+```
+
+The worklist is a Rust collection. It creates no control-flow join. Its
+items can share a Rust type if each item keeps the relationship between
+the particular block and its operands. Reject pairing `right` with `x` at
+construction. On a later visit, lend access to the matching operands and
+writer together. A helper must also be unable to transfer a local operand
+into the other block during a visit. A separately stored typed ID still
+identifies the definition for observation. Reusing that ID as an operand
+requires evidence at the new use.
+
+An application might choose a struct with a running total and a boolean
+condition, a map of locals, or a register file. It decides when to copy
+state, how to update fields and which available definition represents a
+variable. Using the original input on the left can be valid LLVM IR and
+still compute the wrong total. LLVMKit can enforce availability and type
+compatibility. The application defines the intended computation.
+
+**Evidence and limits.** In an isolated append-only Rust model, an
+ordinary helper and a scoped call updated the same typed fields across
+visits. The compiler rejected a sibling's local result and a flag used
+as an integer. The application had to specify the field types at
+construction. Repeating an unconstrained type parameter only established
+equality. This model used a fresh function identity and permanently fixed
+incoming edges. It did not establish the contract for shared destinations,
+backedges, editing or owners sharing a brand.
+
+**Open design test.** Can a separate crate implement that example in safe
+Rust using public, domain-independent primitives? The experiment gave the
+model library responsibility for storing and projecting the fields.
+Decide how much of that responsibility is necessary. A struct derive,
+the spelling of field updates and a particular container API remain
+experimental. See the [proposed downstream design test](doctrine-drafts.md#downstream-design-test).
+
 ## Conditional branch destinations
 
 **Decision.** Keep a single consuming `cond_br`. Each arm can target an
@@ -236,13 +294,14 @@ show why dynamic cases need care. In
 preserves repeated edges. In `restored_state_rejects_a_retired_incomplete_phi`
 sealing retires a provisional definition.
 
-One candidate would preserve published definitions through append-only
-construction and leave deletion to an editor. A separate tracking handle
-could instead follow replacements explicitly. The
+**Working direction for exact IDs.** Preserve published definitions
+through append-only construction, including sealing and completion.
+Reserve retirement for an explicit edit. An exact ID must never silently
+follow a replacement. Whether to offer a separate tracking handle remains
+open. This changes the proposed contract relative to the test above. The
 [interactive PHI example](experiments/rax-through-a-phi.html) compares
-these choices with the current behavior. Open a local copy in a browser.
-Its register map is an application example. Neither tracking policy is
-settled here.
+the choices with the current behavior. Open a local copy in a browser.
+Its register map is an application example.
 
 ## Switches across separate builder loans
 
