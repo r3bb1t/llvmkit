@@ -26,30 +26,22 @@ notes, experiments and a visual.
 
 ## Choices for review
 
-### 1. Where should an unproved division be allowed?
+### 1. Should llvmkit require a nonzero divisor?
 
-Imagine a compiler receiving `x` and `d` as function arguments. The
-widths match. No one has established that `d` is nonzero.
+**Working decision.** No. A caller can emit `udiv` for two compatible
+integer values. llvmkit enforces LLVM's operand rules. The caller decides
+what the generated program should do if the divisor is zero.
 
 ```text
-                   d == 0 ?
-                  /        \
-          yes, handle it    no, divide using this d
-               ↑                        ↑
-         caller's policy         proof for this path
+LLVM udiv with zero    → undefined behavior if executed
+x86 DIV with zero      → divide error exception
 ```
 
-**Recommended.** The ordinary defined operation requires evidence.
-A known nonzero constant or the appropriate branch on a stable value
-can provide it. Preserve an explicit way for an LLVM author to describe
-the operation with its original execution preconditions, including
-when working with imported IR. That operation cannot promise a defined
-result. Do not silently add a test, trap, fallback or freeze.
-
-The stricter alternative confines unproved operations to importing
-and preserving existing instructions. This rules out direct authorship
-of a division whose safety relies on a contract llvmkit cannot express.
-The choice affects calls, memory accesses and flags too.
+Translating the second into the first would lose a defined exception.
+A frontend that needs the exception must model it explicitly. llvmkit
+should neither add a branch behind the caller's back nor require
+a proof of nonzero just to express an LLVM operation. The [D10
+revision](doctrine-drafts.md#proposed-scope-of-d10) is still a draft.
 [See what folding did to two divisions](decisions.md#folding-and-defined-behavior).
 
 ### 2. How visible should the identity guard be?

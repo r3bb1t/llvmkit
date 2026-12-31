@@ -16,7 +16,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Availability while adding paths](#availability-while-adding-paths) | Prove a value reaches its actual use through future appends. A current dominator tree alone is insufficient. |
 | [Module admission](#module-admission) | Expose ordinary modules only after verification. Keep construction, diagnostic input and arbitrary editing distinct. |
 | [Same-brand writers](#same-brand-writers) | Keep owned state independent of loans. Use distinct proof identities for simultaneous owners, including when both use the same Rust brand. |
-| [Folding and defined behavior](#folding-and-defined-behavior) | Establish the operation's requirements before folding. A constant result does not certify the requested computation. |
+| [Folding and defined behavior](#folding-and-defined-behavior) | Keep ordinary LLVM semantics. Validate operand rules and keep execution guarantees distinct from folding results. |
 | [Publication and failure](#publication-and-failure) | Prepare one complete operation under exclusive access. Keep consumer code and destructors outside the irreversible writes. |
 | [Exact schema identity](#exact-schema-identity) | Require invariant proof carriers, sealed construction and typed field selection. Keep the LLVM type, name and memory access distinct. |
 | [Exact operand relationships](#exact-operand-relationships) | Use the same generic type when it really denotes one LLVM type. Keep a checked relationship for independently discovered inputs. |
@@ -325,9 +325,9 @@ gave a concrete reason to keep both phases internally.
 The same poison return also passed LLVM 22.1.2. The
 [LLVM UB manual](https://llvm.org/docs/UndefinedBehavior.html)
 explains why structural admission cannot prove defined behavior for
-all executions. D10 still needs a distinct contract for potentially
-undefined operations. A verifier result cannot authorize dropping
-poison, assuming a denominator is nonzero or substituting a default.
+all executions. The [D10 proposal](doctrine-drafts.md#proposed-scope-of-d10)
+separates this from what the generated program can do. A verifier result
+cannot justify assuming a nonzero denominator or substituting a default.
 
 ## Same-brand writers
 
@@ -391,9 +391,7 @@ This is a reason to separate proof of source semantics from a successful
 optimization, even if the arithmetic result is a concrete integer.
 
 ```text
-typed inputs ──► operation requirements ──► folder ──► actual typed result
-                         │
-                         └── missing evidence stays explicit
+typed inputs ──► LLVM operand rules ──► configured folder ──► typed result
 ```
 
 * An ordinary wrapping add needs no divide-by-zero or overflow proof.
@@ -413,12 +411,12 @@ typed inputs ──► operation requirements ──► folder ──► actual 
   application chooses to [freeze](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L13401-L13415),
   reuse that result for both the test and the division. Freezing alone
   cannot establish nonzero.
-* Keep faithful import and explicit instruction construction separate
-  from proof that executions are defined. A checked builder must never
-  fabricate a trap, fallback constant, `freeze`, branch or unchecked
-  assumption. Reject a known violated precondition before considering
-  the folder. For a runtime condition, a Rust `Result` at build time
-  cannot tell which way the generated program will branch.
+* An ordinary LLVM builder can express division even with a known zero
+  divisor. It must not secretly insert a trap, fallback, `freeze`,
+  branch or assumption. An explicitly selected folder may return a
+  constant under LLVM rules. Choose instruction emission without folding
+  when preserving the instruction itself matters. Never perform a
+  panicking Rust division as a way to implement LLVM behavior.
 
 [Mergen's arithmetic translation](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/Semantics_Arithmetic.ipp#L1302-L1378)
 uses both direct constant arithmetic and IR folding. Handling source
@@ -426,11 +424,13 @@ language errors or machine exceptions belongs in the application.
 [LLVM's UB manual](https://llvm.org/docs/UndefinedBehavior.html)
 describes the danger of moving a division above its guard.
 
-**For review under D10.** Prefer proof-requiring construction for the
-ordinary defined operation. Preserve an explicit way to represent LLVM
-instructions with unproved execution preconditions, including imported
-ones. The owner of that capability and its public spelling are open.
-Neither mode can infer a proof of whole-program behavior from verification.
+**Revised working decision for D10.** The ordinary operation has LLVM's
+execution semantics. Neither the exclusive writer nor the closure form
+requires a nonzero witness for `udiv`. The stronger facts above matter
+only when claiming defined execution or justifying a transformation.
+This supersedes the earlier requirement to prove nonzero by default.
+The proposal changes the scope of the published D10 and awaits doctrine
+review. Structural checks, type safety and Rust host safety remain mandatory.
 
 ### Reproduce the folding comparison
 

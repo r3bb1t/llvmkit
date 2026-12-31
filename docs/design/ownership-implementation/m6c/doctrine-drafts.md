@@ -177,3 +177,25 @@ including interrupted publication and the interaction with D10.
 Structural validity also leaves separate questions about LLVM semantics
 such as poison, target restrictions and runtime behavior. The stronger
 contract has not been established by the isolated models.
+
+## Proposed scope of D10
+
+A safe llvmkit call must preserve Rust safety and the structural rules
+of the LLVM operation. It must never introduce an unstated assumption
+about the user's program. The ordinary operation carries LLVM's documented
+execution semantics, including poison and undefined behavior. A verified
+module alone gives no guarantee that every execution is defined.
+
+For example, the builder can emit unsigned integer division of two
+matching integers without demanding that the caller prove the divisor
+nonzero. A type mismatch remains an error. The caller chooses whether
+to branch around a possible zero divisor. See the [folding comparison](decisions.md#folding-and-defined-behavior).
+
+Keep defined source behavior intact. For example, [x86 DIV](https://www.felixcloutier.com/x86/div)
+raises a divide error for a zero divisor, while [LLVM udiv](https://releases.llvm.org/22.1.0/docs/LangRef.html#udiv-instruction)
+has undefined behavior for that input. A frontend preserving x86 faults
+must account for the difference. llvmkit should never infer the source
+language or machine from an LLVM instruction.
+
+This would narrow the existing D10 claim about generated code. The
+published doctrine has not changed.
