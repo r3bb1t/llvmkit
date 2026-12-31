@@ -58,7 +58,8 @@ inputs. The model cannot prevent choosing a different legal target.
 ## Evidence and bounds
 
 Run `python3 graph.py` and `python3 graph.py stable` here with the repository
-toolchains. [Programs](cases.py) cover all tables of one through three labels
+toolchains. The LLVMKit source measured is `fc1573be` (unchanged at
+`e1f116e2`). [Programs](cases.py) cover all tables of one through three labels
 in this grammar and larger fixtures. [Driver](graph.py) checks 14 compiler
 rejections, the broken control and 2,849 input tables. For each of two queue
 orders, five ways of driving the builder agree byte for byte. There are 1,169
