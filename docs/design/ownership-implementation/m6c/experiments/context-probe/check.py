@@ -74,6 +74,88 @@ cases = [
     ("variance", "", "fn convert(x:BuilderContext<fn(&())>)->BuilderContext<fn(&())>{x}",
      "fn convert(x:BuilderContext<fn(&())>)->BuilderContext<fn(&'static ())>{x}", "E0308"),
 ]
+worker_start = """#![forbid(unsafe_code)]
+use context_probe::*;
+fn main() {
+    let (mut a, mut b) = (Graph::new().unwrap(), Graph::new().unwrap());
+    let mut context = WorkerContext::try_current().unwrap();
+"""
+one = """let first=a.entry_in(&mut context);
+    let x=first.arg();
+"""
+two = """let (mut l,mut r)=context.split();
+    let mut first=a.entry_in(&mut l);
+    let mut second=b.entry_in(&mut r);
+    let x=first.arg();
+    let y=second.arg();
+"""
+
+# Keeping just the context thread-local is insufficient. A worker can obtain a
+# long-lived borrow of its own context and graph with Box::leak in safe Rust.
+cross_thread = """let prior=b.with_entry(|w| w.arg().id());
+    std::thread::scope(|s| {
+    s.spawn(move || {
+        let c=Box::leak(Box::new(WorkerContext::try_current().unwrap()));
+        let graph=Box::leak(Box::new(b));
+        let mut block=graph.entry_in(c);
+        let y=block.arg();
+        assert_eq!(y.id(), prior);
+        assert_ne!(y.id(), x.id());
+        block.int_add(y,x);
+    }).join().unwrap();
+})"""
+cross_id = """let id=x.id();
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            let mut c=WorkerContext::try_current().unwrap();
+            let block=b.entry_in(&mut c);
+            assert!(matches!(block.admit(id),Err(Lookup::Foreign)));
+        }).join().unwrap();
+    })"""
+def nested_worker(operand, split=False):
+    child = "let (mut l,_)=c.split(); let c=&mut l;" if split else ""
+    return """WorkerContext::scope(|c| {
+    %s
+    let w=a.entry_in(c);
+    let x=w.arg();
+    WorkerContext::scope(|c| {
+        %s
+        let mut v=b.entry_in(c);
+        let y=v.arg();
+        v.int_add(%s,y).id()
+    })
+})""" % (child, child, operand)
+
+
+workers = [
+    ("split_mix", two, "second.int_add(y,y)", "second.int_add(x,y)", "E0308"),
+    ("split_helper", two, "second.with_position(|w| w.int_add_named(y,y,\"n\"))",
+     "second.with_position(|w| w.int_add_named(x,y,\"n\"))", "E0308"),
+    ("split_swap", two, "std::mem::swap(&mut a,&mut b)",
+     "std::mem::swap(&mut first,&mut second)", "E0308"),
+    ("split_again", two, "let _=context.split()",
+     "let _=context.split(); first.int_add(x,x)", "E0499"),
+    ("split_parent", two, "let _=b.entry_in(&mut context)",
+     "let _=b.entry_in(&mut context); first.int_add(x,x)", "E0499"),
+    ("split_map", "let mut map=a.values::<u8>();"+two+"let mut vars=first.bind(&mut map).unwrap();",
+     "vars.set(0,x)", "vars.set(0,y)", "E0308"),
+    ("reuse_root", one+"let mut v=b.entry_in(&mut context); let y=v.arg();",
+     "v.int_add(y,y)", "v.int_add(y,x)", "E0499"),
+    ("reclaim_root", one+"drop(context); let mut next=WorkerContext::try_current().unwrap();"
+     "let mut v=b.entry_in(&mut next); let y=v.arg();", "v.int_add(y,y)", "v.int_add(y,x)", "E0505"),
+    ("worker_scope", "", nested_worker("y"), nested_worker("x"), "E0521"),
+    ("worker_scope_escape", "", "let saved=WorkerContext::scope(|c|a.entry_in(c).arg().id())",
+     "let saved=WorkerContext::scope(|c|a.entry_in(c).arg())", "lifetime may not live long enough"),
+    ("worker_scope_split", "", nested_worker("y", True), nested_worker("x", True), "E0521"),
+    ("worker_send", one, cross_id, cross_thread, "E0277"),
+]
+for kind in ("Send", "Sync"):
+    for ty in ("WorkerContext<'static>", "Int<'_, WorkerContext<'static>, i64>",
+               "BlockBuilder<'_, WorkerContext<'static>>", "BoundValues<'_, '_, WorkerContext<'static>, u8>",
+               "Int<'_, WorkerContext<'static, Left<'_,CurrentThread>>, i64>"):
+        workers.append((kind+" "+ty, "fn need<T:"+kind+">(){}",
+                        "need::<Id<i64>>()", "need::<"+ty+">()", "E0277"))
+
 build = base / "target"
 build.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(dir=build) as output:
@@ -82,14 +164,39 @@ with tempfile.TemporaryDirectory(dir=build) as output:
     sp.run(rustc + ["-Dwarnings", "--crate-name", "context_probe", "--crate-type=lib",
                    base / "src/lib.rs", "-o", lib], check=True)
     caller = rustc + ["--extern", f"context_probe={lib}"]
-    for file in ("src/main.rs", "src/bin/names.rs", "weak.rs"):
+    for file in ("src/main.rs", "src/bin/names.rs", "src/bin/workers.rs", "weak.rs"):
         sp.run(caller + ["-Dwarnings", base / file, "-o", dest / "run"], check=True)
         sp.run([dest / "run"], check=True)
-    for name, setup, good, bad, error in cases:
+    for prefix, (name, setup, good, bad, error) in [
+        *((start, row) for row in cases),
+        *((worker_start, row) for row in workers),
+    ]:
         for valid, body in [(True, good), (False, bad)]:
-            source = start + setup + "\n" + body + ";\n}\n"
+            source = prefix + setup + "\n" + body + ";\n}\n"
             p = sp.run(caller + ["--emit=metadata", "--out-dir", dest, "-"],
                        input=source, text=True, capture_output=True)
             if (p.returncode == 0) != valid or (not valid and error not in p.stderr):
                 raise SystemExit(f"{name} valid={valid} unexpected outcome {p.stderr}")
         print("PASS", name, error)
+
+    # Recompile the same library in memory with one protection removed.
+    # Check that the corresponding invalid caller runs against the weaker model.
+    src = (base / "src/lib.rs").read_text()
+    worker = (base / "src/worker.rs").read_text()
+    plain = """let mut other=WorkerContext::try_current().unwrap();
+    let mut second=b.entry_in(&mut other);
+    let y=second.arg();
+    assert_ne!(x.id(), y.id());
+    second.int_add(x,y)"""
+    for name, old, new, body in [
+        ("sendable_proof", "PhantomData<(K, Exact<(&'p (), K)>)>", "Exact<(&'p (), K)>", cross_thread),
+        ("unrestricted_roots", "bit.replace(true)", "bit.replace(false)", plain),
+    ]:
+        model = src.replace("mod worker;", "mod worker {\n"+worker+"\n}")
+        assert model.count(old) == 1
+        sp.run(rustc + ["-Dwarnings", "--crate-name", "context_probe", "--crate-type=lib", "-", "-o", lib],
+               cwd=base / "src", input=model.replace(old, new), text=True, check=True)
+        sp.run(caller + ["-Dwarnings", "-", "-o", dest / "run"], check=True,
+               input=worker_start + one + body + ";\n}\n", text=True)
+        sp.run([dest / "run"], check=True)
+        print("COUNTEREXAMPLE", name, "accepted a foreign operand")

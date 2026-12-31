@@ -369,8 +369,23 @@ The [counterexample](experiments/context-probe/weak.rs) drops a writer
 that holds its own claim, then reclaims that name for a different
 graph while an old value is still usable. Borrowing the context
 externally prevents this specific mistake. The ordinary context's
-process-wide claim can conflict across workers. The choice between
-a named context and a local guard for these dynamic owners remains open.
+process-wide claim can conflict across workers.
+
+**New trial for dynamic owners.** The [worker experiment](experiments/context-probe/README.md#independent-workers)
+avoids a caller macro and a process-wide claim. A worker checks out
+a context once on its thread, then can borrow it for successive jobs.
+It can split that borrow into distinct left and right contexts. A job
+with its saved IDs can move to another worker. A live operand backed by
+the thread-local claim must stay on the original thread. A control
+that drops this restriction accepts a foreign operand in safe Rust.
+
+The same function can also run under `WorkerContext::scope(start)`
+with no check at entry. This composes with the ordinary path even
+while the ordinary context is in use. The outstanding choice concerns
+independent callers on the same thread. A second ordinary claim can
+fail. If both callers must start infallibly, without sharing the
+parent or running inside a callback, keep evaluating the local guard.
+These experiments establish no general necessity for a macro.
 
 The [earlier Rust experiment](experiments/owner-loan-probe/README.md) returned
 owned jobs from a factory and kept them in one collection. Both Rust

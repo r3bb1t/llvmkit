@@ -13,8 +13,13 @@ use std::{collections::HashMap, hash::Hash};
 
 mod naming;
 pub use naming::{AddFlags, CallTarget, Callee, LOG, TRANSFORM};
+mod worker;
+pub use worker::{CurrentThread, Fresh, Left, Right, WorkerContext, WorkerError};
 
 type Exact<T> = PhantomData<fn(T) -> T>;
+// Exact enforces invariance but a function pointer ignores K's Send and Sync.
+// Include K itself on every carrier of a live proof, including bound maps.
+type Bound<'p, K> = PhantomData<(K, Exact<(&'p (), K)>)>;
 
 // Fixed mock registry so no allocation or application code is needed under the lock.
 // This limit is solely for the experiment.
@@ -79,12 +84,12 @@ pub struct Graph {
 
 pub struct BlockBuilder<'p, K> {
     graph: &'p mut Graph,
-    bound: Exact<(&'p (), K)>,
+    bound: Bound<'p, K>,
 }
 
 pub struct Int<'p, K, W> {
     id: Id<W>,
-    bound: Exact<(&'p (), K)>,
+    bound: Bound<'p, K>,
 }
 
 impl<K, W: Copy> Copy for Int<'_, K, W> {}
@@ -196,7 +201,7 @@ impl Graph {
 
 pub struct BoundValues<'m, 'p, K, T> {
     values: &'m mut Values<T>,
-    bound: Exact<(&'p (), K)>,
+    bound: Bound<'p, K>,
 }
 
 impl<'p, K, T: Hash + Eq> BoundValues<'_, 'p, K, T> {

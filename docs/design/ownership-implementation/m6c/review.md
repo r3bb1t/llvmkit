@@ -63,11 +63,21 @@ let next = b.with_position(|w| w.int_add(sum, y));
 
 **Proposal under review.** Reuse the module's identity when its type
 already identifies a unique live owner. For jobs from the same
-collection, the example borrows a reusable builder context. The
-ordinary caller claims a context for each simultaneous role. This can
-fail if another worker has claimed the same role. A scoped call can
-supply fresh identity locally. The [caller macro](experiments/owner-loan-probe/README.md)
-also avoids global claims, at the cost of syntax and worse diagnostics.
+collection, the [worker trial](experiments/context-probe/README.md#independent-workers)
+allows independent threads to claim contexts concurrently. On a
+single thread, split a context for simultaneous ordinary builders
+or use the scoped form with no claim. The same helper works in both.
+
+```rust
+let mut context = WorkerContext::try_current()?;
+let a = start(&mut context);
+let b = WorkerContext::scope(start);
+```
+
+An unrelated second ordinary claim on the same thread can fail.
+The [caller macro](experiments/owner-loan-probe/README.md) avoids
+that limit at the cost of syntax and worse diagnostics. The choice
+remains open.
 
 An application can check a collection of saved IDs once on return to
 the same append-only entry. An arbitrary ID from a mixed collection
