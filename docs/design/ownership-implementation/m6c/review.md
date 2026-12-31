@@ -62,10 +62,12 @@ rejects an integer from another active build of the same role. A
 completed job can coexist with the next one. Looking up an exported
 ID still checks its instance.
 
-#### Can a constructor create its own builder?
+#### Who owns the unfinished module?
 
-**Yes in the [owned job experiment](experiments/brand-probe/factory.md).**
-The caller can move the unfinished job and keep the typed map inside it.
+**The lifter owns it.** A self-contained lifter creates its own
+construction state. Its caller can move the unfinished job without
+managing a builder. The [owned job experiment](experiments/brand-probe/factory.md)
+tests a possible generic mechanism.
 
 ```rust
 let mut job = Lifter::new(input);

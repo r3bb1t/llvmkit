@@ -1,9 +1,9 @@
 # Can a constructor return an unfinished job?
 
-**Yes in this Rust model.** The application can offer
-`Lifter::new(input)`. Its caller supplies input and keeps an ordinary
-owned object. The builder, worklist and domain vocabulary stay behind
-the application API. The [example](factory.rs) uses a map and a cursor
+**The lifter must be self-contained.** The [example](factory.rs)
+tests one way to provide `Lifter::new(input)`. Its caller supplies
+input and keeps an ordinary owned object. The application manages
+the builder and its domain state. The trial uses a map and a cursor
 over toy input bytes. It does not lift machine code.
 
 ```rust
@@ -83,14 +83,22 @@ would be wrong.
   storage lifetime or equate it with another visit's identity.
 
 Run [the reproduction commands](README.md#reproduce) against production
-sources at [ed65fce3](https://github.com/r3bb1t/llvmkit/commit/ed65fce3).
+sources at [a9957b43](https://github.com/r3bb1t/llvmkit/commit/a9957b43).
 The [driver](check.py) builds the factory as a separate crate using
 the standard library and the experimental model. The client keeps
 unfinished jobs in a vector, changes their order and completes them.
 It also borrows input from the caller in a separate control.
 
+The driver then compiles the factory as an application library and
+builds a separate caller that imports only `app::Lifter`. The caller
+starts a job in a helper, returns it unfinished, saves a result and
+finishes it after another step. The builder model is a transitive
+dependency. The caller never names the construction lifetime.
+
 | Deliberate change | Compiler or runtime result |
 | --- | --- |
+| Access the job's private work from the separate caller | E0616 |
+| Call `step` after `finish` consumes the job | E0382 |
 | Use another live job's operand or put it in the local map | E0521 |
 | Swap the builders alone or the application states alone | E0521 |
 | Export a live integer, extract unfinished work or cast a live integer to `Any` | Lifetime error |

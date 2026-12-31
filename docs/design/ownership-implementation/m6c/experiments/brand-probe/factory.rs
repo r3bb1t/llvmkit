@@ -4,7 +4,7 @@
 use scope::{Family, Integer, Module, ModuleBuilder, Owned, Saved};
 use std::collections::HashMap;
 
-enum Lifted {}
+pub enum Lifted {}
 
 struct State<V> {
     input: Vec<u8>,
@@ -48,30 +48,31 @@ fn finish(work: Work<'_>) -> Module<Lifted> {
     work.builder.finish(work.state.values[&0])
 }
 
-struct Lifter {
+pub struct Lifter {
     work: Owned<Application>,
 }
 
 impl Lifter {
-    fn new(input: Vec<u8>) -> Self {
+    pub fn new(input: Vec<u8>) -> Self {
         Self {
             work: Owned::new(|builder| start(builder, input)),
         }
     }
 
-    fn step(&mut self) {
+    pub fn step(&mut self) {
         self.work.with_mut(advance);
     }
 
-    fn snapshot(&self) -> Saved<Lifted> {
+    pub fn snapshot(&self) -> Saved<Lifted> {
         self.work.with(|w| w.builder.save(w.state.values[&0]))
     }
 
-    fn finish(self) -> Module<Lifted> {
+    pub fn finish(self) -> Module<Lifted> {
         self.work.finish(finish)
     }
 }
 
+// Standalone controls
 fn storable<T: 'static>(_: &T) {}
 
 // The private choice of storage lifetime should impose no such

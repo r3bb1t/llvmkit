@@ -164,6 +164,41 @@ pub fn cross<L: UniqueBrand, R: UniqueBrand>(
             sp.run(downstream + ["-Dwarnings", here / "factory.rs", "-o", binary], check=True)
             sp.run([binary], check=True)
             factory = (here / "factory.rs").read_text()
+            # Compile the application and its consumer separately. Only the
+            # application gets a direct dependency on the builder model.
+            api, marker, _ = factory.partition("// Standalone controls")
+            assert marker
+            app = Path(work) / "libapp.rlib"
+            sp.run(downstream + ["-Dwarnings", "--crate-type=lib", "--crate-name", "app",
+                                 "-", "-o", app], input=api, text=True, check=True)
+            consumer = basic + ["--extern", f"app={app}", "-L", f"dependency={work}"]
+            usage = """
+#![forbid(unsafe_code)]
+use app::Lifter;
+fn start() -> Lifter {
+    let mut job = Lifter::new(vec![1, 2]);
+    job.step();
+    job
+}
+fn main() {
+    let mut job = start();
+    let saved = job.snapshot();
+    job.step();
+    let module = job.finish();
+    assert_eq!(module.lookup(&saved), Some(1));
+    assert_eq!(module.evaluate(3), 24);
+}
+"""
+            sp.run(consumer + ["-Dwarnings", "--crate-name", "consumer", "-", "-o", binary],
+                   input=usage, text=True, check=True)
+            sp.run([binary], check=True)
+            print("PASS separate caller returned an unfinished job and completed it")
+            for name, point, bad, reason in [
+                ("private_builder", "let saved = job.snapshot();", "let _ = &job.work;", "E0616"),
+                ("step_after_finish", "let module = job.finish();", "job.step();", "E0382"),
+            ]:
+                assert usage.count(point) == 1
+                reject(name, usage.replace(point, point + bad), reason, work, consumer)
             anchor = "let _ = right.builder.save(y);"
             for name, bad in [
                 ("owner_operand", "right.builder.entry().int_add(y, x);"),
