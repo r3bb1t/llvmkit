@@ -8,10 +8,34 @@ type Invariant<T> = PhantomData<fn(T) -> T>;
 // Restrict fresh identity creation to these entry points. The rest of the
 // model must consume a key even when constructing an empty graph.
 mod identity {
+    use super::{Family, ModuleBuilder, sealed::Bundle};
+
     pub struct Key<'id>(super::Invariant<&'id ()>);
 
     pub fn scope<T>(run: impl for<'id> FnOnce(Key<'id>) -> T) -> T {
         run(Key(std::marker::PhantomData))
+    }
+
+    // The storage lifetime is a private choice. Distinct packages share
+    // this representation. This module cannot open Bundle's fields.
+    pub struct Owned<F: Family>(Bundle<'static, F>);
+
+    impl<F: Family> Owned<F> {
+        pub fn new<R>(init: impl for<'id> FnOnce(ModuleBuilder<'id, R>) -> F::Work<'id>) -> Self {
+            Self(Bundle::new(Key(std::marker::PhantomData), init))
+        }
+
+        pub fn with<T>(&self, read: impl for<'id> FnOnce(&F::Work<'id>) -> T) -> T {
+            self.0.read(read)
+        }
+
+        pub fn with_mut<T>(&mut self, visit: impl for<'id> FnOnce(&mut F::Work<'id>) -> T) -> T {
+            self.0.visit(visit)
+        }
+
+        pub fn finish<T>(self, run: impl for<'id> FnOnce(F::Work<'id>) -> T) -> T {
+            self.0.consume(run)
+        }
     }
 
     #[cfg(ordinary)]
@@ -22,7 +46,50 @@ mod identity {
     }
 }
 
-pub use identity::Key;
+pub use identity::{Key, Owned};
+
+/// The application chooses what it keeps next to its builder.
+pub trait Family {
+    type Work<'id>;
+}
+
+// This sibling sees the contents at an abstract lifetime. Only the
+// identity module can unwrap Owned or manufacture a Key.
+mod sealed {
+    use super::{Family, Invariant, Key, ModuleBuilder, PhantomData};
+
+    pub(super) struct Bundle<'id, F: Family> {
+        work: F::Work<'id>,
+        _id: Invariant<(&'id (), F)>,
+    }
+
+    impl<'id, F: Family> Bundle<'id, F> {
+        pub(super) fn new<R>(
+            key: Key<'id>,
+            init: impl for<'fresh> FnOnce(ModuleBuilder<'fresh, R>) -> F::Work<'fresh>,
+        ) -> Self {
+            Self {
+                work: init(ModuleBuilder::new(key)),
+                _id: PhantomData,
+            }
+        }
+
+        pub(super) fn read<T>(&self, run: impl for<'fresh> FnOnce(&F::Work<'fresh>) -> T) -> T {
+            run(&self.work)
+        }
+
+        pub(super) fn visit<T>(
+            &mut self,
+            run: impl for<'fresh> FnOnce(&mut F::Work<'fresh>) -> T,
+        ) -> T {
+            run(&mut self.work)
+        }
+
+        pub(super) fn consume<T>(self, run: impl for<'fresh> FnOnce(F::Work<'fresh>) -> T) -> T {
+            run(self.work)
+        }
+    }
+}
 
 // A caller should only need the model crate. Keep the guard's backing
 // declarations in the same lexical scope as the unfinished module.

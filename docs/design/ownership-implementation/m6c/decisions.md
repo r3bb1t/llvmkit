@@ -18,6 +18,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Same-brand writers](#same-brand-writers) | Keep owned state independent of loans. Use distinct proof identities for simultaneous owners, including when both use the same Rust brand. |
 | [Identity after a writer ends](#identity-after-a-writer-ends) | Preserve static distinctions on saved IDs. A reusable type label alone cannot justify skipping an owner check. |
 | [Unique and reusable brands](#unique-and-reusable-brands) | Allow one caller macro at ordinary module creation. Keep scoped entry macro-free. Preserve the role on saved IDs. |
+| [Returning unfinished work](#returning-unfinished-work) | Proposal for review. Let the application construct and own its builder and typed state together, with scoped access inside its methods. |
 | [Folder contract](#folder-contract) | A folder supplies a typed result or declines. The builder emits on decline. Custom folders add no error type. |
 | [Duplicate names](#duplicate-names) | Follow LLVM when creating a named value. An occupied spelling triggers suffix selection. Both builder styles return the typed result. |
 | [Folding and defined behavior](#folding-and-defined-behavior) | Keep ordinary LLVM semantics. Validate operand rules and keep execution guarantees distinct from folding results. |
@@ -479,6 +480,25 @@ caller keeps the identity alive across successive visits. The same
 helper can run inside scoped construction. The macro spelling, guard
 implementation, storage layout and registry policy remain open. No
 production dependency or change to D7 follows from this permission.
+
+## Returning unfinished work
+
+**Recommendation for review.** Keep the direct construction route.
+Also support an application that creates the builder inside its
+constructor and returns a movable, unfinished job. The
+[factory experiment](experiments/brand-probe/factory.md) uses safe
+Rust with a private owner and an application-defined work type.
+An ordinary method such as `step(&mut self)` lends the contents to
+a named helper. Temporary block writers can come and go within that
+helper. The application keeps its typed state across calls.
+
+The private storage lifetime is shared across instances. Keep it
+hidden behind independently scoped access, including in the storage
+helper. Relaxing the inner bound let a deliberately injected helper
+mix jobs. Keep the D13 checks for both layers. The experiment leaves
+the public names, broader storage proof and integration with multiple
+blocks open. Supplying a builder from outside the application is
+optional in this model.
 
 ## Folder contract
 

@@ -62,6 +62,26 @@ rejects an integer from another active build of the same role. A
 completed job can coexist with the next one. Looking up an exported
 ID still checks its instance.
 
+#### Can a constructor create its own builder?
+
+**Yes in the [owned job experiment](experiments/brand-probe/factory.md).**
+The caller can move the unfinished job and keep the typed map inside it.
+
+```rust
+let mut job = Lifter::new(input);
+job.step();
+let saved = job.snapshot();
+job.step();
+let module = job.finish();
+```
+
+The application supplies the work type. Each method accesses the
+builder and state together through a scoped call. Independent callers
+can keep separate unfinished jobs of the same type alive. The tradeoff
+is that a live local value stays inside the job. The caller can ask for
+a saved ID. The direct macro path is still available for code that
+wants to manipulate live values in its own scope.
+
 #### Other ways to enter
 
 The earlier [context model](experiments/context-probe/README.md) uses named contexts.

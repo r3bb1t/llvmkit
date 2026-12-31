@@ -160,6 +160,78 @@ pub fn cross<L: UniqueBrand, R: UniqueBrand>(
         downstream = cmd + ["--extern", f"scope={scoped}"]
         sp.run(downstream + ["-Dwarnings", here / "visits.rs", "-o", binary], check=True)
         sp.run([binary], check=True)
+        if not ordinary:
+            sp.run(downstream + ["-Dwarnings", here / "factory.rs", "-o", binary], check=True)
+            sp.run([binary], check=True)
+            factory = (here / "factory.rs").read_text()
+            anchor = "let _ = right.builder.save(y);"
+            for name, bad in [
+                ("owner_operand", "right.builder.entry().int_add(y, x);"),
+                ("owner_map", "right.state.values.insert(1, x);"),
+                ("owner_swap", "std::mem::swap(&mut left.builder, &mut right.builder);"),
+                ("owner_state", "std::mem::swap(&mut left.state, &mut right.state);"),
+                ("owner_leak", "storable(&y);"),
+            ]:
+                assert factory.count(anchor) == 1
+                reject(name, factory.replace(anchor, bad), "E0521", work, downstream)
+            for name, bad in [
+                ("owner_return", "let _ = a.work.with_mut(|w| w.state.values[&0]);"),
+                ("owner_read", "let _ = a.work.with(|w| w.state.values[&0]);"),
+                ("owner_extract", "let _ = Lifter::new(vec![1]).work.finish(|w| w);"),
+                ("owner_any", "a.work.with_mut(|w| { let _: &dyn std::any::Any = &w.state.values[&0]; });"),
+            ]:
+                point = "inspect(&mut a, &mut b);"
+                assert factory.count(point) == 1
+                reject(name, factory.replace(point, point + bad),
+                       "lifetime may not live long enough", work, downstream)
+            reject("owner_borrow", factory.replace("assert_eq!(input, bytes);", "storable(&reader);"),
+                   "E0597", work, downstream)
+
+            # D13. The component that sees the storage lifetime must not
+            # be able to combine two packages under one identity.
+            mix = """
+pub fn combine<F: Family>(
+    a: &mut Owned<F>, b: &mut Owned<F>,
+    f: impl for<'i> FnOnce(&mut F::Work<'i>, &mut F::Work<'i>),
+) {
+    a.0.visit(|x| b.0.visit(|y| f(x, y)))
+}
+"""
+            site = "mod identity {"
+            assert trial.count(site) == 1
+            internal = trial.replace(site, site + mix) + "\npub use identity::combine;"
+            lib_cmd = basic + ["--crate-type=lib"]
+            reject("owner_unify", internal, "E0521", work, lib_cmd)
+            direct = internal.replace("a.0.visit(|x| b.0.visit(|y| f(x, y)))",
+                                      "f(&mut a.0.work, &mut b.0.work)")
+            reject("owner_inner_fields", direct, "E0616", work, lib_cmd)
+            inside = trial.replace("mod sealed {", """mod sealed {
+pub fn extract<F: super::Family>(a: super::Owned<F>) -> F::Work<'static> {
+    a.0.work
+}
+""")
+            reject("owner_outer_field", inside, "E0616", work, lib_cmd)
+
+            # Remove only the inner higher-ranked bound. The public
+            # with_mut signature is unchanged. The injected mix now compiles.
+            rank = "run: impl for<'fresh> FnOnce(&mut F::Work<'fresh>) -> T"
+            assert internal.count(rank) == 1
+            weak = internal.replace(rank, "run: impl FnOnce(&mut F::Work<'id>) -> T")
+            sp.run(lib_cmd + ["-Dwarnings", "--crate-name", "scope", "-", "-o", scoped],
+                   input=weak, text=True, check=True)
+            anchor = "let first = a.finish();"
+            assert factory.count(anchor) == 1
+            mixed = factory.replace(anchor, """
+    scope::combine(&mut a.work, &mut b.work, |left, right| {
+        left.state.values.insert(0, right.state.values[&0]);
+    });
+    let first = a.finish();""")
+            assert mixed.count("first.evaluate(3), 24") == 1
+            mixed = mixed.replace("first.evaluate(3), 24", "first.evaluate(3), 12")
+            sp.run(downstream + ["-Dwarnings", "--crate-name", "weakened", "-", "-o", binary],
+                   input=mixed, text=True, check=True)
+            sp.run([binary], check=True, stdout=sp.DEVNULL)
+            print("COUNTEREXAMPLE weakened inner visit admitted a foreign slot, giving 12 instead of 24")
 
     for name, good, bad, reason in [
         ("nested_add", "let z = twice(&mut b.entry(), y)", "let z = twice(&mut b.entry(), x)", "E0521"),

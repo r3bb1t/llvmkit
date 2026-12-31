@@ -7,6 +7,7 @@ The [caller](main.rs) links the current llvmkit library and tests the
 difference at an ordinary Rust map insertion.
 
 For the single-input workflow, see [one identity for the whole build](#one-identity-for-the-whole-build).
+For a constructor that owns unfinished work, see [the factory trial](factory.md).
 
 ```text
                   emit             after both writers end
@@ -256,7 +257,7 @@ its own guard and trying to return unfinished work produced E0515.
 An expression that hid the declaration in an inner block also failed
 with E0716. This explains the declaration syntax in the trial. A
 factory that must return unfinished work independently of the caller's
-scope needs a separate design.
+scope can use the separate [owned job experiment](factory.md).
 
 ### What the compiler established
 
@@ -299,7 +300,7 @@ storage.
 ## Reproduce
 
 From the repository root with the production sources at
-[bed67fc2](https://github.com/r3bb1t/llvmkit/commit/bed67fc2)
+[ed65fce3](https://github.com/r3bb1t/llvmkit/commit/ed65fce3)
 and this experiment present, run the following. The stable toolchain
 in the recorded run was Rust 1.101.0. The Python driver uses Cargo's
 locked workspace and the sibling guard experiment's locked dependency.
