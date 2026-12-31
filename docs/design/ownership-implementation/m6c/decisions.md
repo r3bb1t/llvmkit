@@ -350,7 +350,27 @@ where application storage legitimately mixes independently created
 instances. A successful admission lets the same helper operate directly
 until its proof expires.
 
-The [Rust experiment](experiments/owner-loan-probe/README.md) returned
+**Working decision.** Once ownership and availability are established,
+exclude foreign operands from the error type of the operation in
+both APIs. Whether emission can fail for independent reasons follows
+the [publication rule](#consequence-for-rust-results).
+
+The [macro-free experiment](experiments/context-probe/README.md) borrows
+a distinct named context alongside each active graph. Jobs in a
+collection can reuse the context in sequence. A fresh scoped entry uses
+a higher-ranked callback instead. A separately stored, protected map
+retains a common origin across visits. This can move the ownership
+check to the whole map when its entries share the required facts.
+The model restricts the graph to one append-only entry.
+
+The [counterexample](experiments/context-probe/weak.rs) drops a writer
+that holds its own claim, then reclaims that name for a different
+graph while an old value is still usable. Borrowing the context
+externally prevents this specific mistake. The ordinary context's
+process-wide claim can conflict across workers. The choice between
+a named context and a local guard for these dynamic owners remains open.
+
+The [earlier Rust experiment](experiments/owner-loan-probe/README.md) returned
 owned jobs from a factory and kept them in one collection. Both Rust
 versions rejected replacing active writers and mixing their operands.
 Ordinary code provided one guard per graph binding, reusable across

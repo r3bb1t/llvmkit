@@ -44,38 +44,33 @@ a proof of nonzero just to express an LLVM operation. The [D10
 revision](doctrine-drafts.md#proposed-scope-of-d10) is still a draft.
 [See what folding did to two divisions](decisions.md#folding-and-defined-behavior).
 
-### 2. Can I accidentally use a value from the wrong module?
+### 2. Can Rust reject values from another module without a caller macro?
 
-Imagine two jobs from the same factory. Each is building its own
-module. Both have an `i64` function parameter. An instruction in B
-cannot use a parameter of A. Rust knows the width, but two independent
-`&mut` borrows alone do not tell it which parameter belongs to B.
+**Yes in the [isolated model](experiments/context-probe/README.md).**
+An add in B cannot use an argument from A, even if both are `i64`.
+Ordinary and scoped builders can share the same arithmetic helper.
+Neither needs a foreign-operand error on that operation.
 
 ```rust
-bind_graph!(a = first);
-bind_graph!(b = second);
-let mut wa = a.writer(&mut block_a)?;
-let mut wb = b.writer(&mut block_b)?;
-let x = wa.parameter();
-let y = wb.parameter();
-wb.int_add(y, y)?;   // OK
-// wb.int_add(y, x)?;   // Rejected by Rust
+let mut a = first.entry(&mut lift);
+let mut b = second.entry(&mut rebuild);
+let x = a.arg();
+let y = b.arg();
+b.int_add(y, y)?;   // Only trace storage can fail
+// b.int_add(y, x)?;   // Rust points to x and names Lift and Rebuild
 ```
 
-**Recommended.** Reuse distinct types when they already prove ownership.
-Otherwise give each borrowed graph a fresh identity once for a group
-of writers. The proposed macro above combines `make_guard!(key)` and
-`let mut b = second.bind(key)` for the B case. Scoped calls can do
-the same work inside the library.
+**Proposal under review.** Reuse the module's identity when its type
+already identifies a unique live owner. For jobs from the same
+collection, the example borrows a reusable builder context. The
+ordinary caller claims a context for each simultaneous role. This can
+fail if another worker has claimed the same role. A scoped call can
+supply fresh identity locally. The [caller macro](experiments/owner-loan-probe/README.md)
+also avoids global claims, at the cost of syntax and worse diagnostics.
 
-The shorthand worked in an isolated caller of the [probe](experiments/owner-loan-probe/README.md)
-on Rust 1.96.0 and 1.101.0. Mixing the inputs produced E0716 about a
-temporary at the guard. The spelling and diagnostics still need review.
-
-When an application picks a saved ID from a map at run time, use
-`let x = wb.admit(id)?;` at retrieval. Reject a foreign ID there. The
-result can be reused at the current position. The application stores
-the typed ID independently of any writer.
+An application can check a collection of saved IDs once on return to
+the same append-only entry. An arbitrary ID from a mixed collection
+still needs checking. Availability across blocks remains separate.
 
 ### 3. What happens to a saved result after optimization?
 
