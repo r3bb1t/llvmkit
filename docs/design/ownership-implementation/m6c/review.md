@@ -246,7 +246,9 @@ the actual `IrStruct` derive with the experimental writer. The same
 helper can load, add and store across ordinary and scoped visits. The
 field keeps its width even when packing changes its alignment. Preserve
 the [typed access](decisions.md#typed-field-access-across-visits) and
-keep a plain pointer's access type explicit.
+choose a [plain pointer's load type](decisions.md#plain-pointer-access)
+at the call. The stored value determines the store type. Alignment for
+arbitrary byte addresses remains open.
 
 ## Engineering questions still open
 

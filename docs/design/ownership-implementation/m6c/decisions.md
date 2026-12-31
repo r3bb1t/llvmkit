@@ -25,6 +25,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Folding and defined behavior](#folding-and-defined-behavior) | Keep ordinary LLVM semantics. Validate operand rules and keep execution guarantees distinct from folding results. |
 | [Publication and failure](#publication-and-failure) | Prepare one complete operation under exclusive access. Keep consumer code and destructors outside the irreversible writes. |
 | [Exact schema identity](#exact-schema-identity) | Require invariant proof carriers, sealed construction and typed field selection. Keep the LLVM type, name and memory access distinct. |
+| [Plain pointer access](#plain-pointer-access) | Choose the type at the load. The stored value supplies the store type. Preserve the stronger contract on typed fields. |
 | [Exact operand relationships](#exact-operand-relationships) | Use the same generic type when it really denotes one LLVM type. Keep a checked relationship for independently discovered inputs. |
 | [Observation during construction](#observation-during-construction) | Distinguish a literal constant from an inferred value. Preserve durable facts across loans and scope conclusions to their premises. |
 
@@ -1096,8 +1097,53 @@ In the trial, weakening just that ID reopened nominal substitution
 through both address types. Keep access availability tied to the block.
 An independent ID can still be compared after the writer ends.
 
-A plain pointer also needs an explicit access type. The spelling of
-that operation and the way to reuse a chosen type remain open.
+### Plain pointer access
+
+**Working choice A.** For an ordinary load through an opaque pointer,
+choose the type at the call. A store takes its type from the value.
+Require no intermediate wrapper. Both builder styles should accept the
+same operations. The spellings below are sketches. Alignment is a
+separate decision.
+
+```rust
+// Plain pointer to bytes
+block.store(0x1122_3344_5566_7788i64, ptr);
+let first = block.load_as::<i8>(ptr);
+
+// Field selected from a known schema
+let offset = block.field_gep(record, RecordFields::OFFSET);
+let old = block.load(offset);
+block.store(old, offset);
+```
+
+[Mergen's test](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/test/Tester.hpp#L5690-L5713)
+writes a 64-bit value and reads the low byte at the same address.
+Its [memory helper](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/OperandUtils.ipp#L1459-L1512)
+uses a byte GEP, gives the width to its solver and creates a typed load
+on demand. A store uses the supplied value. The [caller](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/OperandUtils.ipp#L1638-L1665)
+explicitly adjusts the value to its intended width before the store.
+[bin_lift](https://github.com/r3bb1t/bin_lift/blob/63be22cbf5a6e2227308f5351af5df85f5d85167/crates/lift-llvmkit/src/builder.rs#L422-L456)
+also supplies a width on reads and a value on writes.
+
+An `i8` load produces an exact `i8` even after an `i64` store. It reads
+one byte at that address. The target's byte order determines which byte
+of the integer that is. No conversion is implied. A runtime width needs
+an admitted type at the load. Keep the exact result type through helpers.
+
+Preserve the typed field path. Reject an `i32` store to the `i64` field
+and prevent the plain-pointer overload from silently accepting a field
+as an untyped address. Internally retain the exact access type through
+publication. A future reusable access description would need a separate
+use case that benefits from linking several operations.
+
+**Open question.** [LLVM's builder](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h#L1858-L1892)
+and LLVMKit's [load](../../../../crates/llvmkit-ir/src/ir_builder.rs#L6868)
+and [store](../../../../crates/llvmkit-ir/src/ir_builder.rs#L7194)
+use the ABI alignment when the caller omits it. An arbitrary byte
+address can lack that guarantee. [LLVM's rules](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L11608-L11616)
+make an overstated alignment undefined behavior. For plain non-atomic
+accesses with unknown alignment, consider a documented `align 1` or
+require an explicit alignment. Preserve established field alignment.
 
 ### Linked schema observations
 

@@ -124,9 +124,9 @@ shows why equality of addresses cannot justify forwarding a store to a load.
 checks a runtime GEP index and the current position. The static selector
 and block visit already establish those two facts here.
 
-**Open design choice.** For a plain pointer, should the caller choose the
-type at each access or first describe a reusable typed access? A request
-to read eight bytes establishes the instruction's type. The runtime
+**[Working choice for plain pointers](../../decisions.md#plain-pointer-access).**
+Choose the load type at the call and take the store type from the value.
+The requested type determines how many bytes to read. The runtime
 allocation, initialization, alignment and lifetime still matter. No
 plain-pointer API or imported schema binding was added to this trial.
 
