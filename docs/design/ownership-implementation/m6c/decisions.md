@@ -17,6 +17,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Module admission](#module-admission) | Expose ordinary modules only after verification. Keep construction, diagnostic input and arbitrary editing distinct. |
 | [Same-brand writers](#same-brand-writers) | Keep owned state independent of loans. Use distinct proof identities for simultaneous owners, including when both use the same Rust brand. |
 | [Folder contract](#folder-contract) | A folder supplies a typed result or declines. The builder emits on decline. Custom folders add no error type. |
+| [Duplicate names](#duplicate-names) | Follow LLVM when creating a named value. An occupied spelling triggers suffix selection. Both builder styles return the typed result. |
 | [Folding and defined behavior](#folding-and-defined-behavior) | Keep ordinary LLVM semantics. Validate operand rules and keep execution guarantees distinct from folding results. |
 | [Publication and failure](#publication-and-failure) | Prepare one complete operation under exclusive access. Keep consumer code and destructors outside the irreversible writes. |
 | [Exact schema identity](#exact-schema-identity) | Require invariant proof carriers, sealed construction and typed field selection. Keep the LLVM type, name and memory access distinct. |
@@ -438,6 +439,59 @@ The proposed compile-time rejection remains to be demonstrated.
 ```sh
 cargo +1.96.0 test --locked --offline -p llvmkit-ir \
     --test position_folder --test cross_module_handles --test constant_folder_builder --quiet
+```
+
+## Duplicate names
+
+**Working decision.** Mirror LLVM's automatic suffix selection for
+duplicate naming requests. A collision introduces no caller error.
+Keep the existing value's name. Give a newly emitted instruction the
+available spelling. Ordinary and scoped calls share the naming policy.
+If the [folder](#folder-contract) returns an existing value, leave its
+name untouched and spend no suffix.
+
+```text
+Requested in a fresh function     sum    sum     tmp    tmp
+Assigned by LLVM                 %sum   %sum1   %tmp   %tmp2
+```
+
+The function's symbol table shares a counter across local names.
+Skip occupied candidates. Follow the [upstream global rules](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/ValueSymbolTable.cpp#L42-L80)
+when assigning global names, including the NVPTX exception. A request
+to find an existing external symbol is a separate operation. For example,
+[Mergen's known calls](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/Semantics_Helpers.ipp#L154-L171)
+use [getOrInsertFunction](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Module.cpp#L205-L225).
+Keep exact symbol lookup and signature checking separate from naming
+a fresh definition. This decision does not repair malformed input at parse time.
+
+**Open representation question.** A literal such as `c"sum"` lets
+[Rust reject embedded NULs](https://doc.rust-lang.org/reference/expressions/literal-expr.html#c-string-literal-expressions)
+without a macro. [CStr::to_bytes](https://doc.rust-lang.org/std/ffi/struct.CStr.html#method.to_bytes)
+excludes the trailing terminator. Validate arbitrary runtime strings once
+when converting to a name. Keep the builder independent of that conversion.
+Accepting the full range of C string bytes would require addressing the
+current UTF-8 restriction in [divergence D30](../../../divergences.md#d30--a-name-or-string-that-is-not-valid-utf-8-is-refused).
+The literal spelling and representation are proposals.
+
+**Production gap.** [ValueSymbolTable::select](../../../../crates/llvmkit-ir/src/value_symbol_table.rs)
+already handles normal collisions. It can still return `NameExhausted`
+after a full suffix cycle. LLVM uses a [finite counter](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/ValueSymbolTable.h#L142)
+and retries. A direct-return implementation needs a terminating rule
+even if that cycle has no free spelling. Investigate extending the suffix
+space only after exhausting the LLVM candidates. Keep name length limits
+and storage representation in that analysis. No suppressed error,
+infinite retry or implicit removal of a name.
+
+At [f1298ab7](https://github.com/r3bb1t/llvmkit/commit/f1298ab7) the
+following selections passed. They cover [shared local suffixes](../../../../crates/llvmkit-ir/tests/medium_builder_int.rs),
+[global renaming](../../../../crates/llvmkit-ir/tests/global_value_names.rs),
+[a folded result](../../../../crates/llvmkit-ir/tests/position_folder.rs)
+and the [existing duplicate function rejection](../../../../crates/llvmkit-ir/tests/vertical_slice.rs).
+
+```sh
+cargo +1.96.0 test --locked --offline -p llvmkit-ir --lib value_symbol_table:: --quiet
+cargo +1.96.0 test --locked --offline -p llvmkit-ir --test medium_builder_int \
+    --test global_value_names --test position_folder --test vertical_slice --quiet
 ```
 
 ## Folding and defined behavior

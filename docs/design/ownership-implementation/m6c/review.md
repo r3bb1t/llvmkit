@@ -98,6 +98,9 @@ that particular definition still exists.
 
 ## Other decisions to keep
 
+* [Duplicate names](decisions.md#duplicate-names) get LLVM's automatic
+  suffixes. A repeated request for a local name needs no error handling.
+  A folded result keeps its original name.
 * [Folders](decisions.md#folder-contract) can supply a typed result or
   decline. A decline means the builder emits the instruction. A custom
   folder adds no error to the caller's API.
