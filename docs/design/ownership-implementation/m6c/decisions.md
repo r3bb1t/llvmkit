@@ -10,7 +10,7 @@ describe possible interfaces. The production library has not adopted them.
 
 | Topic | Working decision |
 | --- | --- |
-| [LLVM compatibility](#llvm-compatibility) | Reimplement LLVM behavior in pure Rust. Keep LLVM IR interoperable and design the API for Rust callers. |
+| [LLVM compatibility](#llvm-compatibility) | Follow LLVM `main` in pure Rust. Pin the upstream commit for each comparison. Keep LLVM IR interoperable and design the API for Rust callers. |
 | [Operand availability](#operand-availability) | Keep a block and its proven operands together across visits. Keep application state downstream. Reject the initial representation as a complete D13 solution. |
 | [Repeated destinations](#repeated-destinations) | Supply one exact value per source, destination and PHI. Keep every edge and every corresponding use. Admit a branch as a whole. |
 | [Function configuration](#function-configuration) | Destructure the signature's typed parameter views through ordinary mutable access or a scoped closure. Keep function body construction separate. |
@@ -52,13 +52,17 @@ builder difference and how to request the upstream behavior. The
 [calling convention example](../../../type-safety-vs-llvm.md#deliberate-divergences-from-upstream-defaults)
 illustrates that distinction.
 
-**Tracking upstream.** Follow LLVM as it evolves. Record the exact
-upstream revision for each compatibility comparison so earlier results
-remain reproducible. The [current source baseline](../../../../README.md#status)
-is LLVM 22.1.4. A comparison with a newer revision does not change it.
-On an upgrade, review the language reference, relevant source and
-fixtures together. Retest any stronger builder guarantees against the
-new rules. The [direct call comparison](experiments/function-config/README.md#following-upstream)
+**Tracking upstream.** Follow [LLVM `main`](https://github.com/llvm/llvm-project/tree/main/llvm)
+as the compatibility target. For each comparison, resolve `main` to a
+specific commit and record its SHA. Read the language reference, source,
+TableGen definitions and fixtures at that same revision. Record the
+version of any LLVM binary used to check behavior separately.
+
+The [current source baseline](../../../../README.md#status) remains LLVM
+22.1.4 until the implementation advances. Preserve the revisions attached
+to earlier results. When adopting upstream changes, retest the stronger
+Rust builder guarantees against the new rules. The
+[direct call comparison](experiments/function-config/README.md#following-upstream)
 shows why the revision matters.
 
 ## Operand availability
