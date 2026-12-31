@@ -8,10 +8,11 @@ over toy input bytes. It does not lift machine code.
 
 ```rust
 let mut a = Lifter::new(vec![1, 2]);
-a.step();
+let first = a.step().unwrap();
 let saved = a.snapshot();
-a.step();
+let second = a.step().unwrap();
 let module = a.finish();
+assert_eq!((first.doublings, second.doublings), (1, 2));
 assert_eq!(module.lookup(&saved), Some(1));
 ```
 
@@ -33,6 +34,39 @@ Here the factory creates an owner and initializes its contents together.
 The owner gives the application temporary access to those contents.
 The application can also finish the build and take the module out.
 
+## One report per source instruction
+
+The [client](factory.rs) interprets each toy input byte as a request
+to double the current value that many times. Its report contains the
+source offset and requested count. Zero is a valid operation with a
+report. Only the end of this toy stream yields `None`. This choice
+keeps the experiment independent of how a real lifter decodes input
+or reports errors.
+
+```text
+source operation       double the value twice
+                       ├── stored semantics → updated typed value
+                       └── returned facts   → source offset, count 2
+```
+
+Run [the reproduction commands](README.md#reproduce) against production
+sources at [98d7f4c4](https://github.com/r3bb1t/llvmkit/commit/98d7f4c4).
+The [separate caller](check.py) retains reports across visits, a
+move and completion. A [linked LLVMKit check](main.rs) asks the real
+builder to double a value twice. With literal 3 the verified IR
+returns 12 with zero adds. With a function parameter it contains two
+`add i64` instructions. Both results resolve as typed integer IDs.
+This follows the [LLVM builder's folding contract](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h#L1403-L1410).
+The linked check and the owned-job model are separate experiments.
+
+For a real application, [bin_lift's transfer](https://github.com/r3bb1t/bin_lift/blob/63be22cbf5a6e2227308f5351af5df85f5d85167/crates/lift-core/src/lifter.rs#L10-L27)
+and [events](https://github.com/r3bb1t/bin_lift/blob/63be22cbf5a6e2227308f5351af5df85f5d85167/crates/lift-core/src/event.rs#L29-L55)
+illustrate possible facts. [Mergen's conditional handling](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/Semantics_Helpers.ipp#L311-L329)
+illustrates why direction and destination must be distinguishable.
+When both paths reach the same address, the next address can be known
+while the condition remains symbolic. A report of this visit also
+does not prove that the branch has the same outcome on another path.
+
 ## What the library and application each supply
 
 The library offers a generic owner. The application defines the data
@@ -47,8 +81,8 @@ impl Family for Application {
     type Work<'id> = Work<'id>;
 }
 
-fn step(&mut self) {
-    self.work.with_mut(advance);
+fn step(&mut self) -> Option<StepInfo> {
+    self.work.with_mut(advance)
 }
 ```
 
@@ -83,7 +117,7 @@ would be wrong.
   storage lifetime or equate it with another visit's identity.
 
 Run [the reproduction commands](README.md#reproduce) against production
-sources at [a9957b43](https://github.com/r3bb1t/llvmkit/commit/a9957b43).
+sources at [98d7f4c4](https://github.com/r3bb1t/llvmkit/commit/98d7f4c4).
 The [driver](check.py) builds the factory as a separate crate using
 the standard library and the experimental model. The client keeps
 unfinished jobs in a vector, changes their order and completes them.

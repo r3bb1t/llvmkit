@@ -71,10 +71,12 @@ tests a possible generic mechanism.
 
 ```rust
 let mut job = Lifter::new(input);
-job.step();
+let first = job.step().unwrap();
 let saved = job.snapshot();
-job.step();
+let second = job.step().unwrap();
 let module = job.finish();
+assert_ne!(first.at, second.at);
+assert!(module.lookup(&saved).is_some());
 ```
 
 The application supplies the work type. Each method accesses the
@@ -83,6 +85,15 @@ can keep separate unfinished jobs of the same type alive. The tradeoff
 is that a live local value stays inside the job. The caller can ask for
 a saved ID. The direct macro path is still available for code that
 wants to manipulate live values in its own scope.
+
+#### What does one step return?
+
+The lifter records the semantics of one source instruction in LLVM IR
+and returns information about that same instruction. The example
+assumes the input contains two operations. Its [owned reports](experiments/brand-probe/factory.md#one-report-per-source-instruction)
+remain readable after completion. The lifter chooses the fields.
+LLVMKit need only support the typed IR work and the return of
+application-owned data.
 
 #### Other ways to enter
 

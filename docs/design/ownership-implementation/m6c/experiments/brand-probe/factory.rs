@@ -6,6 +6,14 @@ use std::collections::HashMap;
 
 pub enum Lifted {}
 
+// Facts about one source operation. These are independent of the IR
+// representation and valid after the next visit or completion.
+#[derive(Debug, PartialEq, Eq)]
+pub struct StepInfo {
+    pub at: usize,
+    pub doublings: u8,
+}
+
 struct State<V> {
     input: Vec<u8>,
     pc: usize,
@@ -34,14 +42,19 @@ fn start(mut builder: ModuleBuilder<'_, Lifted>, input: Vec<u8>) -> Work<'_> {
     }
 }
 
-fn advance(work: &mut Work<'_>) {
-    let count = work.state.input[work.state.pc];
+fn advance(work: &mut Work<'_>) -> Option<StepInfo> {
+    let at = work.state.pc;
+    let count = *work.state.input.get(at)?;
     for _ in 0..count {
         let x = work.state.values[&0];
         let sum = work.builder.entry().int_add(x, x);
         work.state.values.insert(0, sum);
     }
     work.state.pc += 1;
+    Some(StepInfo {
+        at,
+        doublings: count,
+    })
 }
 
 fn finish(work: Work<'_>) -> Module<Lifted> {
@@ -59,8 +72,8 @@ impl Lifter {
         }
     }
 
-    pub fn step(&mut self) {
-        self.work.with_mut(advance);
+    pub fn step(&mut self) -> Option<StepInfo> {
+        self.work.with_mut(advance)
     }
 
     pub fn snapshot(&self) -> Saved<Lifted> {
@@ -105,18 +118,40 @@ fn main() {
 
     let mut jobs = vec![Lifter::new(vec![1, 2]), Lifter::new(vec![1, 1])];
     storable(&jobs);
-    for job in &mut jobs {
-        job.step();
-    }
+    let reports: Vec<_> = jobs.iter_mut().map(|job| job.step().unwrap()).collect();
+    storable(&reports);
     let saved = jobs[0].snapshot();
     jobs.swap(0, 1);
     let mut a = jobs.pop().unwrap();
     let mut b = jobs.pop().unwrap();
     inspect(&mut a, &mut b);
-    a.step();
-    b.step();
+    let a_last = a.step().unwrap();
+    let b_last = b.step().unwrap();
+    assert_eq!(a.step(), None);
+    assert_eq!(b.step(), None);
     let first = a.finish();
     let second = b.finish();
+    assert_eq!(
+        reports[0],
+        StepInfo {
+            at: 0,
+            doublings: 1
+        }
+    );
+    assert_eq!(
+        a_last,
+        StepInfo {
+            at: 1,
+            doublings: 2
+        }
+    );
+    assert_eq!(
+        b_last,
+        StepInfo {
+            at: 1,
+            doublings: 1
+        }
+    );
     assert_eq!(first.evaluate(3), 24);
     assert_eq!(second.evaluate(3), 12);
     assert_eq!(first.lookup(&saved), Some(1));
@@ -125,7 +160,13 @@ fn main() {
     // The helper also works with a scoped construction.
     let third = ModuleBuilder::scope(|builder| {
         let mut work = start(builder, vec![1]);
-        advance(&mut work);
+        assert_eq!(
+            advance(&mut work),
+            Some(StepInfo {
+                at: 0,
+                doublings: 1
+            })
+        );
         finish(work)
     });
     assert_eq!(third.evaluate(3), 6);

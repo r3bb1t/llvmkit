@@ -19,6 +19,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Identity after a writer ends](#identity-after-a-writer-ends) | Preserve static distinctions on saved IDs. A reusable type label alone cannot justify skipping an owner check. |
 | [Unique and reusable brands](#unique-and-reusable-brands) | Allow one caller macro at ordinary module creation. Keep scoped entry macro-free. Preserve the role on saved IDs. |
 | [Returning unfinished work](#returning-unfinished-work) | The lifter owns its construction state. LLVMKit must support this through a generic API. The storage design remains under review. |
+| [One source instruction](#one-source-instruction) | The lifter records semantics in IR and returns information about the source instruction in the same call. The application defines the report. |
 | [Folder contract](#folder-contract) | A folder supplies a typed result or declines. The builder emits on decline. Custom folders add no error type. |
 | [Duplicate names](#duplicate-names) | Follow LLVM when creating a named value. An occupied spelling triggers suffix selection. Both builder styles return the typed result. |
 | [Folding and defined behavior](#folding-and-defined-behavior) | Keep ordinary LLVM semantics. Validate operand rules and keep execution guarantees distinct from folding results. |
@@ -506,6 +507,29 @@ mix jobs. Keep the D13 checks for both layers. The experiment leaves
 the public names, broader storage proof and integration with multiple
 blocks open. The downstream requirement does not commit LLVMKit to
 the trial's `Owned` or `Family` types.
+
+## One source instruction
+
+**Downstream requirement.** A successful lift step handles one source
+instruction. It records that instruction's semantics in LLVM IR and
+returns useful information about the instruction. Keep the report
+and decisions about which path to pursue in the application.
+
+**Recommendation for review.** Return owned facts that the caller can
+retain across the next step. Keep any associated SSA definitions in
+the lifter's typed state. A caller that needs a specific definition
+later can retain a typed ID explicitly. A later register read can
+name a different definition. Whether reports include IDs by default
+and which facts they carry are open application decisions.
+
+The [step experiment](experiments/brand-probe/factory.md#one-report-per-source-instruction)
+tests returning data across the scoped visit. Folding can remove the
+need for an instruction, and a single source operation can require
+several IR instructions. Keep the generic LLVMKit requirement narrow.
+The writer must allow emission and observation within the visit,
+then allow an owned result to leave without extending the writer loan.
+Do not infer rollback, completion of a block or permanent truth of a
+path-dependent analysis from the existence of a report.
 
 ## Folder contract
 

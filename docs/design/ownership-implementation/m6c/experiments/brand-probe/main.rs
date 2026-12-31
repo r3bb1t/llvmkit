@@ -136,7 +136,44 @@ fn dynamic_retirement() -> IrResult<()> {
     Ok(())
 }
 
+// Compare the same toy source operation with a literal and a parameter.
+// LLVM IRBuilder.h, CreateAdd, can return the folder's value immediately.
+fn double_twice() -> IrResult<()> {
+    for literal in [true, false] {
+        let mut module = Module::dynamic("report")?;
+        let result: IntValueId<i64, DynBrand> = {
+            let mut layout = module.layout_token();
+            let ir = layout.module();
+            let id = layout
+                .globals()
+                .add_typed_function::<i64, (i64,), _>("quadruple", Linkage::External)?;
+            let function = ir.resolve(id)?;
+            let (x,) = function.params();
+            let entry = function.append_basic_block(&mut layout, "entry")?;
+            let block = IrBuilder::new_for::<i64>(&mut layout).try_position_at_end(entry)?;
+            let first = if literal {
+                block.int_add(3_i64, 3_i64, "first")?
+            } else {
+                block.int_add(x, x, "first")?
+            };
+            let second = block.int_add(first, first, "second")?;
+            block.ret(second)?;
+            second
+        };
+        module.resolve(result)?;
+        let text = module.verify()?.to_string();
+        if literal {
+            assert!(text.contains("ret i64 12") && !text.contains("add i64"));
+        } else {
+            assert_eq!(text.matches("add i64").count(), 2);
+        }
+    }
+    println!("PASS same source operation with a typed result and zero or two LLVM adds");
+    Ok(())
+}
+
 fn main() -> IrResult<()> {
+    double_twice()?;
     registered()?;
     let mut a = Module::dynamic("a")?;
     let mut b = Module::dynamic("b")?;

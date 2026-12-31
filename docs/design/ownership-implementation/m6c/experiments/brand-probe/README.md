@@ -300,7 +300,7 @@ storage.
 ## Reproduce
 
 From the repository root with the production sources at
-[a9957b43](https://github.com/r3bb1t/llvmkit/commit/a9957b43)
+[98d7f4c4](https://github.com/r3bb1t/llvmkit/commit/98d7f4c4)
 and this experiment present, run the following. The stable toolchain
 in the recorded run was Rust 1.101.0. The Python driver uses Cargo's
 locked workspace and the sibling guard experiment's locked dependency.
