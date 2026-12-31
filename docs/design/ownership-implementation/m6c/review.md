@@ -234,11 +234,11 @@ that particular definition still exists.
 ## Engineering questions still open
 
 * [Application state](decisions.md#application-state-access) can use
-  getters, setters and ordinary fields in the same visit. The
-  [new experiment](experiments/state-access/README.md) removes the
-  writable ID from the earlier adapter. Under [D13](decisions.md#internal-acceptance-test),
-  review initial stamping and owner creation, then test transferring a
-  populated record to fresh successors.
+  getters, setters and ordinary fields in the [same visit](experiments/state-access/README.md).
+  The [fork experiment](experiments/state-fork/README.md) carries a
+  populated map into fresh children. Under [D13](decisions.md#internal-acceptance-test),
+  review initial stamping, key creation and the common storage lifetime.
+  Check which guarantees survive when one successor is an existing block.
 * Combine owner, position and exact-type evidence in one realistic
   experiment. Recheck ordinary helpers, scoped loans, live observations,
   diagnostics, mixed successors and late inputs together.

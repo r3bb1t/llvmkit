@@ -99,8 +99,23 @@ negative controls when evaluating a simpler API.
 
 This is evidence for D3, D4 and drafts D12 through D16. The experiment's
 layout trait, guard representation and single seed are provisional.
-Reusing a queued item preserves its state in place. Forking a populated
-state into fresh successors is a separate open problem.
+Reusing a queued item preserves its state in place.
+
+**Fresh successors.** When every path to a new child must pass through
+the parent, carry forward operands already available at the branch.
+Consume the parent and keep separate types for the two children from
+the moment they can emit new definitions. Preserve the exact function,
+type and definition. Only the permission to use a value needs to narrow.
+Keep the branch condition and block together when moving into storage.
+
+The [fork experiment](experiments/state-fork/README.md) applies that
+rule to an application map without walking its entries. Both builder
+styles use the same terminator. Let the caller choose the snapshot
+strategy. A `Clone` bound alone permits a shared mutable slot that can
+carry a sibling's result to the wrong block. Require the split to
+produce state typed for each child. Keep the concrete lifetime encoding
+provisional. A destination that can later acquire a bypassing predecessor
+does not qualify for this rule.
 
 ## Repeated destinations
 
