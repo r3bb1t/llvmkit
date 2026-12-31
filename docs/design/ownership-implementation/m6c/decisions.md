@@ -80,6 +80,28 @@ live writer visits. The graph adapter still has access to a writable
 raw ID. A deliberate substitution there compiles and fails the trace
 audit. Keep this as a negative control for the next representation.
 
+### Application state access
+
+**Working direction.** Make ordinary Rust state accessible to both
+builder styles. Application-defined getters, setters, maps and direct
+fields may coexist. LLVMKit need not prescribe the application's field
+layout or require a special setter. A pure lookup can return a typed
+operand. Give a helper that needs to emit IR an explicit writer borrow.
+Keep the choice of what to compute and store with the application.
+
+The [state access trial](experiments/state-access/README.md) lends the
+writer and a real mutable state reference together. The same map helper
+uses concrete arithmetic and the typed graph. This removes the writable
+ID projection from the earlier visit. The ordinary form needs both an
+exclusive owner loan and a type that captures its duration. Dropping
+either protection in the trial admitted a wrong-path use. Preserve these
+negative controls when evaluating a simpler API.
+
+This is evidence for D3, D4 and drafts D12 through D16. The experiment's
+layout trait, guard representation and single seed are provisional.
+Reusing a queued item preserves its state in place. Forking a populated
+state into fresh successors is a separate open problem.
+
 ## Repeated destinations
 
 A switch may send several cases, including its default, to the same

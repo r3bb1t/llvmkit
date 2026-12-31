@@ -233,11 +233,12 @@ that particular definition still exists.
 
 ## Engineering questions still open
 
-* [D13](decisions.md#internal-acceptance-test) now has a
-  [queue experiment](experiments/queued-pair/README.md) that rejects
-  exchanging stored operands inside the queue itself. The graph adapter
-  can still overwrite a raw ID in a deliberately altered build. The
-  representation remains under review.
+* [Application state](decisions.md#application-state-access) can use
+  getters, setters and ordinary fields in the same visit. The
+  [new experiment](experiments/state-access/README.md) removes the
+  writable ID from the earlier adapter. Under [D13](decisions.md#internal-acceptance-test),
+  review initial stamping and owner creation, then test transferring a
+  populated record to fresh successors.
 * Combine owner, position and exact-type evidence in one realistic
   experiment. Recheck ordinary helpers, scoped loans, live observations,
   diagnostics, mixed successors and late inputs together.
