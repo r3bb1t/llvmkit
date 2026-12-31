@@ -98,10 +98,11 @@ that particular definition still exists.
 
 ## Other decisions to keep
 
-* [Local names](decisions.md#duplicate-names) use `.named("sum")`.
-  Document that the builder replaces NUL bytes with underscores before
-  applying LLVM's duplicate suffixes. A folded result keeps its original
-  name. External symbols and parsed IR remain strict.
+* [Local names](decisions.md#duplicate-names) go last. The proposed
+  pair is `block.int_add(x, y)` and `block.int_add_named(x, y, "sum")`.
+  The builder replaces NUL bytes with underscores before applying
+  LLVM's duplicate suffixes. A folded result keeps its original name.
+  External symbols and parsed IR remain strict.
 * [Folders](decisions.md#folder-contract) can supply a typed result or
   decline. A decline means the builder emits the instruction. A custom
   folder adds no error to the caller's API.

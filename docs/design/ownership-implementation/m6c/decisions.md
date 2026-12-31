@@ -444,20 +444,42 @@ cargo +1.96.0 test --locked --offline -p llvmkit-ir \
 ## Duplicate names
 
 > [!WARNING]
-> **The final local name can differ from the string you pass to `.named()`.**
+> **The final local name can differ from the requested name.**
 > When creating an instruction, basic block or function parameter, the
 > builder replaces each NUL byte (`\0`) with `_` before applying LLVM's
 > duplicate suffixes. For example, `"rax\0lo"` and `"rax_lo"` can become
 > `%rax_lo` and `%rax_lo1`. Keep the typed ID if you need to refer to the
 > same value later.
 
-Keep `.named()` and accept ordinary Rust strings in both builder styles.
-Put this warning in the method's rustdoc and link to it from the builder
-guide. The warning belongs in the documentation. Calls emit no diagnostic.
+**Working decision.** Pass an ordinary Rust string as the last argument
+when naming a result. The request belongs to that operation alone.
+Put the warning in the builder guide and link to it from the named
+methods' rustdoc. Calls emit no diagnostic.
+
+**Proposed spelling.** Give each operation that can name its result an
+unnamed method and a `_named` companion. Use the same convention in
+ordinary code and scoped callbacks.
 
 ```rust
-let sum = block.named("sum").int_add(x, y);
+let a = block.int_add(x, y);
+let b = block.int_add_named(a, y, "sum");
+let c = block.with_position(|w| w.int_mul_named(b, x, "product"));
 ```
+
+The [bin_lift arithmetic helpers](https://github.com/r3bb1t/bin_lift/blob/63be22cbf5a6e2227308f5351af5df85f5d85167/crates/lift-llvmkit/src/builder.rs#L303-L335)
+repeatedly supply an empty string. The shorter form removes that
+argument. The trade-off is a longer completion list, especially for
+operations such as `int_add_with_flags` and `int_add_with_flags_named`.
+For a nameable result both methods should share one implementation
+with the same operand constraints, return type, errors, folding and
+publication. Only the requested spelling differs.
+
+Only offer `_named` when a new result could take a name. For example,
+`load` can have a companion. A void `store`, `br` or `ret` cannot.
+For a call, require evidence of a non-void result before accepting a
+name. This prevents a caller from supplying a name that the current
+[`publish_instruction`](../../../../crates/llvmkit-ir/src/ir_builder.rs)
+would silently discard on a void instruction.
 
 **Working decision.** Mirror LLVM's automatic suffix selection for
 duplicate naming requests. A collision introduces no caller error.
