@@ -90,8 +90,9 @@ wants to manipulate live values in its own scope.
 
 The lifter records the semantics of each executed source instruction
 in LLVM IR. Start with branch events and leave other fields open.
-The [experiment](experiments/brand-probe/factory.md#one-report-per-source-instruction)
-also tries borrowing a decoded input. A possible application API is
+An application trait supplies decoded instructions with or without
+`rusty_box`. The [experiment](experiments/brand-probe/factory.md#one-report-per-source-instruction)
+borrows one such input. A possible application API is
 
 ```rust
 match lifter.lift_one(&decoded) {

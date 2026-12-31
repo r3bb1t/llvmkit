@@ -517,12 +517,11 @@ application decides how to explore paths. LLVMKit supplies IR operations
 and typed results. Preserving semantics allows folding, reuse and
 optimization. An execution trace would be a separate requirement.
 
-**Input proposal.** Let the lifter borrow one decoded instruction for
-the duration of the call. Its address and operands must describe the
-instruction being lifted. The caller can reuse the decoder's buffer
-afterward. The lifter retains its own CPU state, worklist and builder.
-This input choice remains tentative. It does not imply that a branch
-outcome has already been decided.
+**Downstream boundary.** The application supplies decoded instructions
+through its own trait, with or without `rusty_box`. The same lifting step
+can borrow the instruction in either case. The lifter retains its state,
+worklist and builder. LLVMKit needs no instruction source, decoder trait
+or emulator dependency.
 
 **Recommendation for review.** Keep an ordinary success distinct from
 a branch with an unknown direction or destination. Return an owned
