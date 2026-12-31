@@ -274,11 +274,13 @@ right.br(join.incoming((base,)));
 
 ### Using a value while a block is open
 
-**Working recommendation A, for review.** Require evidence at the use.
+**Decision A.** Require evidence at the use.
 Keep an open block usable as a destination. An ordinary instruction
-must never restrict which branches can be built later. Defer a general
-operation for imposing such restrictions. It would have to police new
-paths through earlier blocks, including cases added to existing switches.
+must never restrict which branches can be built later. Omit a general
+promise API. It would have to police new paths through earlier blocks,
+including cases added to existing switches. Use static evidence whenever
+the construction history establishes the relationship. An unknown
+future predecessor alone does not disqualify an established operand.
 
 * A value that must be computed on the way in stays usable. An open loop
   header alone is no reason to introduce a PHI or make an add fallible.

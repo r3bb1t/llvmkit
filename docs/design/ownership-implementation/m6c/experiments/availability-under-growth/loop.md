@@ -1,6 +1,6 @@
 # What survives a trip around a loop?
 
-[Working recommendation](../../decisions.md#using-a-value-while-a-block-is-open) ·
+[Decision](../../decisions.md#using-a-value-while-a-block-is-open) ·
 [Future paths](README.md#a-sufficient-rule-for-a-stable-use)
 
 ```text
