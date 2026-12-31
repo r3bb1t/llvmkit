@@ -117,6 +117,29 @@ produce state typed for each child. Keep the concrete lifetime encoding
 provisional. A destination that can later acquire a bypassing predecessor
 does not qualify for this rule.
 
+### Mixed destinations
+
+Keep the [single consuming branch](README.md#conditional-branch-destinations)
+for ordinary and scoped builders. Determine how many copies of application
+state are needed from the work the caller wants to continue. Each existing
+destination gets its declared arguments from the actual source builder.
+Adding an incoming edge gives no new authority to write that destination's
+body.
+
+| What the caller wants to continue | Requirement on application state |
+| --- | --- |
+| Neither arm | Supply the arguments. No state transfer is required. |
+| One fresh child with a fixed incoming edge | Allow moving the record once, retaining the operands available at the branch. |
+| Both such children | Let the application produce separately typed states. |
+
+Under draft D14, keep the split bound off builder acquisition, field access
+and single moves. A helper that emits control flow must hand back the
+actual continuing builder if the caller needs to keep writing. This
+preserves the source used when supplying an argument, even after nested
+expressions introduce blocks. The [consumer comparison and linked trial](experiments/availability-under-growth/mixed.md)
+explain the distinction between an existing body accepting more edges
+and a fresh child closed to new edges.
+
 ## Repeated destinations
 
 A switch may send several cases, including its default, to the same

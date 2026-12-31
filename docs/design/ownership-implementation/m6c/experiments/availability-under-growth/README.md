@@ -2,7 +2,8 @@
 
 [Design decision](../../decisions.md#availability-while-adding-paths) ·
 [Finite model](growth.rs) ·
-[Linked builder and Rust type experiments](#sending-a-value-to-an-already-built-block)
+[Linked builder and Rust type experiments](#sending-a-value-to-an-already-built-block) ·
+[One existing target and one continuation](mixed.md)
 
 Consider this already emitted PHI. The left arm defines `x` before the
 source sends it to the join. The source has a fixed predecessor list.

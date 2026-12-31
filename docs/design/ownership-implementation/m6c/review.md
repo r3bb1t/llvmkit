@@ -238,7 +238,10 @@ that particular definition still exists.
   The [fork experiment](experiments/state-fork/README.md) carries a
   populated map into fresh children. Under [D13](decisions.md#internal-acceptance-test),
   review initial stamping, key creation and the common storage lifetime.
-  Check which guarantees survive when one successor is an existing block.
+  The [mixed branch comparison](experiments/availability-under-growth/mixed.md)
+  exercises an existing destination and a continuation with a non-`Clone`
+  record. Test the same move with the queue's typed operands and no
+  requirement to split the state.
 * Combine owner, position and exact-type evidence in one realistic
   experiment. Recheck ordinary helpers, scoped loans, live observations,
   diagnostics, mixed successors and late inputs together.

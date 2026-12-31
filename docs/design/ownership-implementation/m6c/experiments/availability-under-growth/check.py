@@ -39,6 +39,16 @@ with tempfile.TemporaryDirectory() as tmp:
     binary = Path(tmp) / "caller"
     sp.run(["rustc", toolchain, "--version"], check=True, stdout=sys.stderr)
     rustc = compiler("llvmkit-ir", here.parents[5] / "Cargo.toml")
+    if "--mixed" in sys.argv:
+        mixed = here / "mixed.rs"
+        cmd = rustc
+        if "--clippy" in sys.argv:
+            cmd = ["rustup", "run", sys.argv[1], "clippy-driver", *rustc[2:]]
+        sp.run(cmd + [mixed, "-o", binary], check=True)
+        sp.run([binary], check=True)
+        reject(mixed.read_text(), "let mut moved = state;",
+               "let mut moved = state; state.get();", "E0382")
+        sys.exit(0)
     sp.run(rustc + [here / "linked.rs", "-o", binary], check=True)
     sp.run([binary], check=True)
     rustc = compiler("graph", here.parent / "d13-probe" / "Cargo.toml")
