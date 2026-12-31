@@ -17,6 +17,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Module admission](#module-admission) | Expose ordinary modules only after verification. Keep construction, diagnostic input and arbitrary editing distinct. |
 | [Same-brand writers](#same-brand-writers) | Keep owned state independent of loans. Use distinct proof identities for simultaneous owners, including when both use the same Rust brand. |
 | [Identity after a writer ends](#identity-after-a-writer-ends) | Preserve static distinctions on saved IDs. A reusable type label alone cannot justify skipping an owner check. |
+| [Unique and reusable brands](#unique-and-reusable-brands) | Under review. Default to a unique live module per brand. Allow explicit reuse under a distinct type, including in storage. |
 | [Folder contract](#folder-contract) | A folder supplies a typed result or declines. The builder emits on decline. Custom folders add no error type. |
 | [Duplicate names](#duplicate-names) | Follow LLVM when creating a named value. An occupied spelling triggers suffix selection. Both builder styles return the typed result. |
 | [Folding and defined behavior](#folding-and-defined-behavior) | Keep ordinary LLVM semantics. Validate operand rules and keep execution guarantees distinct from folding results. |
@@ -431,6 +432,30 @@ scoped writer visits, but it restricts how long callers can store that
 module's IDs. A reusable label for a collection of same-type jobs is
 an additional option under review. The experiment leaves registry
 removal and public spellings open.
+
+## Unique and reusable brands
+
+**Option C, proposal for review.** Keep the registered default for a
+named module. Let the caller explicitly create `Module<Reusable<R>>`
+when several jobs share a role. A generic helper taking `&mut Job<B>`
+can operate on either. Keep `R` and `Reusable<R>` distinct through
+block IDs, value IDs and internal helpers. Require a unique brand for
+registered creation, including permanent retirement. A failed
+registration must never switch modes.
+
+The [linked experiment and controls](experiments/brand-probe/README.md#unique-by-default-and-reusable-by-choice)
+show where the distinction matters. A plain application map accepts
+another job's ID when the types coincide. Check the owner when
+admitting such an ID. Keep proofs of ownership, liveness and
+availability separate. A protected use can rely on the admitted
+facts for as long as they remain valid.
+
+The current `branded_once::<DynBrand, _>` retires a registry entry
+while `dynamic` can still issue that type. The instance check refused
+the stale result. The trial disallows this overlap, but wrapping
+`DynBrand` loses role separation inside the adapter. The compile-only
+alternative preserves it at the real typed API boundary. D13 still
+requires evidence at the storage boundary before adoption.
 
 ## Folder contract
 

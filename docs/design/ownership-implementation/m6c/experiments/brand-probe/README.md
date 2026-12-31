@@ -61,14 +61,101 @@ Even a registered brand can be reissued after drop. The
 [integer resolver](../../../../../../crates/llvmkit-ir/src/value_id.rs#L1032-L1041)
 checks the instance tag and liveness. The
 [stale-ID test](../../../../../../crates/llvmkit-ir/tests/module_ownership.rs#L399-L416)
-shows why. `branded_once` additionally retires the brand permanently.
+shows why. `branded_once` additionally retires the registry entry permanently.
 A writer-local lifetime supplies neither process-wide exclusion nor
 permanent retirement.
+
+## Unique by default and reusable by choice
+
+**Option C, under review.** Keep a permanent type on each saved ID.
+Choose whether its type names a unique live module or a family of
+independent modules at construction. The name string is just text.
+The [client](jobs.rs) uses these [experimental constructors](modes.rs)
+without a caller macro.
+
+```rust
+let source = Module::<Lifted>::new("input")?;  // Module<Lifted>
+let output = Module::<Final>::new("output")?;  // Module<Final>
+let a = Module::<Lifted>::reusable("a")?;      // Module<Reusable<Lifted>>
+let b = Module::<Lifted>::reusable("b")?;      // Module<Reusable<Lifted>>
+```
+
+```text
+what gets saved                     where it can go
+Lifted result ────────────────────✗  map of Final results      Rust rejects
+Lifted result ────────────────────✗  map of Reusable<Lifted>   Rust rejects
+a result ───► b's plain map ──────✗  b.resolve(...)            ForeignValueId
+a result ───► a's own map ────────►  a.resolve(...)            live result
+```
+
+The registered constructor can report `InUse` even on a single thread.
+An independent invocation could still hold the same process-wide
+claim. Never silently fall back to reusable storage. A library helper
+can take `&mut Job<B>` and let the caller choose. Reserve `UniqueBrand`
+for code that depends on uniqueness. A second registered generation
+after drop still rejects an earlier generation's saved ID.
+
+The same generic client starts a function with ordinary emission,
+saves a block and its typed result in an owned map, then borrows the
+module again. A scoped writer adds the saved result to itself and
+returns it. The job satisfies `'static` between visits. Reopening the
+block after `ret` fails with `PositionAfterTerminator`. The ID resolves
+in its owner, yet the next function's entry rejects it with
+`OperandUnavailable`. These checks answer different questions.
+The trial uses today's fallible builder operations. It tests ownership
+and does not establish infallible arithmetic.
+
+### Why distinguish a job from a block?
+
+[Mergen creates a lifter](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/LifterStages.hpp#L14-L24)
+whose [constructor creates its own module and builder](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/LifterClass.hpp#L1346-L1358).
+Instances can share the spelling `lifter_module`. A
+[snapshot](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/LifterClass_Concolic.hpp#L156-L164)
+holds register and flag results, memory state and a source block.
+The [worklist restores state by block](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/LiftDriver.hpp#L7-L24).
+The [optimizer takes the function's parent module](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/MergenPB.hpp#L39-L58).
+
+Discovering another path needs more application state within the job.
+Separate, independently owned inputs are a reason to choose reusable
+modules, even in a sequential program. Mergen's pipeline illustrates
+the first case. It does not settle whether a caller wants several
+input modules alive. A compiler can make the same choice for translation
+units. The application defines the roles and the state it saves.
+
+### Where the distinction can disappear
+
+Run [the commands below](#reproduce) against production sources at
+`b268703f`. The driver exercises these boundaries.
+
+* **Constructor overlap in the current library.** [The caller](main.rs)
+  registers `DynBrand` using [`branded_once`](../../../../../../crates/llvmkit-ir/src/module.rs#L6554-L6591).
+  Another registered claim fails while live and again after retirement.
+  [`dynamic`](../../../../../../crates/llvmkit-ir/src/module.rs#L6641-L6651)
+  can still create `Module<DynBrand>` during and after that claim. The
+  old ID is refused. This limits the documented retirement guarantee.
+  `DynBrand` has no `UniqueBrand` proof. In C, put the unique bound on
+  registered constructors including permanent retirement. Rust rejects
+  attempts with `DynBrand` or `Reusable<Lifted>` in the trial.
+* **D13, running example.** [The adapter](modes.rs) wraps actual
+  `DynBrand` storage for reusable modules. A helper taking the wrong
+  label fails inside the adapter. When the [driver](check.py) edits
+  that helper in memory to extract the raw fields, Rust accepts the
+  mix and only the instance check rejects it. This representation
+  fails the internal design goal.
+* **D13, compile-only comparison.** [The typed helper](typed.rs)
+  retains `Reusable<L>` inside the real `Module`, `BlockId` and
+  `IntValueId` types. Rust rejects an unrelated `Reusable<R>` at
+  [resolution](../../../../../../crates/llvmkit-ir/src/module.rs#L6807),
+  [block positioning](../../../../../../crates/llvmkit-ir/src/ir_builder.rs#L1394)
+  and [operand admission](../../../../../../crates/llvmkit-ir/src/ir_builder/position.rs#L802).
+  Keep that type through the implementation. Creating multiple
+  owners with that exact storage type and auditing the lowest-level
+  slot operations remain open. The comparison never constructs them.
 
 ## Reproduce
 
 From the repository root with the production sources at
-[0610b843](https://github.com/r3bb1t/llvmkit/commit/0610b843)
+[b268703f](https://github.com/r3bb1t/llvmkit/commit/b268703f)
 and this experiment present, run the following. The stable toolchain
 in the recorded run was Rust 1.101.0. The Python driver uses Cargo's
 locked workspace and the sibling guard experiment's locked dependency.
@@ -81,12 +168,13 @@ set -e
 p=docs/design/ownership-implementation/m6c/experiments/brand-probe
 for v in 1.96.0 stable
 do
-    rustfmt +"$v" --edition=2024 --check "$p/main.rs"
+    rustfmt +"$v" --edition=2024 --check "$p/main.rs" "$p/modes.rs" "$p/jobs.rs" "$p/typed.rs"
     python3 "$p/check.py" "$v"
 done
 cargo +1.96.0 test --locked -p llvmkit-ir \
     --test module_brands --test module_ownership --test position_folder \
-    --test builder_typed_memory --test module_construction_drift -- --test-threads=1
+    --test builder_typed_memory --test module_construction_drift \
+    --test ownership_boundaries -- --test-threads=1
 ```
 
 The [driver](check.py) runs the valid caller with warnings denied,

@@ -91,11 +91,21 @@ a source ID into a map of output IDs after both writers end. With
 only the shared `DynBrand` the insertion succeeds. The destination
 module rejects the ID later, during lookup.
 
-Keep the static distinction on saved IDs. A label such as `Source`
-could be shared by multiple jobs if the library establishes the
-specific owner separately. Such a label cannot replace the uniqueness
-guarantee currently used by field lowering. That option is still under
-review.
+**[Option C](experiments/brand-probe/README.md#unique-by-default-and-reusable-by-choice) is my recommendation for review.**
+Keep a unique live `Module<Source>` by default. Allow several
+`Module<Reusable<Source>>` jobs explicitly. A second registered
+`Source` fails while the first is alive, even on the same thread.
+
+```text
+one job     block A → save result → visit block B     same module
+many jobs   input A ─┐
+            input B ─┴─► analyze → build Final        separate modules
+```
+
+In the second case, Rust keeps input IDs out of the final module's
+typed map. A plain map for input B can still accept an ID from A.
+The owner check catches that mix at lookup. The experiment also shows
+why the implementation must carry the full label internally.
 
 ### 3. What happens to a saved result after optimization?
 

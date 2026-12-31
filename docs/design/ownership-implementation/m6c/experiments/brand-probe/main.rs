@@ -4,7 +4,7 @@
 
 use generativity::make_guard;
 use llvmkit_ir::{
-    DynBrand, IntValueId, IrBuilder, IrError, IrResult, Linkage, Module, ModuleBrand,
+    BrandError, DynBrand, IntValueId, IrBuilder, IrError, IrResult, Linkage, Module, ModuleBrand,
 };
 use std::collections::HashMap;
 
@@ -109,6 +109,33 @@ fn across_visits<K>(module: &mut labeled::Owner<K>) -> IrResult<labeled::Saved<K
 fn require_static<T: 'static>(_: &T) {}
 fn require_storable_id<T: 'static + Copy>(_: T) {}
 
+// Exercise the real public constructors in this disposable process. The
+// registry and the dynamic constructor currently accept the same brand.
+fn dynamic_retirement() -> IrResult<()> {
+    let mut once = Module::branded_once::<DynBrand, _>("registered")?;
+    let saved = emit(&mut once, "f")?;
+    let simultaneous: Module<DynBrand> = Module::dynamic("simultaneous")?;
+    assert_ne!(once.id(), simultaneous.id());
+    assert!(matches!(
+        Module::branded::<DynBrand, _>("again"),
+        Err(BrandError::InUse { .. })
+    ));
+    drop(once);
+    assert!(matches!(
+        Module::branded::<DynBrand, _>("later"),
+        Err(BrandError::Retired { .. })
+    ));
+    let mut successor: Module<DynBrand> = Module::dynamic("later")?;
+    let own = emit(&mut successor, "f")?;
+    successor.resolve(own)?;
+    assert!(matches!(
+        successor.resolve(saved),
+        Err(IrError::ForeignValueId)
+    ));
+    println!("COUNTEREXAMPLE retired DynBrand still has live and later dynamic instances");
+    Ok(())
+}
+
 fn main() -> IrResult<()> {
     registered()?;
     let mut a = Module::dynamic("a")?;
@@ -156,6 +183,7 @@ fn main() -> IrResult<()> {
         })?;
         outer.inspect(&retained)
     })?;
+    dynamic_retirement()?;
     println!("PASS real IR, mixed map, role checks and fresh owners across writer visits");
     Ok(())
 }
