@@ -213,6 +213,10 @@ that particular definition still exists.
 * [Typed branches](decisions.md#preparing-a-branch-with-arguments) must
   preserve where a value was computed. An `i32` computed only on the
   left cannot be sent by the right, even to a block expecting an `i32`.
+* [An open loop](decisions.md#using-a-value-while-a-block-is-open) can
+  use a value computed on the way in and a separate parameter for a
+  value that changes. Adding an instruction must leave future branches
+  free of hidden restrictions.
 * [Verified import](decisions.md#module-admission) should be the ordinary
   path. Builders and editors keep unfinished work separate. Inspection
   preserves verification.

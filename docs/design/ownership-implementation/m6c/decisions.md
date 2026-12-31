@@ -272,14 +272,41 @@ right.br(join.incoming((base,)));
 // Replacing base with x must fail on this known fork.
 ```
 
-**Open choice.** Suppose only `left` branches to `join` so far. Using
-`x` directly inside `join` would exclude a later path from `right`.
-Prefer keeping the builder's existing freedom to add paths. Require
-evidence before the use or accept a parameter explicitly supplied by
-each path. The alternative is an explicit operation that constrains
-future branches so none can bypass `x`. Such a constraint would have
-to cover new paths through earlier blocks too. An ordinary add must
-never silently impose this restriction.
+### Using a value while a block is open
+
+**Working recommendation A, for review.** Require evidence at the use.
+Keep an open block usable as a destination. An ordinary instruction
+must never restrict which branches can be built later. Defer a general
+operation for imposing such restrictions. It would have to police new
+paths through earlier blocks, including cases added to existing switches.
+
+* A value that must be computed on the way in stays usable. An open loop
+  header alone is no reason to introduce a PHI or make an add fallible.
+* When the application wants the value supplied by whichever path runs,
+  use an explicit typed block parameter. Its result can be used immediately.
+  Incoming values can arrive later. Check each at its own source.
+* When the application wants a particular definition, preserve its exact
+  identity. If a bypass is still possible, wait for the missing fact or
+  structure the graph to exclude that path. Never silently replace the
+  requested definition with the current value of a variable.
+
+Apply this to ordinary and scoped writers. D1 and D2 keep finishing a body
+separate from closing its inputs. D3 and D4 preserve classified operands
+and typed results. D5 accounts for the uses on the edges. D7 alone proves
+no path relationship. D8 still requires verification at admission. Under
+either reading of D10, a missing definition on a reachable path is malformed
+IR, regardless of the program's intended behavior.
+
+[Drafts D12 through D16](doctrine-drafts.md) require keeping facts across
+valid reborrows and inside publication. A saved ID permits lookup. The
+operation that uses it must also have evidence of availability. Ask for
+that evidence once at admission when the relationship is dynamic. Keep
+the add infallible when its prerequisites are established. Diagnostics
+should identify the missing path or suggest an explicit input.
+
+[Mergen and the loop example](experiments/availability-under-growth/loop.md)
+explain why this matters. Even a verifier cannot choose between the start
+of a computation and its updated value for the application.
 
 ## Module admission
 
