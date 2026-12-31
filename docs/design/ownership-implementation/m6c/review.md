@@ -241,6 +241,13 @@ definition from a surviving result with changed operands. Keep the
 [internal branch role check](decisions.md#combined-trial). A reversed
 conditional can pass structural verification.
 
+The [field access experiment](experiments/composition/memory.md) combines
+the actual `IrStruct` derive with the experimental writer. The same
+helper can load, add and store across ordinary and scoped visits. The
+field keeps its width even when packing changes its alignment. Preserve
+the [typed access](decisions.md#typed-field-access-across-visits) and
+keep a plain pointer's access type explicit.
+
 ## Engineering questions still open
 
 * [Application state](decisions.md#application-state-access) can use
@@ -251,9 +258,9 @@ conditional can pass structural verification.
   Keep the [mixed branch comparison](experiments/availability-under-growth/mixed.md)
   as a check against the real builder and upstream LLVM.
 * Extend the evidence beyond the combined trial's fixed integer types.
-  Check imported type relationships, nominal schemas, loops, pending
-  switches and edge-defined results. Review the split diagnostic and
-  measure the cost of the combined design.
+  Check imported type relationships, nested schemas, plain pointers,
+  loops, pending switches and edge-defined results. Review the split
+  diagnostic and measure the cost of the combined design.
 * Prove whole-module completion for declarations, abandoned definitions
   and editing. Audit all publication paths and separate edit-target
   freshness from analysis invalidation. Retain M5 recovery in the interim.

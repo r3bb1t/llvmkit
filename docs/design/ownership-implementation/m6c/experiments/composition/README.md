@@ -2,7 +2,7 @@
 
 [Decision log](../../decisions.md#combined-trial) · [Run the experiment](#reproduction) ·
 [Ordinary frontend](src/frontend.rs) · [Incremental translator](src/translator.rs) ·
-[Transformation](src/pass.rs)
+[Transformation](src/pass.rs) · [Typed fields and memory](memory.md)
 
 **Yes for the cases below.** Each program has one authoritative graph.
 The frontend and translator use the same Rust library. The pass reads
@@ -115,7 +115,7 @@ is a compile error. Plans can outlive that observation.
 An old plan to replace `a` now reports `Retired`. The ID for `b` still
 resolves. Its old plan to replace it with `a` reports `Changed` because
 its left operand changed. A new inspection justifies replacing `b` with
-`x`. [The edit](src/ir/analysis.rs#L96) checks the particular match on
+`x`. [The edit](src/ir/analysis.rs#L97) checks the particular match on
 which this transformation relies. This is sufficient for the modeled
 rewrite. Other analyses can depend on additional facts.
 
@@ -129,7 +129,7 @@ answer. A structural verifier cannot know which path the caller intended.
 The [storage layer](src/package.rs) now distinguishes the roles of the
 two routes. A [small constructor](src/ir/arms.rs) sees one fresh route,
 creates its place and its directed edge together, and keeps the edge
-constructor private. The [branch publisher](src/ir.rs#L223) cannot
+constructor private. The [branch publisher](src/ir.rs#L229) cannot
 exchange the arms or reconstruct them from labels. The application sees
 the same branch syntax.
 
@@ -140,7 +140,7 @@ Keep semantic comparisons alongside compile failures and IR verification.
 
 ## Reproduction
 
-Use this directory on [941623e6](https://github.com/r3bb1t/llvmkit/commit/941623e6bd4fca2487cf70b8877974f446607e1b)
+Use this directory on [8008d36e](https://github.com/r3bb1t/llvmkit/commit/8008d36e288e70133cd70b2884c7075f8e90c944)
 with the accompanying experimental files. The [driver](check.py) runs
 the program and compiles positive and negative variants in temporary
 directories. It leaves the sources unchanged.
@@ -160,11 +160,14 @@ done
 | [Two live jobs of the same type](src/main.rs) | Start both, move them, resume independently and compare identical reports |
 | [Inputs -32 through 32 and both i64 extremes](src/pass.rs) | For each build, 67 expected results matched before and after each of two rewrites |
 | Draft completion | Empty seal and premature finish refused, caller retained the target or draft and continued |
-| Caller and internal misuse | 24 expected compiler rejections per toolchain, including a sibling transfer, wrong return type, leaked observation, forged plan and reversed arms |
+| [Record fields](memory.md) | Identical printed IR for ordinary, scoped and both mixed orders before and after the store rewrite |
+| Caller and internal misuse | 44 expected compiler rejections per toolchain, including a sibling transfer, wrong return type, leaked observation, forged plan, reversed arms, different field widths and nominal substitution |
+| Callback syntax | Separate compiler refusal for passing the generic function item directly. The closure adapter compiled |
+| Weaken the schema marker on the saved address ID | Three previously refused nominal substitutions compiled |
 | Weaken the private edge constructor and reverse the labels | Verification accepted the program. The comparison with the source function failed |
 | Drop the branch condition from the edit candidate | LLVMKit rejected an undefined value. The original printed IR, saved definition and results survived |
 
-The result comparisons use a [small interpreter](src/ir/analysis.rs#L112)
+The result comparisons use a [small interpreter](src/ir/analysis.rs#L113)
 over the records and separate Rust functions for the expected answers.
 They do not execute the printed LLVM IR. The driver also checks that
 the unmodified in-memory crates compile before relying on compiler
@@ -198,8 +201,8 @@ The owned job constructor also needed an explicit `Owned::<App>`.
   can leave it. Exported IDs shared across independently owned modules
   still need a separate instance policy.
 * The conditional forms exercised here are two fresh blocks and an
-  existing true destination with a fresh false continuation. Dynamic
-  schemas, memory accesses, backedges, switches, exceptions, arbitrary
+  existing true destination with a fresh false continuation. Imported
+  schemas, general memory access, backedges, switches, exceptions, arbitrary
   edits, imported instruction classification and persistent SSA remain
   separate work. The module model has one function.
 * The constructor, common private storage lifetime, guard dependency,

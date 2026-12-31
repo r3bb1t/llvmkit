@@ -87,6 +87,7 @@ enum Record<'f> {
     Block(Label<'f>, Option<Int<'f>>),
     Seal(Label<'f>),
     Add(Label<'f>, Add<'f>),
+    Memory(Label<'f>, memory::Op<'f>),
     Positive(Label<'f>, Flag<'f>, Int<'f>),
     Term(Label<'f>, End<'f>),
     Retired,
@@ -168,7 +169,12 @@ impl<'f, P> Writer<'_, 'f, P> {
         Value(Id::new(Atom::Literal(n)), PhantomData)
     }
 
-    pub fn int_add(&mut self, lhs: Value<'f, i64, P>, rhs: Value<'f, i64, P>) -> Value<'f, i64, P> {
+    pub fn int_add(
+        &mut self,
+        lhs: Value<'f, i64, P>,
+        rhs: impl Input<'f, i64, P>,
+    ) -> Value<'f, i64, P> {
+        let rhs = rhs.operand(self);
         if let (Some(a), Some(b)) = (lhs.as_constant(), rhs.as_constant()) {
             return self.constant(a.wrapping_add(b));
         }
@@ -237,5 +243,7 @@ impl<'p, 'f> Place<'f, Tag<'p>> {
 
 mod analysis;
 mod arms;
+mod memory;
 mod output;
 pub use analysis::{AddInst, Edit, Plan};
+pub use memory::{Address, AddressId, Field, Input, StructAddress, Word};

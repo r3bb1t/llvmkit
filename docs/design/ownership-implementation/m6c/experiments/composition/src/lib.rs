@@ -12,5 +12,6 @@ mod package;
 pub use build::*;
 pub use generativity::make_guard;
 pub use ir::{AddInst, Draft, Edit, Id, Module, Plan, Target, Value, Writer};
+pub use ir::{Address, AddressId, Field, Input, StructAddress, Word};
 pub use owner::{Family, Owned, Start};
 pub use package::{Child, Site, Tag};

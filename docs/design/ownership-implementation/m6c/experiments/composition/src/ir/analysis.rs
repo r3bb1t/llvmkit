@@ -64,6 +64,7 @@ impl<'f> Graph<'f> {
                     replace(&mut a.rhs);
                 }
                 Record::Positive(_, _, v) | Record::Term(_, End::Ret(v)) => replace(v),
+                Record::Memory(_, op) => op.rewrite(replace),
                 Record::Term(_, End::Br(a)) => a.rewrite(plan),
                 Record::Term(_, End::Cond(_, a, b)) => {
                     a.rewrite(plan);
@@ -119,6 +120,7 @@ impl<'f> Module<'f> {
         }
         let mut values = BTreeMap::new();
         let mut flags = BTreeMap::new();
+        let mut memory = memory::Machine::default();
         let mut at = Label(0, PhantomData);
         let mut input = None;
         for _ in 0..=self.0.0.len() {
@@ -137,6 +139,7 @@ impl<'f> Module<'f> {
                     Record::Positive(s, Id(Atom::Local(n), _), v) if s == at => {
                         flags.insert(n, int(&values, v, arg)? > 0);
                     }
+                    Record::Memory(s, op) if s == at => memory.step(op, &mut values, arg)?,
                     Record::Term(s, e) if s == at => {
                         jump = Some(match e {
                             End::Ret(v) => return int(&values, v, arg),

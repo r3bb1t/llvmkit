@@ -9,3 +9,4 @@ publish = false
 [dependencies]
 generativity = "=1.2.1"
 llvmkit-asmparser = { path = "../../../../../../crates/llvmkit-asmparser" }
+llvmkit-ir = { path = "../../../../../../crates/llvmkit-ir" }

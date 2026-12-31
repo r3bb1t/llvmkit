@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod frontend;
 mod pass;
+mod records;
 mod translator;
 use composition::{Id, Start, Value, Writer, make_guard};
 use translator::{Instruction, Translator};
@@ -28,6 +29,7 @@ fn main() -> Result<(), String> {
     let ordinary = frontend::compile(Start::new(key), false)?;
     let scoped = Start::scope(|s| frontend::compile(s, true))?;
     assert_eq!(ordinary, scoped);
+    records::exercise()?;
 
     // Independent jobs can be moved and interleaved. The instruction
     // borrow and the result of a step have no link to the next loan.

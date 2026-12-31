@@ -62,6 +62,7 @@ impl<'f> Graph<'f> {
 // scan over auxiliary indices. Parameters are read from real source edges.
 impl Display for Graph<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.memory_types(f)?;
         writeln!(f, "define i64 @example(i64 %arg) {{")?;
         for record in &self.0 {
             let Record::Block(at, param) = *record else {
@@ -86,6 +87,7 @@ impl Display for Graph<'_> {
                     Record::Positive(s, c, x) if s == at => {
                         writeln!(f, "  {c} = icmp sgt i64 {x}, 0")?
                     }
+                    Record::Memory(s, op) if s == at => writeln!(f, "  {op}")?,
                     Record::Term(s, e) if s == at => match e {
                         End::Ret(v) => writeln!(f, "  ret i64 {v}")?,
                         End::Br(a) => writeln!(f, "  br {a}")?,

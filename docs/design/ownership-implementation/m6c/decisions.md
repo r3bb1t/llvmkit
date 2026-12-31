@@ -1080,6 +1080,25 @@ membership and liveness are separate requirements.
 A [reported LLVM migration problem](https://github.com/llvm/llvm-project/issues/148100)
 illustrates the ambiguity of recovering a pointee from a pointer alone.
 
+### Typed field access across visits
+
+**Keep the field's exact access type through the load.** The
+[combined experiment](experiments/composition/memory.md) uses the real
+derive. A selector for `Record::offset` carries enough information to load
+an `i64`, add `4i64` and store the result directly with either builder.
+A dynamic index needs one checked selection. Passing an address to
+another helper or reopening the same pending block introduces no new
+uncertainty about the access width.
+
+Carry the base alignment separately and reduce it using the target's
+field offset. Keep the aggregate identity invariant through the saved ID.
+In the trial, weakening just that ID reopened nominal substitution
+through both address types. Keep access availability tied to the block.
+An independent ID can still be compared after the writer ends.
+
+A plain pointer also needs an explicit access type. The spelling of
+that operation and the way to reuse a chosen type remain open.
+
 ### Linked schema observations
 
 The [earlier evidence](experiments/README.md) was metadata-only.
