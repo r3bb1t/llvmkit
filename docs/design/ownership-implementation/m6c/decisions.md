@@ -443,6 +443,22 @@ cargo +1.96.0 test --locked --offline -p llvmkit-ir \
 
 ## Duplicate names
 
+> [!WARNING]
+> **The final local name can differ from the string you pass to `.named()`.**
+> When creating an instruction, basic block or function parameter, the
+> builder replaces each NUL byte (`\0`) with `_` before applying LLVM's
+> duplicate suffixes. For example, `"rax\0lo"` and `"rax_lo"` can become
+> `%rax_lo` and `%rax_lo1`. Keep the typed ID if you need to refer to the
+> same value later.
+
+Keep `.named()` and accept ordinary Rust strings in both builder styles.
+Put this warning in the method's rustdoc and link to it from the builder
+guide. The warning belongs in the documentation. Calls emit no diagnostic.
+
+```rust
+let sum = block.named("sum").int_add(x, y);
+```
+
 **Working decision.** Mirror LLVM's automatic suffix selection for
 duplicate naming requests. A collision introduces no caller error.
 Keep the existing value's name. Give a newly emitted instruction the
@@ -464,16 +480,16 @@ use [getOrInsertFunction](https://github.com/llvm/llvm-project/blob/llvmorg-22.1
 Keep exact symbol lookup and signature checking separate from naming
 a fresh definition. This decision does not repair malformed input at parse time.
 
-**Open representation question.** A literal such as `c"sum"` lets
-[Rust reject embedded NULs](https://doc.rust-lang.org/reference/expressions/literal-expr.html#c-string-literal-expressions)
-without a macro. [CStr::to_bytes](https://doc.rust-lang.org/std/ffi/struct.CStr.html#method.to_bytes)
-excludes the trailing terminator. Validate arbitrary runtime strings once
-when converting to a name. Keep the builder independent of that conversion.
-Accepting the full range of C string bytes would require addressing the
-current UTF-8 restriction in [divergence D30](../../../divergences.md#d30--a-name-or-string-that-is-not-valid-utf-8-is-refused).
-The literal spelling and representation are proposals.
+**Scope.** NUL replacement is an llvmkit convenience for local builder
+requests. Preserve the rest of the string, including bytes after the NUL.
+Keep exact symbol lookup, external symbol names and imported IR strict.
+An external function named `"read\0file"` must never resolve to
+`"read_file"` through this rule. Support for arbitrary non-UTF-8 LLVM
+names remains a separate [representation issue](../../../divergences.md#d30--a-name-or-string-that-is-not-valid-utf-8-is-refused).
 
-**Production gap.** [ValueSymbolTable::select](../../../../crates/llvmkit-ir/src/value_symbol_table.rs)
+**Production gap.** The current shared name validator rejects NUL.
+Keep the conversion at the local builder boundary so other callers retain
+strict validation. [ValueSymbolTable::select](../../../../crates/llvmkit-ir/src/value_symbol_table.rs)
 already handles normal collisions. It can still return `NameExhausted`
 after a full suffix cycle. LLVM uses a [finite counter](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/ValueSymbolTable.h#L142)
 and retries. A direct-return implementation needs a terminating rule

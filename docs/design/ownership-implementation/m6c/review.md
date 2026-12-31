@@ -98,9 +98,10 @@ that particular definition still exists.
 
 ## Other decisions to keep
 
-* [Duplicate names](decisions.md#duplicate-names) get LLVM's automatic
-  suffixes. A repeated request for a local name needs no error handling.
-  A folded result keeps its original name.
+* [Local names](decisions.md#duplicate-names) use `.named("sum")`.
+  Document that the builder replaces NUL bytes with underscores before
+  applying LLVM's duplicate suffixes. A folded result keeps its original
+  name. External symbols and parsed IR remain strict.
 * [Folders](decisions.md#folder-contract) can supply a typed result or
   decline. A decline means the builder emits the instruction. A custom
   folder adds no error to the caller's API.
