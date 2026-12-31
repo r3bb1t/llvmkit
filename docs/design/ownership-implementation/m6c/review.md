@@ -44,26 +44,61 @@ a proof of nonzero just to express an LLVM operation. The [D10
 revision](doctrine-drafts.md#proposed-scope-of-d10) is still a draft.
 [See what folding did to two divisions](decisions.md#folding-and-defined-behavior).
 
-### 2. How visible should the identity guard be?
+### 2. Can I accidentally use a value from the wrong module?
 
-**Recommended.** Allow one caller-created guard for a group of loans
-when multiple owners share the same Rust brand. Use existing uniqueness
-evidence where sufficient. A closure can supply the guard internally.
-Neither route ties application state to a writer.
+Imagine two jobs from the same factory. Each is building its own
+module. Both have an `i64` function parameter. An instruction in B
+cannot use a parameter of A. Rust knows the width, but two independent
+`&mut` borrows alone do not tell it which parameter belongs to B.
 
-The cost is a visible line and a sometimes obscure Rust diagnostic.
-The alternative is more checking where independent values enter ordinary
-writers. A library may explore better syntax without relaxing the rule.
-Two exclusive borrows alone allowed a writer swap in the control.
-[Read the ordinary and scoped examples](experiments/owner-loan-probe/README.md).
+```rust
+bind_graph!(a = first);
+bind_graph!(b = second);
+let mut wa = a.writer(&mut block_a)?;
+let mut wb = b.writer(&mut block_b)?;
+let x = wa.parameter();
+let y = wb.parameter();
+wb.int_add(y, y)?;   // OK
+// wb.int_add(y, x)?;   // Rejected by Rust
+```
 
-### 3. Should an ID ever follow a replacement?
+**Recommended.** Reuse distinct types when they already prove ownership.
+Otherwise give each borrowed graph a fresh identity once for a group
+of writers. The proposed macro above combines `make_guard!(key)` and
+`let mut b = second.bind(key)` for the B case. Scoped calls can do
+the same work inside the library.
 
-**Recommended.** Start with exact IDs only. Preserve them across append,
-seal and finish. When an explicit edit retires a definition, report
-retirement. If a future client needs automatic following, offer a
-separate opt-in tracking type with its own invalidation rules. Avoid
-adding it until a concrete workload needs it.
+The shorthand worked in an isolated caller of the [probe](experiments/owner-loan-probe/README.md)
+on Rust 1.96.0 and 1.101.0. Mixing the inputs produced E0716 about a
+temporary at the guard. The spelling and diagnostics still need review.
+
+When an application picks a saved ID from a map at run time, use
+`let x = wb.admit(id)?;` at retrieval. Reject a foreign ID there. The
+result can be reused at the current position. The application stores
+the typed ID independently of any writer.
+
+### 3. What happens to a saved result after optimization?
+
+**Recommended.** Keep exact IDs across append, seal and finish. If an edit
+erases a definition, report retirement when asked for that definition.
+Replacing uses alone need not erase it. Defer automatic tracking until
+a client needs a separate opt-in type.
+
+* **During construction.** Mergen's [`folderBinOps`](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/OperandUtils.ipp)
+  returns the input for a symbolic `x + 0`. Saving the result records
+  `x` immediately. There is no add instruction to track in this case.
+* **During lifting.** [Register state and backups](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/LifterClass_Concolic.hpp)
+  use plain LLVM value pointers. When [`replaceWithGeneralizedLoopBlock`](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/LifterClass.hpp)
+  changes a loop block, Mergen explicitly migrates selected block state.
+* **After lifting.** The [main pipeline](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/LifterPipeline.hpp)
+  finishes the worklist before [`emitLiftOutputs`](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/LifterPipelineStages.hpp)
+  runs the optimizer. It does not resume a saved CPU snapshot after
+  those passes. LLVM updates IR uses during replacement. Arbitrary
+  application fields holding plain pointers do not follow automatically.
+
+An analysis that starts from the optimized module can read its current
+values directly. A client carrying an ID across edits can ask whether
+that particular definition still exists.
 
 ## Other decisions to keep
 
