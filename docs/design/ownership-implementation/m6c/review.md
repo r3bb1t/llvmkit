@@ -265,6 +265,10 @@ overstate alignment in the packed field example.
   Check imported type relationships, nested schemas, plain pointers,
   loops, pending switches and edge-defined results. Review the split
   diagnostic and measure the cost of the combined design.
+* Resolve the five [function configuration discrepancies](experiments/function-config/README.md#what-fails-today)
+  across creation, parsing and verification. Try the same-position
+  substitution after a configuration acquires a function identity.
+  Keep the typed parameter and its options together through publication.
 * Demonstrate the [first-block rule](decisions.md#starting-a-function-body)
   across a whole module. Cover a legal declaration, a bodyless internal
   function, a forgotten first block and a call that precedes the callee's

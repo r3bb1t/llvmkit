@@ -13,6 +13,7 @@ describe possible interfaces. The production library has not adopted them.
 | [LLVM compatibility](#llvm-compatibility) | Reimplement LLVM behavior in pure Rust. Keep LLVM IR interoperable and design the API for Rust callers. |
 | [Operand availability](#operand-availability) | Keep a block and its proven operands together across visits. Keep application state downstream. Reject the initial representation as a complete D13 solution. |
 | [Repeated destinations](#repeated-destinations) | Supply one exact value per source, destination and PHI. Keep every edge and every corresponding use. Admit a branch as a whole. |
+| [Function configuration](#function-configuration) | Prepare a typed configuration independently of the module writer. Keep function body construction separate. Parameter access syntax is under review. |
 | [Starting a function body](#starting-a-function-body) | The first attached block starts a definition. Before that, a callable declaration is enough where LLVM permits one. |
 | [Function completion](#function-completion) | Check outstanding work through a shared borrow. On success consume the writer. On refusal return it unchanged. |
 | [Availability while adding paths](#availability-while-adding-paths) | Prove a value reaches its actual use through future appends. A current dominator tree alone is insufficient. |
@@ -242,6 +243,29 @@ equivalent named-block cases, parsing succeeded for each variant. Verification
 rejected the conflicting pair, accepted the repeated value and rejected
 the single occurrence. The source reference is LLVM 22.1.4. This tests LLVM
 semantics only. It does not demonstrate atomic publication in llvmkit.
+
+## Function configuration
+
+**Working direction.** Accept a standalone configuration for simple
+and customized functions. Its signature determines the return type and
+parameter list. Keep the module loan short. Reserve `FunctionBuilder`
+for constructing the body. The exact creation method, return shape
+and parameter access syntax are still under review.
+
+The [configuration experiment](experiments/function-config/README.md)
+compares direct mutable access with a scoped closure. Both can preserve
+the signature and the positions of individual parameters. Keep the
+requirements local to the relevant parameter, linkage or convention.
+General helpers should not have to repeat those bounds. A static fact
+removes its own error. Check runtime facts such as a supplied external
+name or imported type at the boundary that admits them.
+
+The experiment also reproduces five inputs the current builder and
+verifier accept but LLVM rejects. A typed facade that converts back to
+independent numeric positions and attributes still permits a wrong
+attachment inside the library. Review the [internal contract](#internal-acceptance-test)
+and [publication steps](#consequence-for-rust-results) before adopting
+a representation. The experiment leaves production behavior unchanged.
 
 ## Starting a function body
 
