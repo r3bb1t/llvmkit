@@ -456,7 +456,7 @@ when naming a result. The request belongs to that operation alone.
 Put the warning in the builder guide and link to it from the named
 methods' rustdoc. Calls emit no diagnostic.
 
-**Proposed spelling.** Give each operation that can name its result an
+**Trial spelling.** Give each operation that can name its result an
 unnamed method and a `_named` companion. Use the same convention in
 ordinary code and scoped callbacks.
 
@@ -480,6 +480,11 @@ For a call, require evidence of a non-void result before accepting a
 name. This prevents a caller from supplying a name that the current
 [`publish_instruction`](../../../../crates/llvmkit-ir/src/ir_builder.rs)
 would silently discard on a void instruction.
+
+The [standalone trial](experiments/context-probe/README.md#trying-the-paired-methods)
+exercises these calls on regular and scoped builders. It compares
+the recorded operands and flags, checks a fold that reuses its input
+and tests the void restriction with fixed signatures.
 
 **Working decision.** Mirror LLVM's automatic suffix selection for
 duplicate naming requests. A collision introduces no caller error.

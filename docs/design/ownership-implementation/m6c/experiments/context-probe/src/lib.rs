@@ -11,6 +11,9 @@ use std::{
 };
 use std::{collections::HashMap, hash::Hash};
 
+mod naming;
+pub use naming::{AddFlags, CallTarget, Callee, LOG, TRANSFORM};
+
 type Exact<T> = PhantomData<fn(T) -> T>;
 
 // Fixed mock registry so no allocation or application code is needed under the lock.
@@ -71,7 +74,7 @@ pub struct Id<W> {
 
 pub struct Graph {
     arg: Id<i64>,
-    adds: Vec<[Id<i64>; 2]>,
+    trace: naming::Trace,
 }
 
 pub struct BlockBuilder<'p, K> {
@@ -110,7 +113,7 @@ impl Graph {
                 slot: 0,
                 ty: PhantomData,
             },
-            adds: vec![],
+            trace: naming::Trace::default(),
         })
     }
 
@@ -152,7 +155,7 @@ impl<'p, K> BlockBuilder<'p, K> {
         if self.graph.arg.owner != id.owner {
             return Err(Lookup::Foreign);
         }
-        if self.graph.adds.len() < id.slot {
+        if !self.graph.trace.contains_value(id.slot) {
             return Err(Lookup::Missing);
         }
         Ok(Int {
@@ -172,17 +175,6 @@ impl<'p, K> BlockBuilder<'p, K> {
             values,
             bound: PhantomData,
         })
-    }
-
-    pub fn int_add(&mut self, x: Int<'p, K, i64>, y: Int<'p, K, i64>) -> Int<'p, K, i64> {
-        self.graph.adds.push([x.id, y.id]);
-        Int {
-            id: Id {
-                slot: self.graph.adds.len(),
-                ..self.graph.arg
-            },
-            bound: PhantomData,
-        }
     }
 }
 

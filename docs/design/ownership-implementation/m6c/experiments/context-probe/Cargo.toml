@@ -1,5 +1,6 @@
 [package]
 name = "context-probe"
+default-run = "context-probe"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.96"

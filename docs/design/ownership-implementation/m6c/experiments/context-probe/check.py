@@ -25,6 +25,25 @@ active = """    let mut v = b.entry(&mut right);
     let y = v.arg();
 """
 cases = [
+    ("named_mix", active, 'v.int_add_named(y,y,"sum")',
+     'v.int_add_named(y,x,"sum")', "E0308"),
+    ("named_scoped_mix", active, 'v.with_position(|s| s.int_mul_named(y,y,"mul"))',
+     'v.with_position(|s| s.int_mul_named(x,y,"mul"))', "E0308"),
+    ("named_nested", "",
+     'a.with_entry(|s| {let a=s.arg(); b.with_entry(|t| t.int_add_named(t.arg(),t.arg(),"n").id())})',
+     'a.with_entry(|s| {let a=s.arg(); b.with_entry(|t| t.int_add_named(t.arg(),a,"n").id())})', "E0521"),
+    ("named_flags", active, 'v.int_add_with_flags_named(y,y,AddFlags::default(),"n")',
+     'v.int_add_with_flags_named(x,y,AddFlags::default(),"n")', "E0308"),
+    ("named_id", "", 'w.int_add_named(x,x,"sum")',
+     'w.int_add_named(x,x.id(),"sum")', "E0308"),
+    ("named_void", "", 'w.call_named(TRANSFORM,x,"result")',
+     'w.call_named(LOG,x,"result")', "E0308"),
+    ("scoped_void", "", 'a.with_entry(|b| b.call(LOG,b.arg()))',
+     'a.with_entry(|b| { b.call_named(LOG,b.arg(),"bad"); })', "E0308"),
+    ("use_void", "", 'let y=w.call(TRANSFORM,x); w.int_add(x,y)',
+     'let y=w.call(LOG,x); w.int_add(x,y)', "E0308"),
+    ("trailing_name", "", 'w.int_add_named(x,x,"sum")',
+     'w.int_add(x,x,"sum")', "E0061"),
     ("mix", active, "v.int_add(y,y)", "v.int_add(y,x)", "E0308"),
     ("helper", active, "v.with_position(|s| s.int_add(y,y))",
      "v.with_position(|s| s.int_add(x,y))", "E0308"),
@@ -63,7 +82,7 @@ with tempfile.TemporaryDirectory(dir=build) as output:
     sp.run(rustc + ["-Dwarnings", "--crate-name", "context_probe", "--crate-type=lib",
                    base / "src/lib.rs", "-o", lib], check=True)
     caller = rustc + ["--extern", f"context_probe={lib}"]
-    for file in ("src/main.rs", "weak.rs"):
+    for file in ("src/main.rs", "src/bin/names.rs", "weak.rs"):
         sp.run(caller + ["-Dwarnings", base / file, "-o", dest / "run"], check=True)
         sp.run([dest / "run"], check=True)
     for name, setup, good, bad, error in cases:
