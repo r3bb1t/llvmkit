@@ -6,6 +6,12 @@ use std::collections::HashMap;
 
 pub enum Lifted {}
 
+// One operation in the toy language. Its input position is the lifter's
+// current index because these operations are uniform and straight-line.
+pub struct Decoded {
+    pub doublings: u8,
+}
+
 // Facts about one source operation. These are independent of the IR
 // representation and valid after the next visit or completion.
 #[derive(Debug, PartialEq, Eq)]
@@ -42,19 +48,24 @@ fn start(mut builder: ModuleBuilder<'_, Lifted>, input: Vec<u8>) -> Work<'_> {
     }
 }
 
-fn advance(work: &mut Work<'_>) -> Option<StepInfo> {
+fn record(work: &mut Work<'_>, instruction: &Decoded) -> StepInfo {
     let at = work.state.pc;
-    let count = *work.state.input.get(at)?;
-    for _ in 0..count {
+    for _ in 0..instruction.doublings {
         let x = work.state.values[&0];
         let sum = work.builder.entry().int_add(x, x);
         work.state.values.insert(0, sum);
     }
     work.state.pc += 1;
-    Some(StepInfo {
+    StepInfo {
         at,
-        doublings: count,
-    })
+        doublings: instruction.doublings,
+    }
+}
+
+// Keep the original stream caller as a comparison.
+fn advance(work: &mut Work<'_>) -> Option<StepInfo> {
+    let doublings = *work.state.input.get(work.state.pc)?;
+    Some(record(work, &Decoded { doublings }))
 }
 
 fn finish(work: Work<'_>) -> Module<Lifted> {
@@ -74,6 +85,10 @@ impl Lifter {
 
     pub fn step(&mut self) -> Option<StepInfo> {
         self.work.with_mut(advance)
+    }
+
+    pub fn lift_one(&mut self, instruction: &Decoded) -> StepInfo {
+        self.work.with_mut(|work| record(work, instruction))
     }
 
     pub fn snapshot(&self) -> Saved<Lifted> {

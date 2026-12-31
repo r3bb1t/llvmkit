@@ -174,18 +174,20 @@ pub fn cross<L: UniqueBrand, R: UniqueBrand>(
             consumer = basic + ["--extern", f"app={app}", "-L", f"dependency={work}"]
             usage = """
 #![forbid(unsafe_code)]
-use app::{Lifter, StepInfo};
+use app::{Decoded, Lifter, StepInfo};
 fn start() -> (Lifter, StepInfo) {
-    let mut job = Lifter::new(vec![1, 0, 2]);
-    let report = job.step().unwrap();
+    let mut job = Lifter::new(Vec::new());
+    let local = Decoded { doublings: 1 };
+    let report = job.lift_one(&local);
     (job, report)
 }
 fn main() {
     let (mut job, first) = start();
     let saved = job.snapshot();
-    let noop = job.step().unwrap();
-    let last = job.step().unwrap();
-    assert_eq!(job.step(), None);
+    let mut scratch = Decoded { doublings: 0 };
+    let noop = job.lift_one(&scratch);
+    scratch.doublings = 2;
+    let last = job.lift_one(&scratch);
     let module = job.finish();
     assert_eq!(first, StepInfo { at: 0, doublings: 1 });
     assert_eq!(noop, StepInfo { at: 1, doublings: 0 });
@@ -197,10 +199,10 @@ fn main() {
             sp.run(consumer + ["-Dwarnings", "--crate-name", "consumer", "-", "-o", binary],
                    input=usage, text=True, check=True)
             sp.run([binary], check=True)
-            print("PASS separate caller retained one report per source operation through finish")
+            print("PASS caller dropped and reused decoded inputs, retained reports through finish")
             for name, point, bad, reason in [
                 ("private_builder", "let saved = job.snapshot();", "let _ = &job.work;", "E0616"),
-                ("step_after_finish", "let module = job.finish();", "let _ = job.step();", "E0382"),
+                ("step_after_finish", "let module = job.finish();", "let _ = job.lift_one(&scratch);", "E0382"),
             ]:
                 assert usage.count(point) == 1
                 reject(name, usage.replace(point, point + bad), reason, work, consumer)

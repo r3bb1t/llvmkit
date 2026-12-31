@@ -19,7 +19,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Identity after a writer ends](#identity-after-a-writer-ends) | Preserve static distinctions on saved IDs. A reusable type label alone cannot justify skipping an owner check. |
 | [Unique and reusable brands](#unique-and-reusable-brands) | Allow one caller macro at ordinary module creation. Keep scoped entry macro-free. Preserve the role on saved IDs. |
 | [Returning unfinished work](#returning-unfinished-work) | The lifter owns its construction state. LLVMKit must support this through a generic API. The storage design remains under review. |
-| [One source instruction](#one-source-instruction) | The lifter records semantics in IR and returns information about the source instruction in the same call. The application defines the report. |
+| [One source instruction](#one-source-instruction) | The lifter records the semantics of each executed instruction in IR. Branch events are the first concrete reporting need. |
 | [Folder contract](#folder-contract) | A folder supplies a typed result or declines. The builder emits on decline. Custom folders add no error type. |
 | [Duplicate names](#duplicate-names) | Follow LLVM when creating a named value. An occupied spelling triggers suffix selection. Both builder styles return the typed result. |
 | [Folding and defined behavior](#folding-and-defined-behavior) | Keep ordinary LLVM semantics. Validate operand rules and keep execution guarantees distinct from folding results. |
@@ -510,17 +510,25 @@ the trial's `Owned` or `Family` types.
 
 ## One source instruction
 
-**Downstream requirement.** A successful lift step handles one source
-instruction. It records that instruction's semantics in LLVM IR and
-returns useful information about the instruction. Keep the report
-and decisions about which path to pursue in the application.
+**Downstream requirement.** The lifter records the semantics of each
+executed source instruction in LLVM IR. A branch event is the first
+concrete reporting need. Further report contents remain open. The
+application decides how to explore paths. LLVMKit supplies IR operations
+and typed results. Preserving semantics allows folding, reuse and
+optimization. An execution trace would be a separate requirement.
 
-**Recommendation for review.** Return owned facts that the caller can
-retain across the next step. Keep any associated SSA definitions in
-the lifter's typed state. A caller that needs a specific definition
-later can retain a typed ID explicitly. A later register read can
-name a different definition. Whether reports include IDs by default
-and which facts they carry are open application decisions.
+**Input proposal.** Let the lifter borrow one decoded instruction for
+the duration of the call. Its address and operands must describe the
+instruction being lifted. The caller can reuse the decoder's buffer
+afterward. The lifter retains its own CPU state, worklist and builder.
+This input choice remains tentative. It does not imply that a branch
+outcome has already been decided.
+
+**Recommendation for review.** Keep an ordinary success distinct from
+a branch with an unknown direction or destination. Return an owned
+event that the caller can retain across the next step. Keep the
+current SSA definitions in the lifter's typed state. Leave historical
+register snapshots and automatic export of IDs undecided.
 
 The [step experiment](experiments/brand-probe/factory.md#one-report-per-source-instruction)
 tests returning data across the scoped visit. Folding can remove the

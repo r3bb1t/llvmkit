@@ -88,12 +88,21 @@ wants to manipulate live values in its own scope.
 
 #### What does one step return?
 
-The lifter records the semantics of one source instruction in LLVM IR
-and returns information about that same instruction. The example
-assumes the input contains two operations. Its [owned reports](experiments/brand-probe/factory.md#one-report-per-source-instruction)
-remain readable after completion. The lifter chooses the fields.
-LLVMKit need only support the typed IR work and the return of
-application-owned data.
+The lifter records the semantics of each executed source instruction
+in LLVM IR. Start with branch events and leave other fields open.
+The [experiment](experiments/brand-probe/factory.md#one-report-per-source-instruction)
+also tries borrowing a decoded input. A possible application API is
+
+```rust
+match lifter.lift_one(&decoded) {
+    Step::Continue => {}
+    Step::Branch(event) => observe(event),
+}
+```
+
+An unresolved branch still produces a branch event. The caller can
+reuse its input while keeping the event. The sketch shows successful
+steps only. Decoder types and branch policy belong to the application.
 
 #### Other ways to enter
 
