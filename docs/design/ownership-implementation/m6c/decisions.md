@@ -10,6 +10,7 @@ describe possible interfaces. The production library has not adopted them.
 
 | Topic | Working decision |
 | --- | --- |
+| [LLVM compatibility](#llvm-compatibility) | Reimplement LLVM behavior in pure Rust. Keep LLVM IR interoperable and design the API for Rust callers. |
 | [Operand availability](#operand-availability) | Keep a block and its proven operands together across visits. Keep application state downstream. Reject the initial representation as a complete D13 solution. |
 | [Repeated destinations](#repeated-destinations) | Supply one exact value per source, destination and PHI. Keep every edge and every corresponding use. Admit a branch as a whole. |
 | [Function completion](#function-completion) | Check outstanding work through a shared borrow. On success consume the writer. On refusal return it unchanged. |
@@ -28,6 +29,24 @@ describe possible interfaces. The production library has not adopted them.
 | [Plain pointer access](#plain-pointer-access) | Choose the type at the load. The stored value supplies the store type. Preserve the stronger contract on typed fields. |
 | [Exact operand relationships](#exact-operand-relationships) | Use the same generic type when it really denotes one LLVM type. Keep a checked relationship for independently discovered inputs. |
 | [Observation during construction](#observation-during-construction) | Distinguish a literal constant from an inferred value. Preserve durable facts across loans and scope conclusions to their premises. |
+
+## LLVM compatibility
+
+**Pure Rust rewrites.** The compatibility target is the observable
+behavior of LLVM for supported inputs and operations. LLVMKit has no
+C++ implementation or requirement to accept existing LLVM C++ source
+or binaries. Use upstream code and fixtures as behavioral references.
+Keep the [build and runtime independent of LLVM](../../../../README.md#design-principles).
+
+Use familiar LLVM names where they help Rust callers. Let Rust ownership,
+typed operands and consuming builders express the requirements of each
+operation. Ordinary exclusive and scoped calls share the same semantics.
+
+Distinguish the meaning of existing IR from the defaults for constructing
+new IR. Preserve LLVM semantics when parsing. Document any deliberate
+builder difference and how to request the upstream behavior. The
+[calling convention example](../../../type-safety-vs-llvm.md#deliberate-divergences-from-upstream-defaults)
+illustrates that distinction.
 
 ## Operand availability
 
@@ -1141,9 +1160,13 @@ and LLVMKit's [load](../../../../crates/llvmkit-ir/src/ir_builder.rs#L6868)
 and [store](../../../../crates/llvmkit-ir/src/ir_builder.rs#L7194)
 use the ABI alignment when the caller omits it. An arbitrary byte
 address can lack that guarantee. [LLVM's rules](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L11608-L11616)
-make an overstated alignment undefined behavior. For plain non-atomic
-accesses with unknown alignment, consider a documented `align 1` or
-require an explicit alignment. Preserve established field alignment.
+make an overstated alignment undefined behavior. In [existing LLVM IR](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L11618-L11620),
+omitted alignment on an ordinary non-atomic load means ABI alignment.
+For new plain-pointer accesses, the [compatibility goal](#llvm-compatibility)
+leaves the Rust default open. Compare matching LLVM's builder default,
+using `align 1` when alignment is unknown and requiring an explicit
+choice. Preserve [established field alignment](experiments/composition/memory.md#current-library-overstates-packed-field-alignment)
+in either builder style.
 
 ### Linked schema observations
 
