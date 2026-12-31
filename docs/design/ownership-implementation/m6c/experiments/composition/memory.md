@@ -108,6 +108,47 @@ must consult the target layout, including its allocation address space.
 adds no-wrap promises. We keep [LLVMKit's plain GEP default](../../../../../../crates/llvmkit-ir/src/ir_builder.rs#L7980-L8008)
 in this trial.
 
+### Current library overstates packed field alignment
+
+The [separate reproducer](examples/field_alignment.rs) calls the production
+builders directly. It asks LLVMKit for the known bits of the field address
+and verifies the module. It never executes the generated IR.
+
+Run in this directory on [00f51c34](https://github.com/r3bb1t/llvmkit/commit/00f51c34c7a8dddf61eb4b39dbe95b6fdfee24ef)
+with the accompanying example.
+
+```sh
+set -euo pipefail
+for v in 1.96.0 stable
+do
+    rustc +"$v" -V
+    cargo +"$v" fmt -p composition -- --check
+    cargo +"$v" clippy -p composition --locked --no-deps --example field_alignment -- -D warnings
+    cargo +"$v" run --locked --example field_alignment
+done
+```
+
+Both builders produced these results on Rust 1.96.0 and 1.101.0.
+Every allocation had alignment 8. Every module passed verification.
+
+| Target i64 ABI alignment | Body | Second field starts at | Low address bits | Emitted load and store |
+| --- | --- | --- | --- | --- |
+| 8 | Ordinary | +8 | `000` | `align 8` |
+| 8 | Packed | +4 | `100` | **`align 8` is impossible** |
+| 4 | Ordinary | +4 | `100` | `align 4` |
+| 4 | Packed | +4 | `100` | `align 4` |
+
+The [ordinary load](../../../../../../crates/llvmkit-ir/src/ir_builder.rs#L6868)
+and [store](../../../../../../crates/llvmkit-ir/src/ir_builder.rs#L7194)
+default to the accessed type's ABI alignment. The [scoped projection](../../../../../../crates/llvmkit-ir/src/ir_builder/position.rs#L1016)
+assigns that same alignment to the field address. In contrast, the
+[address analysis](../../../../../../crates/llvmkit-ir/src/analysis/value_tracking.rs#L6312)
+uses the target's field offset. In the failing case the low bits prove
+the pointer is four bytes past a multiple of eight. Executing either
+access violates [LLVM's alignment contract](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L11608-L11620).
+The earlier fixed-layout model emits `align 4` for this case. The production
+issue remains open.
+
 ## Where the application still chooses a type
 
 [Mergen's register path](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/LifterClass_Symbolic.hpp#L84-L119)
