@@ -3,8 +3,9 @@
 **M6C research for review.** [Rule-by-rule investigation](rules.md) ·
 [Working decision log](../decisions.md) · [D17 draft](../doctrine-drafts.md#d17-validity-by-construction)
 
-Investigations cover [unfinished blocks and independent jobs](graph.md)
-and [function settings, forward calls and edits](functions.md).
+Investigations cover [unfinished blocks and independent jobs](graph.md),
+[function settings, forward calls and edits](functions.md) and
+[availability, imported types and growing switches](availability.md).
 
 Aim for one guarantee on the result of **every** construction path.
 A module ready for analysis satisfies the structural rules of the

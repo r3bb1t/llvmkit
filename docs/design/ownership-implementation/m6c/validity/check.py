@@ -35,15 +35,18 @@ def coverage():
     print("Categories", len(names), "references", sites, counts)
 
 
-def link(package):
+def link(package, *also):
     raw = sp.check_output(["cargo", TOOLCHAIN, "build", "--locked", "--quiet",
                            "--lib", "-p", package, "--message-format=json"], cwd=REPO, text=True)
     records = [r for r in map(json.loads, raw.splitlines()) if r["reason"] == "compiler-artifact"]
-    name = package.replace("-", "_")
-    lib, = [f for r in records if r["target"]["name"] == name
-            for f in r["filenames"] if f.endswith(".rlib")]
+    flags = []
+    for crate in (package, *also):
+        name = crate.replace("-", "_")
+        lib, = [f for r in records if r["target"]["name"] == name
+                for f in r["filenames"] if f.endswith(".rlib")]
+        flags.extend(["--extern", name+"="+lib])
     dirs = sorted({Path(f).parent for r in records for f in r["filenames"]})
-    return ["--extern", name+"="+lib, *["-Ldependency="+str(d) for d in dirs]]
+    return [*flags, *["-Ldependency="+str(d) for d in dirs]]
 
 
 def compiler(source, output, *args):
