@@ -4,6 +4,10 @@ Start with the [design review](review.md) for the decisions, open
 choices and verification results. The [decision log](decisions.md)
 contains the research and the limits of the isolated experiments.
 
+The [whole-module investigation](validity/README.md) follows the D17
+proposal through the builder API and [all local verifier categories](validity/rules.md).
+These are research notes. The public doctrines remain unchanged.
+
 This checkpoint preserves a design discussion against
 [`34be0f7a`](https://github.com/r3bb1t/llvmkit/commit/34be0f7a5faaa1a5d71c8257061cc349b2adb2e6).
 Read the [auxiliary doctrine drafts](doctrine-drafts.md) alongside the

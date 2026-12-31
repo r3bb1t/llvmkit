@@ -12,6 +12,7 @@ candidates for review and do not assign public API names.
 | [D14](#d14-keep-constraints-local) | Proposed | Which operation needs this bound? |
 | [D15](#d15-self-describing-apis) | Accepted as a separate doctrine for review | Can a caller discover the next legal step? |
 | [D16](#d16-identity-ownership-and-authority-are-independent) | Accepted for the working draft | What identifies the object, who owns it and what permits this operation? |
+| [D17](#d17-validity-by-construction) | Research proposal | What establishes this rule, and which later operation could break it? |
 
 ## D12. Preserve established facts
 
@@ -166,6 +167,30 @@ repeated availability checks or the ability to certify an arbitrary ID?
 Leave variable names, storage policy and update syntax to the application.
 This is a test of the public boundary. The location of supporting adapters
 and the need for an additional doctrine remain open.
+
+## D17. Validity by construction
+
+**Draft for review.** Every supported route to a finished module must
+establish the same structural guarantees. Make incompatible operations
+unrepresentable wherever practical, including inside the implementation.
+When a fact depends on discovered input, establish it at the boundary
+where the required evidence becomes available and preserve it.
+
+An unfinished builder may owe work. Record that work in the owner.
+Reject known contradictions before committing them. An edit that can
+invalidate a guarantee needs the corresponding authority and must
+account for affected dependents. Never complete an unfinished graph by
+silently changing the program.
+
+For example, adding a branch to a block can also add a required incoming
+value. Commit both together. Supplying a later block body can discharge
+an obligation. Forgetting the body's writer cannot do so.
+
+Eliminating a redundant final walk is an engineering objective. The
+[rule review](validity/README.md) shows why the published D8 remains
+necessary today. An implementation needs evidence for the entire route,
+including late metadata, alternative writers and publication failure.
+This proposal makes no claim that every draft has a possible completion.
 
 ## Related question for D8
 
