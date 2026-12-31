@@ -24,6 +24,21 @@ mod identity {
 
 pub use identity::Key;
 
+// A caller should only need the model crate. Keep the guard's backing
+// declarations in the same lexical scope as the unfinished module.
+#[cfg(ordinary)]
+#[doc(hidden)]
+pub use generativity::make_guard as make_module_guard;
+
+#[cfg(ordinary)]
+#[macro_export]
+macro_rules! module_builder {
+    ($name:ident : $role:ty) => {
+        $crate::make_module_guard!(key);
+        let $name = $crate::ModuleBuilder::<$role>::new(key.into());
+    };
+}
+
 // Only storage can manufacture a slot. Keep block operations, the callback
 // and direct access on the other side of this boundary.
 mod storage {

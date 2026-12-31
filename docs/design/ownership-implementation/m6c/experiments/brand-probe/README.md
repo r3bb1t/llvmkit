@@ -221,6 +221,43 @@ The [registered option](#unique-by-default-and-reusable-by-choice)
 can avoid both the outer callback and the guard, at the price of
 refusing an overlapping claim.
 
+### Returning unfinished work
+
+The [separate caller](handoff.rs) imports the experiment as `kit`.
+The trial declaration macro supplies a fresh guard in the caller's
+scope. The caller has no direct dependency on `generativity`.
+
+```rust
+module_builder!(builder: Lifted);
+let mut work = start(builder);
+step(&mut work);
+step(&mut work);
+let module = finish(work);
+```
+
+```text
+caller creates identity
+    └── start → work → step → step → finish → owned module
+                └── typed map ───────┘
+```
+
+`Work<'id>` owns a builder and a typed map. Its lifetime tracks the
+construction across calls. A block writer borrows it for just one
+visit. The scoped form calls `ModuleBuilder::scope(run)` with the same
+function used by the direct caller. The trial keeps completed results
+from repeated calls to the same macro site alive together. The
+[current module_new!](../../../../../../crates/llvmkit-ir/src/module.rs#L2466-L2506)
+claims a registered brand per expansion site and can refuse that case.
+
+Run [the commands below](#reproduce) against `bed67fc2`. Swapping the
+builders or putting one build's integer in the other map produced
+E0716. Consuming the builder twice produced E0382. A helper creating
+its own guard and trying to return unfinished work produced E0515.
+An expression that hid the declaration in an inner block also failed
+with E0716. This explains the declaration syntax in the trial. A
+factory that must return unfinished work independently of the caller's
+scope needs a separate design.
+
 ### What the compiler established
 
 Run [the commands below](#reproduce) with the production crate at
@@ -262,7 +299,7 @@ storage.
 ## Reproduce
 
 From the repository root with the production sources at
-[6f63bf56](https://github.com/r3bb1t/llvmkit/commit/6f63bf56)
+[bed67fc2](https://github.com/r3bb1t/llvmkit/commit/bed67fc2)
 and this experiment present, run the following. The stable toolchain
 in the recorded run was Rust 1.101.0. The Python driver uses Cargo's
 locked workspace and the sibling guard experiment's locked dependency.

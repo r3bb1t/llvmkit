@@ -175,6 +175,23 @@ pub fn cross<L: UniqueBrand, R: UniqueBrand>(
         assert visits.count(good) == 1
         reject(name, visits.replace(good, bad), reason, work, downstream)
 
+    # Rename the library and withhold direct access to generativity.
+    caller = basic + ["--extern", f"kit={scoped}", "-L", f"dependency={guard.parent}"]
+    sp.run(caller + ["-Dwarnings", here / "handoff.rs", "-o", binary], check=True)
+    sp.run([binary], check=True)
+    handoff = (here / "handoff.rs").read_text()
+    for name, good, bad, reason in [
+        ("handoff_map", "step(&mut b);", "b.values.insert(0, a.values[&0]);", "E0716"),
+        ("handoff_swap", "step(&mut b);", "std::mem::swap(&mut a.builder, &mut b.builder);", "E0716"),
+        ("handoff_reuse", "let mut b = start(second);", "let mut b = start(first);", "E0382"),
+        ("handoff_escape", "fn main() {",
+         "fn local<'id>() -> Work<'id> { module_builder!(m: Lifted); start(m) }\nfn main() {", "E0515"),
+        ("handoff_expression", "module_builder!(builder: Lifted);",
+         "let builder = { module_builder!(m: Lifted); m };", "E0716"),
+    ]:
+        assert handoff.count(good) == 1
+        reject(name, handoff.replace(good, bad), reason, work, caller)
+
     internal = """
 pub fn cross<'a, 'b, R>(m: &mut ModuleBuilder<'a, R>, x: Integer<'b, R>) {
     m.adds.push([x, x]);

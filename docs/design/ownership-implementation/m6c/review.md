@@ -44,27 +44,27 @@ a proof of nonzero just to express an LLVM operation. The [D10
 revision](doctrine-drafts.md#proposed-scope-of-d10) is still a draft.
 [See what folding did to two divisions](decisions.md#folding-and-defined-behavior).
 
-### 2. Can Rust reject values from another module without a caller macro?
+### 2. Where does a module get its identity?
 
-**For one input, try a single scope around the build.** The
-[new experiment](experiments/brand-probe/README.md#one-identity-for-the-whole-build)
-accepts a named function. Its ordinary block writers can come and go.
+**Agreed.** Ordinary construction may use one macro at module creation.
+The [caller trial](experiments/brand-probe/README.md#returning-unfinished-work)
+keeps the identity across writer visits. The scoped form accepts the
+same helper without a caller macro. These names are experimental.
 
 ```rust
-fn lift() -> Job<Lifted> {
-    ModuleBuilder::scope(emit)
-}
+module_builder!(builder: Lifted);
+let a = run(builder);
+let b = ModuleBuilder::scope(run);
 ```
 
-In `emit`, an application map can keep integers between visits. Rust
+In `run`, an application map can keep integers between visits. Rust
 rejects an integer from another active build of the same role. A
 completed job can coexist with the next one. Looking up an exported
-ID still checks its instance. For direct construction outside a
-callback the trial needs a caller guard created by a macro.
+ID still checks its instance.
 
 #### Other ways to enter
 
-**Yes in the [isolated model](experiments/context-probe/README.md).**
+The earlier [context model](experiments/context-probe/README.md) uses named contexts.
 An add in B cannot use an argument from A, even if both are `i64`.
 Ordinary and scoped builders can share the same arithmetic helper.
 Neither needs a foreign-operand error on that operation.
