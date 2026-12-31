@@ -32,7 +32,7 @@ to use the same helper. Existing signatures carry no compatibility weight.
 | Results | Return the typed value actually produced. Folding can produce a constant or reuse a definition. Callers needing an instruction can inspect the graph. |
 | Application state | [Keep a block and its available operands together](#application-state-across-builder-loans) when queuing work. The consumer defines the data structure and its meaning. |
 | Publication | Share authoritative storage, operand registration, folding and immediate publication. Prepare fallible work before committing. Retain the M5 interruption guards while recovery remains necessary. |
-| Admission | Preserve evidence that survives a loan. Report only unresolved conditions, including resource failures. Never silently narrow, replace or reinterpret an operand. |
+| Admission | Preserve evidence that survives a loan. Report unresolved conditions where they enter. Use [direct returns](decisions.md#consequence-for-rust-results) when ordinary allocation is the only concern. Never silently narrow, replace or reinterpret an operand. |
 
 ### Several builders, one active module writer
 
@@ -103,10 +103,11 @@ leave the scope. Using that ID at a new position needs evidence. The
 map lookup, ordinary helpers, loan renewal and a join in `Lifter::ordinary`,
 `scoped` and `diamond`.
 
-The `?` on addition accounts for the model's fallible trace storage. Static
-width equality rules out a width error. A finite reservation cannot promise
-unbounded writes in a runtime loop. A direct return still needs a resource
-contract and a publication argument.
+The `?` on addition records the earlier model's choice of fallible trace
+storage. The [updated context experiment](experiments/context-probe/README.md)
+returns typed values directly in both APIs under the standard allocation
+policy. The [publication discussion](decisions.md#consequence-for-rust-results)
+lists the remaining production constraints.
 
 ### Which facts survive?
 

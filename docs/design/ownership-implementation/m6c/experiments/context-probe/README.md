@@ -20,11 +20,11 @@ let mut a = first.entry(&mut lift);
 let mut b = second.entry(&mut rebuild);
 let x = a.arg();
 let y = b.arg();
-let sum = b.int_add(y, y)?;
-// b.int_add(y, x)?;   // expected Named<Rebuild>, found Named<Lift>
+let sum = b.int_add(y, y);
+// b.int_add(y, x);   // expected Named<Rebuild>, found Named<Lift>
 ```
 
-This excerpt assumes that the caller converts the separate error types.
+Only context acquisition in this excerpt returns a result.
 The model checks for a duplicate context at acquisition. A context
 can serve many jobs sequentially. Opening a known entry borrows
 both graph and context for the same lifetime. The value carries that
@@ -55,8 +55,14 @@ The scoped `with_entry` route uses a higher-ranked callback and a
 distinct `Scoped` marker. It needs no registry. A reborrow via
 `with_position` stays at the same fixed position so its result
 can be used by the original builder. Both paths use the same
-`twice` helper and `int_add`. The latter reports only storage failure.
-A real graph must still handle [publication](../../decisions.md#publication-and-failure).
+`twice` helper and `int_add`. Both return typed values directly.
+
+The [previous variant](https://github.com/r3bb1t/llvmkit/commit/e304ed51)
+used `try_reserve`. This variant uses standard collection growth and
+assumes representable capacities. It exercises the [updated return
+policy](../../decisions.md#consequence-for-rust-results). It has no
+custom folder, naming conflicts, revision counter or reverse-use
+publication. It does not establish that production writes are total.
 
 ## What can survive a visit?
 
@@ -93,7 +99,7 @@ shows why plain invariant borrows of different graphs can coincide.
 ## Reproduce
 
 From this directory, against the production baseline
-[aec8f7be](https://github.com/r3bb1t/llvmkit/commit/aec8f7be),
+[e304ed51](https://github.com/r3bb1t/llvmkit/commit/e304ed51),
 run the following with rustup and Python. Stable was Rust 1.101.0.
 
 ```sh

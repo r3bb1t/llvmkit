@@ -9,7 +9,7 @@ enum Reg {
     Rax,
 }
 
-fn twice<'p, K>(b: &mut BlockBuilder<'p, K>, x: Int<'p, K, i64>) -> Result<Int<'p, K, i64>, Emit> {
+fn twice<'p, K>(b: &mut BlockBuilder<'p, K>, x: Int<'p, K, i64>) -> Int<'p, K, i64> {
     b.int_add(x, x)
 }
 
@@ -33,11 +33,11 @@ fn main() {
     let mut b = second.entry(&mut rebuild);
     let x = a.arg();
     let y = b.arg();
-    let sum = b.int_add(y, y).unwrap();
-    let next = a.with_position(|w| twice(w, x)).unwrap();
-    let last = a.int_add(x, next).unwrap();
+    let sum = b.int_add(y, y);
+    let next = a.with_position(|w| twice(w, x));
+    let last = a.int_add(x, next);
     let mut local_regs = a.bind(&mut regs).unwrap();
-    local_regs.set(Reg::Rax, last).unwrap();
+    local_regs.set(Reg::Rax, last);
     assert!(matches!(b.bind(&mut regs), Err(Lookup::Foreign)));
     let id = last.id();
     assert!(matches!(b.admit(id), Err(Lookup::Foreign)));
@@ -46,13 +46,13 @@ fn main() {
     // The same builder context can work on a different job in between.
     let mut interim = second.entry(&mut lift);
     let z = interim.arg();
-    let _ = twice(&mut interim, z).unwrap();
+    let _ = twice(&mut interim, z);
     assert!(matches!(interim.admit(id), Err(Lookup::Foreign)));
     let mut again = first.entry(&mut lift);
     let regs_again = again.bind(&mut regs).unwrap();
     let local = regs_again.get(&Reg::Rax).unwrap();
     assert_eq!(local.id(), id);
-    let result = twice(&mut again, local).unwrap().id();
+    let result = twice(&mut again, local).id();
 
     first.with_entry(|w| {
         let live = w.admit(result).unwrap();
@@ -60,9 +60,9 @@ fn main() {
         assert_eq!(saved.id(), id);
         second.with_entry(|v| {
             let z = v.arg();
-            let _ok = twice(v, z).unwrap();
+            let _ok = twice(v, z);
         });
-        let _reuse = twice(w, live).unwrap();
+        let _reuse = twice(w, live);
     });
     let _next_job = second.entry(&mut lift);
     drop(lift);

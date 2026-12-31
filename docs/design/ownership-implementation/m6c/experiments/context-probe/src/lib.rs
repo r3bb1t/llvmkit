@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+// Uses standard collection growth within representable host capacities.
 // Throwaway model. One graph owns one fixed append-only entry and one i64 argument.
 use std::{
     any::TypeId,
@@ -56,11 +57,6 @@ pub enum Scoped {}
 pub enum Lookup {
     Foreign,
     Missing,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Emit {
-    Storage,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -178,20 +174,15 @@ impl<'p, K> BlockBuilder<'p, K> {
         })
     }
 
-    pub fn int_add(
-        &mut self,
-        x: Int<'p, K, i64>,
-        y: Int<'p, K, i64>,
-    ) -> Result<Int<'p, K, i64>, Emit> {
-        self.graph.adds.try_reserve(1).map_err(|_| Emit::Storage)?;
+    pub fn int_add(&mut self, x: Int<'p, K, i64>, y: Int<'p, K, i64>) -> Int<'p, K, i64> {
         self.graph.adds.push([x.id, y.id]);
-        Ok(Int {
+        Int {
             id: Id {
                 slot: self.graph.adds.len(),
                 ..self.graph.arg
             },
             bound: PhantomData,
-        })
+        }
     }
 }
 
@@ -224,12 +215,7 @@ impl<'p, K, T: Hash + Eq> BoundValues<'_, 'p, K, T> {
         })
     }
 
-    pub fn set(&mut self, key: T, x: Int<'p, K, i64>) -> Result<(), Emit> {
-        self.values
-            .slots
-            .try_reserve(1)
-            .map_err(|_| Emit::Storage)?;
+    pub fn set(&mut self, key: T, x: Int<'p, K, i64>) {
         self.values.slots.insert(key, x.id);
-        Ok(())
     }
 }

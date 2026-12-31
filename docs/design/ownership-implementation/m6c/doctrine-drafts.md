@@ -39,9 +39,12 @@ the width has no static Rust name. Preserve that relationship through a
 shared type or scoped evidence. Never introduce an implicit cast, widening,
 substitution or fallback to repair a mismatch.
 
-A static proof removes the corresponding error. An operation that still
-has to reserve space can still fail for that reason. Name each remaining
-cause at the operation that introduces it.
+A proof removes its corresponding error. If no recoverable failure
+remains, return the value directly. Apply this to ordinary builders and
+scoped calls equally. Standard Rust allocation alone does not justify
+`Result`. Keep errors where real uncertainty enters, such as a saved ID
+from an independent source, an explicit limit or a fallible extension.
+See the [allocation and publication policy](decisions.md#consequence-for-rust-results).
 
 ## D13. Enforce invariants inside the implementation
 

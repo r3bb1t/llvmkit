@@ -56,8 +56,9 @@ let mut a = first.entry(&mut lift);
 let mut b = second.entry(&mut rebuild);
 let x = a.arg();
 let y = b.arg();
-b.int_add(y, y)?;   // Only trace storage can fail
-// b.int_add(y, x)?;   // Rust points to x and names Lift and Rebuild
+let sum = b.int_add(y, y);
+let next = b.with_position(|w| w.int_add(sum, y));
+// b.int_add(y, x);   // Rust points to x and names Lift and Rebuild
 ```
 
 **Proposal under review.** Reuse the module's identity when its type
@@ -109,8 +110,9 @@ that particular definition still exists.
   path. Builders and editors keep unfinished work separate. Inspection
   preserves verification.
 * [Publication](decisions.md#publication-and-failure) must keep user code
-  and destructors outside dependent writes. A static type removes the
-  corresponding error. Storage can still fail.
+  and destructors outside dependent writes. Ordinary allocation alone
+  does not add an error. [Return a value directly](decisions.md#consequence-for-rust-results)
+  when the builder has no recoverable reason to refuse the operation.
 * [One generic helper](decisions.md#exact-operand-relationships) can handle
   static and imported types after establishing exact equality. No implicit
   conversions are necessary.

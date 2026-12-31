@@ -266,7 +266,7 @@ ModuleEditor.finish ───┘           └── into_editor ──► draft
 
 * Parsing is a one-call verified import by default. Keep the distinction
   between malformed input, a violated IR rule, a recognized unsupported
-  feature and a resource failure. Report the stage and source location
+  feature and an explicit input limit. Report the stage and source location
   where possible. Early detection of a malformed PHI should keep its
   precise diagnostic. Do not promise that syntax alone distinguishes all
   unsupported IR. An optional diagnostic reader may return errors, spans
@@ -507,18 +507,47 @@ convert inputs → check facts → plan effects → reserve → publish → obse
 
 ### Consequence for Rust results
 
+**Working decision.** Use Rust's standard allocation policy for ordinary
+construction. Growing storage alone does not justify `Result`. Return a
+typed value directly when the operation has no remaining recoverable
+failure. Apply the same rule to ordinary and scoped calls.
+
 ```rust
-let field = record.field(RecordFields::OFFSET); // static selection
-let x = w.load(field)?;                        // actual emission
-let y = w.int_add(x, four)?;                   // storage can still refuse
+let x = block.admit(saved)?;          // A separately stored ID can be foreign
+let y = block.int_add(x, x);          // Already usable and the same exact type
+let z = block.with_position(|w| w.int_add(y, x));
+let id = z.id();
 ```
 
-These are sketches. A width error is absent from the last line when
-both operands are already proved compatible. The narrow error covers
-genuine publication failures. A direct return is appropriate for a
-total projection or operation with established resources. A known width
-does not by itself make an unbounded allocation or counter total.
-Ordinary and scoped callers share this rule.
+These calls work in the [isolated context model](experiments/context-probe/README.md)
+when the caller handles the lookup error. The same rule should apply to
+an exact type relationship established dynamically. A custom folder that
+can return an error must retain that error on the affected operation.
+A folder choosing to emit the operation instead of folding it is normal
+success. No implicit cast, suppressed error, deferred failure or panic
+converts a fallible operation into a direct one.
+
+Rust's [default allocation failure handler](https://doc.rust-lang.org/std/alloc/fn.handle_alloc_error.html)
+normally aborts a process linked with `std`. Ordinary operations assume
+available host memory and representable allocations. A
+[collection capacity overflow](https://doc.rust-lang.org/std/vec/struct.Vec.html#method.push)
+can panic before allocation. Validate external sizes where they enter,
+keep physical storage representable and handle LLVM format limits
+explicitly. A deliberate caller budget or a fixed internal counter is a
+separate constraint. No new abort or panic path is licensed.
+
+**Production gap at [e304ed51](https://github.com/r3bb1t/llvmkit/commit/e304ed51).**
+[IrBuilder::int_binop_outcome](../../../../crates/llvmkit-ir/src/ir_builder.rs)
+still accepts dynamic widths and a fallible folder. An emitted unnamed
+instruction passes through [begin_publication](../../../../crates/llvmkit-ir/src/module/publication_authority.rs).
+It can encounter an interrupted edit, assembly printing or an exhausted
+revision. Exclusive access should rule out conflicting readers. Keep
+interruption recovery until partial updates are impossible. Investigate
+replacing the edit counter with a fresh identity for retained analyses
+where only equality matters. A write would invalidate the current identity.
+Verify cache use, verification state, constant uses and edit targets
+individually before changing that representation. Never wrap a counter
+and let an old observation become current again.
 
 ### Evidence and counterexample
 
