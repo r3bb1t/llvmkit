@@ -255,6 +255,32 @@ The open issue is the Rust representation of durable source evidence in
 a heterogeneous worklist. Do not assign a generic proof to edge-defined
 results without checking their LLVM-specific rules.
 
+### Preparing a branch with arguments
+
+**Working decision.** Preserve where each incoming value is available
+when preparing `join.incoming((x,))`. The destination determines the
+expected type. The source of the branch determines whether it can send
+`x`. Keep that evidence through attachment, including in internal helpers.
+When both facts are established, neither calls for a runtime check.
+The [linked comparison and type experiment](experiments/availability-under-growth/README.md#sending-a-value-to-an-already-built-block)
+show why the source matters even for a typed destination.
+
+```rust
+// Proposed syntax. Only left computed x. Entry computed base.
+left.br(join.incoming((x,)));
+right.br(join.incoming((base,)));
+// Replacing base with x must fail on this known fork.
+```
+
+**Open choice.** Suppose only `left` branches to `join` so far. Using
+`x` directly inside `join` would exclude a later path from `right`.
+Prefer keeping the builder's existing freedom to add paths. Require
+evidence before the use or accept a parameter explicitly supplied by
+each path. The alternative is an explicit operation that constrains
+future branches so none can bypass `x`. Such a constraint would have
+to cover new paths through earlier blocks too. An ordinary add must
+never silently impose this restriction.
+
 ## Module admission
 
 Reserve the convenient public type `Module<B>` for a verified graph.

@@ -210,6 +210,9 @@ that particular definition still exists.
 * [A new path](decisions.md#availability-while-adding-paths) can invalidate
   a use even when the immediate predecessor is sealed. A durable proof
   must cover permitted future paths.
+* [Typed branches](decisions.md#preparing-a-branch-with-arguments) must
+  preserve where a value was computed. An `i32` computed only on the
+  left cannot be sent by the right, even to a block expecting an `i32`.
 * [Verified import](decisions.md#module-admission) should be the ordinary
   path. Builders and editors keep unfinished work separate. Inspection
   preserves verification.

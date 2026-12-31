@@ -1,7 +1,8 @@
 # Can a later branch break an earlier use?
 
 [Design decision](../../decisions.md#availability-while-adding-paths) ·
-[Finite model](growth.rs)
+[Finite model](growth.rs) ·
+[Linked builder and Rust type experiments](#sending-a-value-to-an-already-built-block)
 
 Consider this already emitted PHI. The left arm defines `x` before the
 source sends it to the join. The source has a fixed predecessor list.
@@ -142,3 +143,68 @@ with `ret i32 %y` and both reject it during verification. Restoring the
 original and placing `%q = phi i32 [ %y, %call ]` just before the landing
 pad also fails verification. See [LLVM's unwind example](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/test/Verifier/dominates.ll#L11-L26)
 and [llvmkit's handling of an invoke result](../../../../../../crates/llvmkit-ir/src/dominators.rs#L446).
+
+## Sending a value to an already built block
+
+The [linked caller](linked.rs) uses the real LLVMKit builders. It finishes
+`join` before deciding where `right` goes. Run from this directory against
+[57bc61ca](https://github.com/r3bb1t/llvmkit/commit/57bc61cab30e5ff026ed58026c457645f193f1f3)
+with these experimental files. The [driver](check.py) also checks the
+independent [Rust type experiment](incoming.rs).
+
+```sh
+out=$(mktemp -d)
+for v in 1.96.0 stable
+do
+    python3 check.py "$v" > "$out/$v.ll" || exit 1
+done
+diff -u "$out/1.96.0.ll" "$out/stable.ll"
+```
+
+```text
+                  entry computes base
+                    /             \
+         left computes x          right
+                    \             /
+                   join adds 3 to ?
+```
+
+In the linked runs on Rust 1.96.0 and 1.101.0, construction succeeded
+in each row. The verification results agreed with LLVM 22.1.2. To repeat
+the LLVM check, separate the output at the case comments and run
+`llvm-as case.ll -o /dev/null` on each module. The reference run used
+`LLVMParseIRInContext` and `LLVMVerifyModule` from the Rust 1.96.0 toolchain.
+
+| Case | What join uses | How right ends | Verification |
+| --- | --- | --- | --- |
+| Entry | base | branch to join | Accept |
+| LeftOnly | x | return early | Accept |
+| Bypass | x | branch to join | Reject |
+| Incoming | join parameter | send base to join, left sent x | Accept |
+| WrongIncoming | join parameter | send x to join, left sent x | Reject |
+
+In the direct cases, [protected admission](../../../../../../crates/llvmkit-ir/src/ir_builder/position.rs#L602)
+accepted the argument, refused both saved instruction results, and the
+ordinary builder emitted the add. In the parameter cases the protected
+writer could already use the local parameter. The [typed call](../../../../../../crates/llvmkit-ir/src/basic_block.rs#L709)
+checks the tuple shape. [Branch admission](../../../../../../crates/llvmkit-ir/src/ir_builder.rs#L10320)
+checks membership but leaves the wrong source for verification. A PHI
+selects the value sent by the path actually taken. It cannot make `x`
+exist on the right.
+
+### Keeping the source information
+
+The type experiment uses [the earlier path types](../d13-probe/graph/src/lib.rs#L20).
+It keeps an incoming value's definition site in its type until attachment.
+The target is borrowed while the prepared argument is still needed. The
+source is consumed at attachment. The entry value can be shared across
+descendants. A sibling's local fails at the use with
+`this definition is not available on the selected path`. The driver
+also rejects an ID by itself, the wrong type and use after sealing.
+
+This is a compile-time check for a fixed fork, with a single integer
+parameter and an already distinct function identity. It emits no IR.
+It returns an ID only to compare identities in the experiment. A real
+publisher must preserve the admitted relationship through the write.
+The experiment leaves dynamic worklists, erased storage, pending switch
+cases and arbitrary future connections open.
