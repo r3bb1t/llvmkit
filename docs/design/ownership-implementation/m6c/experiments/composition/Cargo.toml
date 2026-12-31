@@ -1,0 +1,11 @@
+[package]
+name = "composition"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+generativity = "=1.2.1"
+llvmkit-asmparser = { path = "../../../../../../crates/llvmkit-asmparser" }

@@ -231,6 +231,16 @@ that particular definition still exists.
   can depend on current inputs. A PHI can retain its exact identity even
   when a new path changes that inference.
 
+## What worked together
+
+The [combined trial](experiments/composition/README.md) uses the same
+typed records for an ordinary frontend, a queued translator and a pass.
+Both builder styles support a mixed branch with a move-only record.
+The [pass](experiments/composition/src/pass.rs) distinguishes an erased
+definition from a surviving result with changed operands. Keep the
+[internal branch role check](decisions.md#combined-trial). A reversed
+conditional can pass structural verification.
+
 ## Engineering questions still open
 
 * [Application state](decisions.md#application-state-access) can use
@@ -238,13 +248,12 @@ that particular definition still exists.
   The [fork experiment](experiments/state-fork/README.md) carries a
   populated map into fresh children. Under [D13](decisions.md#internal-acceptance-test),
   review initial stamping, key creation and the common storage lifetime.
-  The [mixed branch comparison](experiments/availability-under-growth/mixed.md)
-  exercises an existing destination and a continuation with a non-`Clone`
-  record. Test the same move with the queue's typed operands and no
-  requirement to split the state.
-* Combine owner, position and exact-type evidence in one realistic
-  experiment. Recheck ordinary helpers, scoped loans, live observations,
-  diagnostics, mixed successors and late inputs together.
+  Keep the [mixed branch comparison](experiments/availability-under-growth/mixed.md)
+  as a check against the real builder and upstream LLVM.
+* Extend the evidence beyond the combined trial's fixed integer types.
+  Check imported type relationships, nominal schemas, loops, pending
+  switches and edge-defined results. Review the split diagnostic and
+  measure the cost of the combined design.
 * Prove whole-module completion for declarations, abandoned definitions
   and editing. Audit all publication paths and separate edit-target
   freshness from analysis invalidation. Retain M5 recovery in the interim.

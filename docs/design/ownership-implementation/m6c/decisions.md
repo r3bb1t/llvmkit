@@ -140,6 +140,30 @@ expressions introduce blocks. The [consumer comparison and linked trial](experim
 explain the distinction between an existing body accepting more edges
 and a fresh child closed to new edges.
 
+### Combined trial
+
+The [disposable workspace](experiments/composition/README.md) connects
+an ordinary frontend, an owned incremental translator and a rewrite pass.
+It exercises a typed move into a single continuation without requiring
+the application to split or clone its record. The queue also supports
+separately typed states for a fork. Keep the local bounds and one
+consuming terminator. Improve the diagnostic for a missing split before
+committing to the dispatch mechanism.
+
+**Keep branch roles through publication.** The source site determines
+which values the source may send. It cannot establish which branch a
+label belongs to. Bind a fresh place and its directed edge together.
+Keep the constructor away from code holding both arms. A deliberately
+reversed conditional can verify while computing the wrong answer.
+Include a comparison against source semantics in the D13 checks.
+
+**Recheck the facts a planned edit depends on.** An exact result may
+still exist after one of its operands changes. Distinguish a retired
+definition from a changed match. When a plan is stale, preserve the
+module and let the caller inspect the current operands. The trial's
+copy and verification of a candidate are experimental recovery measures.
+They do not supersede M5.
+
 ## Repeated destinations
 
 A switch may send several cases, including its default, to the same
