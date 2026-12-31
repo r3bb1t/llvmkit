@@ -98,6 +98,9 @@ that particular definition still exists.
 
 ## Other decisions to keep
 
+* [Folders](decisions.md#folder-contract) can supply a typed result or
+  decline. A decline means the builder emits the instruction. A custom
+  folder adds no error to the caller's API.
 * [Repeated edges](decisions.md#repeated-destinations) share one value
   per source and PHI. Register every use. A refused branch changes nothing.
 * [Finishing](decisions.md#function-completion) checks obligations and

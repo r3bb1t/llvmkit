@@ -43,7 +43,9 @@ A proof removes its corresponding error. If no recoverable failure
 remains, return the value directly. Apply this to ordinary builders and
 scoped calls equally. Standard Rust allocation alone does not justify
 `Result`. Keep errors where real uncertainty enters, such as a saved ID
-from an independent source, an explicit limit or a fallible extension.
+from an independent source or an explicit limit. A [folder declining
+to fold](decisions.md#folder-contract) leaves the builder free to emit
+the operation normally. Custom folders follow this same contract.
 See the [allocation and publication policy](decisions.md#consequence-for-rust-results).
 
 ## D13. Enforce invariants inside the implementation

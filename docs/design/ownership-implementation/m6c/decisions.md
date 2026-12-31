@@ -16,6 +16,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Availability while adding paths](#availability-while-adding-paths) | Prove a value reaches its actual use through future appends. A current dominator tree alone is insufficient. |
 | [Module admission](#module-admission) | Expose ordinary modules only after verification. Keep construction, diagnostic input and arbitrary editing distinct. |
 | [Same-brand writers](#same-brand-writers) | Keep owned state independent of loans. Use distinct proof identities for simultaneous owners, including when both use the same Rust brand. |
+| [Folder contract](#folder-contract) | A folder supplies a typed result or declines. The builder emits on decline. Custom folders add no error type. |
 | [Folding and defined behavior](#folding-and-defined-behavior) | Keep ordinary LLVM semantics. Validate operand rules and keep execution guarantees distinct from folding results. |
 | [Publication and failure](#publication-and-failure) | Prepare one complete operation under exclusive access. Keep consumer code and destructors outside the irreversible writes. |
 | [Exact schema identity](#exact-schema-identity) | Require invariant proof carriers, sealed construction and typed field selection. Keep the LLVM type, name and memory access distinct. |
@@ -387,6 +388,58 @@ to [`Module::dynamic`](../../../../crates/llvmkit-ir/src/module.rs#L6641).
 permits repositioning. Keep that power away from a helper entrusted
 with one append point.
 
+## Folder contract
+
+**Working decision.** Keep the default constant folder, `NoFolder` and
+optional custom folders. Give them the same contract. The folder can
+return a valid replacement or decline. Only the builder emits the
+requested instruction. No folder-specific error type or parallel family
+of fallible operations is needed.
+
+```text
+block.int_add(x, y)
+    Some(value)  → return that typed value
+    None         → emit the add and return its typed result
+```
+
+This choice stays inside the builder. Both ordinary and scoped callers
+receive the actual result directly when the other prerequisites are
+established. A requested instruction name applies only to a newly emitted
+instruction. Reusing an input leaves its name and identity intact.
+
+Restrict the hook's output to values available here, from this owner,
+with the exact result type. For example, an integer comparison needs its
+boolean result type even though its operands are wider. Use the same
+evidence as ordinary emission. A foreign or unavailable value must be
+impossible to supply. Silently treating a rejected substitution as
+`None` would hide a bug. The author of a custom rule is responsible for
+its mathematical correctness under LLVM semantics, including flags and
+poison. A well-typed replacement can still compute the wrong answer.
+
+[LLVM CreateAdd](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h#L1403-L1410)
+uses the supplied result or inserts an instruction.
+[Mergen](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/OperandUtils.ipp#L829-L841)
+returns the input for a symbolic integer plus zero. This simplification
+is an example of a policy a client can choose. It need not become a
+default llvmkit rule.
+
+**Production gap.** The current [folder trait](../../../../crates/llvmkit-ir/src/ir_builder/folder.rs)
+uses `IrResult<Option<_>>`. [IrBuilder::accept_folded_int](../../../../crates/llvmkit-ir/src/ir_builder.rs)
+checks owner, exact type and availability after the hook. Keep those
+protections until the proposed types carry the same guarantees, including
+inside the library. Run hooks before dependent graph writes.
+
+At [9477a7d5](https://github.com/r3bb1t/llvmkit/commit/9477a7d5), the
+following existing tests passed. They cover current behavior, including
+[typed hooks in both builders](../../../../crates/llvmkit-ir/tests/position_folder.rs)
+and [rejection of a foreign result](../../../../crates/llvmkit-ir/tests/cross_module_handles.rs).
+The proposed compile-time rejection remains to be demonstrated.
+
+```sh
+cargo +1.96.0 test --locked --offline -p llvmkit-ir \
+    --test position_folder --test cross_module_handles --test constant_folder_builder --quiet
+```
+
 ## Folding and defined behavior
 
 The distinction matters even with literals of identical static type.
@@ -521,10 +574,9 @@ let id = z.id();
 
 These calls work in the [isolated context model](experiments/context-probe/README.md)
 when the caller handles the lookup error. The same rule should apply to
-an exact type relationship established dynamically. A custom folder that
-can return an error must retain that error on the affected operation.
-A folder choosing to emit the operation instead of folding it is normal
-success. No implicit cast, suppressed error, deferred failure or panic
+an exact type relationship established dynamically. Under the
+[folder contract](#folder-contract), declining a fold is normal success.
+No implicit cast, suppressed error, deferred failure or panic
 converts a fallible operation into a direct one.
 
 Rust's [default allocation failure handler](https://doc.rust-lang.org/std/alloc/fn.handle_alloc_error.html)
