@@ -16,6 +16,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Availability while adding paths](#availability-while-adding-paths) | Prove a value reaches its actual use through future appends. A current dominator tree alone is insufficient. |
 | [Module admission](#module-admission) | Expose ordinary modules only after verification. Keep construction, diagnostic input and arbitrary editing distinct. |
 | [Same-brand writers](#same-brand-writers) | Keep owned state independent of loans. Use distinct proof identities for simultaneous owners, including when both use the same Rust brand. |
+| [Identity after a writer ends](#identity-after-a-writer-ends) | Preserve static distinctions on saved IDs. A reusable type label alone cannot justify skipping an owner check. |
 | [Folder contract](#folder-contract) | A folder supplies a typed result or declines. The builder emits on decline. Custom folders add no error type. |
 | [Duplicate names](#duplicate-names) | Follow LLVM when creating a named value. An occupied spelling triggers suffix selection. Both builder styles return the typed result. |
 | [Folding and defined behavior](#folding-and-defined-behavior) | Keep ordinary LLVM semantics. Validate operand rules and keep execution guarantees distinct from folding results. |
@@ -403,6 +404,33 @@ to [`Module::dynamic`](../../../../crates/llvmkit-ir/src/module.rs#L6641).
 [LLVM's insertion-point API](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h)
 permits repositioning. Keep that power away from a helper entrusted
 with one append point.
+
+## Identity after a writer ends
+
+**Investigation.** Moving the entire module identity into a temporary
+writer loses a compile-time guarantee. The [linked experiment](experiments/brand-probe/README.md)
+saves actual `i64` results. A map of output IDs refuses a source ID
+at insertion when their brand types differ. With a shared type, the
+map accepts it and llvmkit detects the mismatch on resolution.
+
+**Recommendation for review.** Preserve D7's static distinction across
+writer visits. Keep these questions separate.
+
+* Can the caller distinguish the source from the output in a saved
+  map? A persistent type parameter suffices.
+* Does a live operand belong to this exact module? Use an established
+  unique owner or a fresh identity. A label reused by several live
+  jobs cannot justify the current unchecked transfer of a value slot.
+* Does a stored ID still resolve? Check the instance and any remaining
+  liveness conditions. At a new use, establish availability separately.
+
+The current registered path supplies a unique live owner through a
+runtime claim. Keep that guarantee wherever existing code relies on
+it. A fresh identity tied to a whole module can span ordinary and
+scoped writer visits, but it restricts how long callers can store that
+module's IDs. A reusable label for a collection of same-type jobs is
+an additional option under review. The experiment leaves registry
+removal and public spellings open.
 
 ## Folder contract
 

@@ -83,6 +83,20 @@ An application can check a collection of saved IDs once on return to
 the same append-only entry. An arbitrary ID from a mixed collection
 still needs checking. Availability across blocks remains separate.
 
+#### Can a writer replace the module brand?
+
+**Only while its proof is live.** The [linked Rust experiment](experiments/brand-probe/README.md)
+shows why the type of a saved ID still matters. Rust rejects inserting
+a source ID into a map of output IDs after both writers end. With
+only the shared `DynBrand` the insertion succeeds. The destination
+module rejects the ID later, during lookup.
+
+Keep the static distinction on saved IDs. A label such as `Source`
+could be shared by multiple jobs if the library establishes the
+specific owner separately. Such a label cannot replace the uniqueness
+guarantee currently used by field lowering. That option is still under
+review.
+
 ### 3. What happens to a saved result after optimization?
 
 **Recommended.** Keep exact IDs across append, seal and finish. If an edit
