@@ -27,6 +27,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Publication and failure](#publication-and-failure) | Prepare one complete operation under exclusive access. Keep consumer code and destructors outside the irreversible writes. |
 | [Exact schema identity](#exact-schema-identity) | Require invariant proof carriers, sealed construction and typed field selection. Keep the LLVM type, name and memory access distinct. |
 | [Plain pointer access](#plain-pointer-access) | Choose the type at the load. The stored value supplies the store type. Preserve the stronger contract on typed fields. |
+| [Alignment for ordinary memory](#alignment-for-ordinary-memory) | Use the alignment established for the address. Emit explicit `align 1` when no stronger guarantee exists. |
 | [Exact operand relationships](#exact-operand-relationships) | Use the same generic type when it really denotes one LLVM type. Keep a checked relationship for independently discovered inputs. |
 | [Observation during construction](#observation-during-construction) | Distinguish a literal constant from an inferred value. Preserve durable facts across loans and scope conclusions to their premises. |
 
@@ -1121,8 +1122,8 @@ An independent ID can still be compared after the writer ends.
 **Working choice A.** For an ordinary load through an opaque pointer,
 choose the type at the call. A store takes its type from the value.
 Require no intermediate wrapper. Both builder styles should accept the
-same operations. The spellings below are sketches. Alignment is a
-separate decision.
+same operations. The spellings below are sketches. See
+[alignment for ordinary memory](#alignment-for-ordinary-memory).
 
 ```rust
 // Plain pointer to bytes
@@ -1155,18 +1156,35 @@ as an untyped address. Internally retain the exact access type through
 publication. A future reusable access description would need a separate
 use case that benefits from linking several operations.
 
-**Open question.** [LLVM's builder](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h#L1858-L1892)
+### Alignment for ordinary memory
+
+**Working decision.** For new non-atomic loads and stores, both builder
+styles default to the strongest alignment established for the address
+that remains valid at the use. Emit explicit `align 1` when no stronger
+guarantee exists. The width of an access alone proves nothing about its
+address. Keep established facts across builder visits. A partial set of
+predecessors cannot establish a lasting guarantee at a join.
+
+For example, the [packed field reproducer](experiments/composition/memory.md#current-library-overstates-packed-field-alignment)
+starts with an 8-byte aligned allocation. Its second field starts 4 bytes
+later. Both the load and the store should use `align 4` even on a target
+where the ABI alignment of `i64` is 8.
+
+[LLVM's builder](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h#L1858-L1892)
 and LLVMKit's [load](../../../../crates/llvmkit-ir/src/ir_builder.rs#L6868)
 and [store](../../../../crates/llvmkit-ir/src/ir_builder.rs#L7194)
 use the ABI alignment when the caller omits it. An arbitrary byte
 address can lack that guarantee. [LLVM's rules](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L11608-L11616)
 make an overstated alignment undefined behavior. In [existing LLVM IR](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L11618-L11620),
 omitted alignment on an ordinary non-atomic load means ABI alignment.
-For new plain-pointer accesses, the [compatibility goal](#llvm-compatibility)
-leaves the Rust default open. Compare matching LLVM's builder default,
-using `align 1` when alignment is unknown and requiring an explicit
-choice. Preserve [established field alignment](experiments/composition/memory.md#current-library-overstates-packed-field-alignment)
-in either builder style.
+Preserve that meaning on import and respect explicit alignments.
+
+This is a planned [difference in builder defaults](#llvm-compatibility).
+Callers can request LLVM's default by explicitly supplying the target ABI
+alignment when they can guarantee it. Validate the alignment's numeric
+form when constructing it. A well-formed alignment alone cannot prove
+the address satisfies the caller's promise. Atomic operations have
+separate requirements.
 
 ### Linked schema observations
 
