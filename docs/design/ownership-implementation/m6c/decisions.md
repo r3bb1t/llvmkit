@@ -17,7 +17,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Module admission](#module-admission) | Expose ordinary modules only after verification. Keep construction, diagnostic input and arbitrary editing distinct. |
 | [Same-brand writers](#same-brand-writers) | Keep owned state independent of loans. Use distinct proof identities for simultaneous owners, including when both use the same Rust brand. |
 | [Identity after a writer ends](#identity-after-a-writer-ends) | Preserve static distinctions on saved IDs. A reusable type label alone cannot justify skipping an owner check. |
-| [Unique and reusable brands](#unique-and-reusable-brands) | Under review. Default to a unique live module per brand. Allow explicit reuse under a distinct type, including in storage. |
+| [Unique and reusable brands](#unique-and-reusable-brands) | Under review. Preserve the role on saved IDs. Try a fresh identity for the whole build before requiring process-wide exclusion. |
 | [Folder contract](#folder-contract) | A folder supplies a typed result or declines. The builder emits on decline. Custom folders add no error type. |
 | [Duplicate names](#duplicate-names) | Follow LLVM when creating a named value. An occupied spelling triggers suffix selection. Both builder styles return the typed result. |
 | [Folding and defined behavior](#folding-and-defined-behavior) | Keep ordinary LLVM semantics. Validate operand rules and keep execution guarantees distinct from folding results. |
@@ -435,7 +435,7 @@ removal and public spellings open.
 
 ## Unique and reusable brands
 
-**Option C, proposal for review.** Keep the registered default for a
+**Option C, earlier proposal.** Keep the registered default for a
 named module. Let the caller explicitly create `Module<Reusable<R>>`
 when several jobs share a role. A generic helper taking `&mut Job<B>`
 can operate on either. Keep `R` and `Reusable<R>` distinct through
@@ -456,6 +456,24 @@ the stale result. The trial disallows this overlap, but wrapping
 `DynBrand` loses role separation inside the adapter. The compile-only
 alternative preserves it at the real typed API boundary. D13 still
 requires evidence at the storage boundary before adoption.
+
+**Updated recommendation for review.** The
+[whole-build trial](experiments/brand-probe/README.md#one-identity-for-the-whole-build)
+lets the scope cover an entire input, including many separate block
+writer visits. Within that scope keep a distinct construction identity
+in the values, application map and active storage. Local results survive
+the writer. At completion keep the role on the owned module and on IDs
+the application explicitly saves. Check those IDs against the actual
+instance when the role can repeat. The evidence applies to owner
+identity. Future paths, edits and erasure have separate proof obligations.
+
+Try a named function passed to `ModuleBuilder::scope` for the common
+case. Direct outermost construction can consume a fresh caller guard
+instead. The latter uses a macro in this trial. Both let helpers take
+ordinary mutable references. Keeping another completed input alive
+does not block a new build. The current registered path remains a
+candidate for direct construction without either entry mechanism.
+The ordinary spelling, representation and registry policy remain open.
 
 ## Folder contract
 

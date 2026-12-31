@@ -142,3 +142,100 @@ pub fn cross<L: UniqueBrand, R: UniqueBrand>(
     ]:
         assert typed.count(good) == 1
         reject(name, typed.replace(good, bad), reason, work, lib)
+
+    # One fresh identity per whole construction, independent of writer loans.
+    # Compile the callback route with only the standard library, then add
+    # the explicit guard entry in the same downstream client.
+    trial = (here / "scope.rs").read_text()
+    visits = (here / "visits.rs").read_text()
+    basic = ["rustc", toolchain, "--edition=2024"]
+    scoped = Path(work) / "libscope.rlib"
+    for ordinary in [False, True]:
+        cmd = basic.copy()
+        if ordinary:
+            cmd += ["--cfg", "ordinary", "--extern", f"generativity={guard}",
+                    "-L", f"dependency={guard.parent}"]
+        sp.run(cmd + ["-Dwarnings", "--crate-type=lib", here / "scope.rs", "-o", scoped],
+               check=True)
+        downstream = cmd + ["--extern", f"scope={scoped}"]
+        sp.run(downstream + ["-Dwarnings", here / "visits.rs", "-o", binary], check=True)
+        sp.run([binary], check=True)
+
+    for name, good, bad, reason in [
+        ("nested_add", "let z = twice(&mut b.entry(), y)", "let z = twice(&mut b.entry(), x)", "E0521"),
+        ("nested_map", "table.insert(1, x)", "table.insert(1, y)", "E0521"),
+        ("nested_save", "table.insert(1, x)", "b.save(x)", "E0521"),
+        ("nested_finish", "b.finish(z)", "b.finish(x)", "E0521"),
+        ("ordinary_mix", "let twice_y = twice(&mut b.entry(), y)",
+         "let twice_y = twice(&mut b.entry(), x)", "E0716"),
+        ("reuse_key", "b_key.into()", "a_key.into()", "E0382"),
+        ("escape_local", "let saved = module.save(first)", "storable(&first); let saved = module.save(first)", "E0521"),
+        ("escape_role", "output.evaluate(10)", "output.lookup(&jobs[0].saved).unwrap()", "E0308"),
+    ]:
+        assert visits.count(good) == 1
+        reject(name, visits.replace(good, bad), reason, work, downstream)
+
+    internal = """
+pub fn cross<'a, 'b, R>(m: &mut ModuleBuilder<'a, R>, x: Integer<'b, R>) {
+    m.adds.push([x, x]);
+}
+"""
+    boundary = "\n}\n\npub use storage::"
+    assert trial.count(boundary) == 1
+    reject("different_storage", trial.replace(boundary, internal + boundary),
+           "lifetime may not live long enough",
+           work, basic + ["--crate-type=lib"])
+    # Deliberately break the storage code. Reconstructing from a raw slot
+    # remains possible wherever the private fields are directly visible.
+    bypass = internal.replace("m.adds.push", """
+    let x = Integer { slot: x.slot, brand: PhantomData };
+    m.adds.push""")
+    builder_bypass = bypass.replace("m.adds.push([x, x])", "m.append(x, x)")
+    reject("builder_raw_slot", trial + builder_bypass, "E0616", work, basic + ["--crate-type=lib"])
+    sp.run(basic + ["-Dwarnings", "--crate-type=lib", "--crate-name", "untyped",
+                    "--emit=metadata", "--out-dir", work, "-"],
+           input=trial.replace(boundary, bypass + boundary) + "\npub use storage::cross;",
+           text=True, check=True)
+    print("LIMIT raw slot reconstruction inside the representation still compiles")
+
+    # Show the consequence of a constructor that lets a caller pick the
+    # lifetime. Both functions allocate slot 1. Numeric collisions alone
+    # must never qualify an operand for emission.
+    anchor = "mod identity {"
+    assert trial.count(anchor) == 1
+    weak = trial.replace(anchor, anchor + """
+    pub fn arbitrary<'id>() -> Key<'id> { Key(std::marker::PhantomData) }
+    """) + """
+pub fn unbound<'id, R>() -> ModuleBuilder<'id, R> {
+    ModuleBuilder::new(identity::arbitrary())
+}
+"""
+    sp.run(basic + ["-Dwarnings", "--crate-name", "scope", "--crate-type=lib",
+                    "-", "-o", scoped], input=weak, text=True, check=True)
+    mixed = """
+#![forbid(unsafe_code)]
+use scope::unbound;
+enum Lifted {}
+fn main() {
+    let mut a = unbound::<Lifted>();
+    let mut b = unbound::<Lifted>();
+    let x = a.entry().arg();
+    let y = b.entry().arg();
+    let first = a.entry().int_add(x, x);
+    let own = b.entry().int_add(y, y);
+    let mixed = b.entry().int_add(own, first);
+    assert_eq!(a.finish(first).evaluate(7), 14);
+    assert_eq!(b.finish(mixed).evaluate(3), 12);
+    println!("COUNTEREXAMPLE freely chosen lifetimes silently reused the other slot");
+}
+"""
+    sp.run(basic + ["-Dwarnings", "--crate-name", "mixed", "--extern", f"scope={scoped}",
+                    "-", "-o", binary], input=mixed, text=True, check=True)
+    sp.run([binary], check=True)
+
+    # Production integration boundary. A non-static identity cannot just
+    # be substituted for the current ModuleBrand parameter.
+    reject("borrowed_module_brand", """
+pub struct Active<'id>(std::marker::PhantomData<fn(&'id ()) -> &'id ()>);
+impl<'id> llvmkit_ir::ModuleBrand for Active<'id> {}
+""", "E0478", work, lib)

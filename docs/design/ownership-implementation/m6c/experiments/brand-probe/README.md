@@ -6,6 +6,8 @@ output after the last writer has gone away. The width alone cannot.
 The [caller](main.rs) links the current llvmkit library and tests the
 difference at an ordinary Rust map insertion.
 
+For the single-input workflow, see [one identity for the whole build](#one-identity-for-the-whole-build).
+
 ```text
                   emit             after both writers end
 source module  →  i64 result  →    source ID  ──✗    map of output IDs
@@ -152,10 +154,115 @@ Run [the commands below](#reproduce) against production sources at
   owners with that exact storage type and auditing the lowest-level
   slot operations remain open. The comparison never constructs them.
 
+## One identity for the whole build
+
+**New trial for review.** Give the construction a fresh identity. Let
+successive block writers use it. Keep the application role, such as
+`Lifted` or `Final`, in the finished module and any exported IDs.
+
+```text
+                  lift an input
+       ┌─────────────────────────────────────┐
+       │ borrow block → x = add(arg, arg)   │
+       │ release it   → keep x in a map     │
+       │ borrow again → y = add(x, x)       │
+       │ scoped visit → z = add(x, y)       │
+       └───────────────┬─────────────────────┘
+                       ↓
+             owned module + saved ID
+                       ↓
+              analyze → build Final
+```
+
+[Mergen restores state across block visits](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/LiftDriver.hpp#L7-L24).
+[bin_lift takes a temporary mutable builder](https://github.com/r3bb1t/bin_lift/blob/63be22cbf5a6e2227308f5351af5df85f5d85167/crates/lift-core/src/session.rs#L69-L100).
+For this pattern the application can keep its own map of typed
+results through the whole construction. The temporary writer borrow
+ends after each visit. A new path still needs its own availability
+proof. The [model](scope.rs) deliberately covers just one append-only
+block with an i64 parameter.
+
+### Entry choices
+
+The [client](visits.rs) calls a named Rust function at the outer
+boundary. Its body owns the module builder and passes ordinary mutable
+references to helpers. The closure form lends the same block interface.
+
+```rust
+fn lift() -> Job<Lifted> {
+    ModuleBuilder::scope(emit)
+}
+
+let a = lift();
+let b = lift(); // a remains alive
+```
+
+The callback must accept a builder for any fresh lifetime. The builder
+and its integers carry that lifetime invariantly. The library lends
+each construction a distinct identity without a registry, a thread
+claim or a caller macro. The function item still crosses a callback
+boundary. The standard-library-only run exercises this route.
+
+For a caller that wants to write statements directly at the outermost
+level, the other run uses [generativity](https://docs.rs/generativity/1.2.1/).
+
+```rust
+make_guard!(key);
+let mut m = ModuleBuilder::<Lifted>::new(key.into());
+let x = m.entry().arg();
+let y = twice(&mut m.entry(), x);
+let done = m.finish(y);
+```
+
+The guard is consumed once for the construction. This option inherits
+the dependency's internal unsafe code and reliance on drop timing.
+Neither route needs a new identity for each arithmetic operation.
+The [registered option](#unique-by-default-and-reusable-by-choice)
+can avoid both the outer callback and the guard, at the price of
+refusing an overlapping claim.
+
+### What the compiler established
+
+Run [the commands below](#reproduce) with the production crate at
+`6f63bf56`. The [driver](check.py) compiles the library and client
+separately, then changes individual uses in memory.
+
+| Attempt | Outcome |
+| --- | --- |
+| Reuse an integer from the earlier loan of this block | Accepted through ordinary and scoped calls |
+| Insert the other construction's integer into the local map, add it, save it or finish with it | Rejected even when both roles are `Lifted` |
+| Push a foreign typed pair directly into the active storage | Rejected |
+| Reconstruct an integer from its raw slot inside the ordinary builder | Rejected by the storage module's privacy boundary |
+| Keep a local integer as `'static` | Rejected |
+| Return an owned module and an explicitly saved ID | Accepted. A different role fails to type-check. A different instance of the same role returns `None` on lookup |
+
+**Counterexample.** Replace the fresh key with a constructor that lets
+the caller choose an invariant lifetime. Rust can then identify the
+lifetimes of independent builders. A computes 7 + 7 in slot 1 and B
+computes 3 + 3 in its own slot 1. B accepts A's result as an operand
+and silently reads B's slot twice, yielding 12. The correct outcome
+is rejection before emission. This is a deliberately weakened model.
+
+**Limits.** The active model stores typed pairs and the arithmetic
+path performs no owner comparison. A helper inserted inside the
+storage module can still rebuild an integer from a raw slot. Finishing
+converts the pairs to indices. The trial uses `Rc` identity for exported
+IDs, so they lack the production ID's `Copy` property. It models neither
+general control flow nor editing, erasure or verification. Collapsing
+return and completion into `finish` is local to this experiment.
+
+The current [`ModuleBrand`](../../../../../../crates/llvmkit-ir/src/module.rs#L2260)
+requires `'static`. The driver confirms E0478 for a borrowed brand.
+An active identity would need to coexist with the durable role or the
+representation would have to change. Keep the proof required by
+[field lowering](../../../../../../crates/llvmkit-ir/src/struct_schema.rs#L684-L694)
+until a replacement proves the same fact. D13 remains open inside
+storage.
+
 ## Reproduce
 
 From the repository root with the production sources at
-[b268703f](https://github.com/r3bb1t/llvmkit/commit/b268703f)
+[6f63bf56](https://github.com/r3bb1t/llvmkit/commit/6f63bf56)
 and this experiment present, run the following. The stable toolchain
 in the recorded run was Rust 1.101.0. The Python driver uses Cargo's
 locked workspace and the sibling guard experiment's locked dependency.
@@ -168,7 +275,7 @@ set -e
 p=docs/design/ownership-implementation/m6c/experiments/brand-probe
 for v in 1.96.0 stable
 do
-    rustfmt +"$v" --edition=2024 --check "$p/main.rs" "$p/modes.rs" "$p/jobs.rs" "$p/typed.rs"
+    rustfmt +"$v" --edition=2024 --check "$p/"*.rs
     python3 "$p/check.py" "$v"
 done
 cargo +1.96.0 test --locked -p llvmkit-ir \

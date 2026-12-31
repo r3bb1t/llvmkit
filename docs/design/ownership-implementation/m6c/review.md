@@ -46,6 +46,24 @@ revision](doctrine-drafts.md#proposed-scope-of-d10) is still a draft.
 
 ### 2. Can Rust reject values from another module without a caller macro?
 
+**For one input, try a single scope around the build.** The
+[new experiment](experiments/brand-probe/README.md#one-identity-for-the-whole-build)
+accepts a named function. Its ordinary block writers can come and go.
+
+```rust
+fn lift() -> Job<Lifted> {
+    ModuleBuilder::scope(emit)
+}
+```
+
+In `emit`, an application map can keep integers between visits. Rust
+rejects an integer from another active build of the same role. A
+completed job can coexist with the next one. Looking up an exported
+ID still checks its instance. For direct construction outside a
+callback the trial needs a caller guard created by a macro.
+
+#### Other ways to enter
+
 **Yes in the [isolated model](experiments/context-probe/README.md).**
 An add in B cannot use an argument from A, even if both are `i64`.
 Ordinary and scoped builders can share the same arithmetic helper.
@@ -91,7 +109,7 @@ a source ID into a map of output IDs after both writers end. With
 only the shared `DynBrand` the insertion succeeds. The destination
 module rejects the ID later, during lookup.
 
-**[Option C](experiments/brand-probe/README.md#unique-by-default-and-reusable-by-choice) is my recommendation for review.**
+**[Option C](experiments/brand-probe/README.md#unique-by-default-and-reusable-by-choice) remains an alternative for direct construction.**
 Keep a unique live `Module<Source>` by default. Allow several
 `Module<Reusable<Source>>` jobs explicitly. A second registered
 `Source` fails while the first is alive, even on the same thread.
