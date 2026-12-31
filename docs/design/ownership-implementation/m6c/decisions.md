@@ -14,6 +14,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Operand availability](#operand-availability) | Keep a block and its proven operands together across visits. Keep application state downstream. Reject the initial representation as a complete D13 solution. |
 | [Repeated destinations](#repeated-destinations) | Supply one exact value per source, destination and PHI. Keep every edge and every corresponding use. Admit a branch as a whole. |
 | [Function configuration](#function-configuration) | Destructure the signature's typed parameter views through ordinary mutable access or a scoped closure. Keep function body construction separate. |
+| [Direct typed calls](#direct-typed-calls) | Use the known callee's calling convention and ABI attributes for arguments and returns. Other call options cannot reset them. |
 | [Starting a function body](#starting-a-function-body) | The first attached block starts a definition. Before that, a callable declaration is enough where LLVM permits one. |
 | [Function completion](#function-completion) | Check outstanding work through a shared borrow. On success consume the writer. On refusal return it unchanged. |
 | [Availability while adding paths](#availability-while-adding-paths) | Prove a value reaches its actual use through future appends. A current dominator tree alone is insufficient. |
@@ -50,6 +51,15 @@ new IR. Preserve LLVM semantics when parsing. Document any deliberate
 builder difference and how to request the upstream behavior. The
 [calling convention example](../../../type-safety-vs-llvm.md#deliberate-divergences-from-upstream-defaults)
 illustrates that distinction.
+
+**Tracking upstream.** Follow LLVM as it evolves. Record the exact
+upstream revision for each compatibility comparison so earlier results
+remain reproducible. The [current source baseline](../../../../README.md#status)
+is LLVM 22.1.4. A comparison with a newer revision does not change it.
+On an upgrade, review the language reference, relevant source and
+fixtures together. Retest any stronger builder guarantees against the
+new rules. The [direct call comparison](experiments/function-config/README.md#following-upstream)
+shows why the revision matters.
 
 ## Operand availability
 
@@ -288,9 +298,37 @@ independent numeric positions and attributes still permits a wrong
 attachment inside the library. Review the [internal contract](#internal-acceptance-test)
 and [publication steps](#consequence-for-rust-results) before adopting
 a representation. The experiment leaves production behavior unchanged.
-The [direct call comparison](experiments/function-config/README.md#direct-calls)
-raises a separate question about which settings should travel with a
-typed callee.
+
+## Direct typed calls
+
+**Working decision.** When constructing a direct call to a known typed
+function, use its agreed signature, calling convention and ABI attributes
+on the return and fixed parameters. Apply this to ordinary and scoped
+builders, including calls made before the body is started. Naming a
+result or supplying other options cannot change the call contract.
+Keep conflicting overrides out of the typed interface. Preserve the
+contract across loans and use the exact callee when resolving a saved ID.
+If an edit invalidates that evidence, establish the new contract before
+relying on it again.
+
+For example, both call styles in the [current reproducer](experiments/function-config/README.md#direct-calls)
+should produce this agreement in the proposed design.
+
+```llvm
+declare fastcc i32 @lookup(i8 zeroext)
+
+; Inside a caller with an i8 argument %x
+%result = call fastcc i32 @lookup(i8 zeroext %x)
+```
+
+Keep independent optimization promises such as `noalias` separate.
+Duplicating every attribute would conflate two different roles. Exact
+ABI agreement is a deliberate construction guarantee even on targets
+where different spellings might lower compatibly. Preserve the original
+call on import and apply the relevant LLVM rules when validating it.
+The [upstream comparison](experiments/function-config/README.md#following-upstream)
+records the distinction. An unknown indirect target still needs its own
+contract.
 
 ## Starting a function body
 

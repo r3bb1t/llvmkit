@@ -158,12 +158,35 @@ LLVM permits differences in optimization attributes such
 as `noalias`. Some classifications depend on context, including
 [`noundef` under MemorySanitizer](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L1635-L1642).
 
-**Open for discussion.** Should direct typed calls always use the known
-callee's convention and required ABI attributes, even when the caller
-supplies other options? A [Mergen call](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/Semantics_Helpers.ipp#L154-L170)
+The [working decision](../../decisions.md#direct-typed-calls) keeps the
+known callee's calling convention and ABI attributes in both forms.
+A [Mergen call](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/Semantics_Helpers.ipp#L154-L170)
 uses a known callee and its arguments. [Rust's LLVM backend](https://doc.rust-lang.org/beta/nightly-rustc/src/rustc_codegen_llvm/abi.rs.html)
 applies ABI information at both functions and call sites. Indirect
-calls, imported IR and unknown external contracts need separate review.
+calls and unknown external contracts need separate review.
+
+### Following upstream
+
+The [22.1.4 language reference](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L1285-L1300)
+says to specify ABI attributes on both sides. At upstream revision
+[`c9e613aa`](https://github.com/llvm/llvm-project/blob/c9e613aa3ece75dfbcb6d39dda0dabc653111dc0/llvm/docs/LangRef.md#L1318-L1347),
+LLVM recommends matching them and explains that a mismatch can be
+well-defined if the lowered ABI is compatible on the target. The
+[calling convention must still match](https://github.com/llvm/llvm-project/blob/c9e613aa3ece75dfbcb6d39dda0dabc653111dc0/llvm/docs/LangRef.md#L312-L317).
+The choice for new direct typed calls avoids depending on target-specific
+exceptions. A verifier accepting a call does not confirm its runtime ABI.
+
+The newer [attribute definitions](https://github.com/llvm/llvm-project/blob/c9e613aa3ece75dfbcb6d39dda0dabc653111dc0/llvm/include/llvm/IR/Attributes.td#L416-L417)
+mark `zeroext` with `ABIAttr`. LLVM exposes this property through
+[`Attribute::isABIAttr`](https://github.com/llvm/llvm-project/blob/c9e613aa3ece75dfbcb6d39dda0dabc653111dc0/llvm/lib/IR/Attributes.cpp#L835-L837).
+Investigate using this classification when updating the pure Rust tables.
+Keep context-dependent rules, including
+[`noundef` under MemorySanitizer](https://github.com/llvm/llvm-project/blob/c9e613aa3ece75dfbcb6d39dda0dabc653111dc0/llvm/docs/LangRef.md#L1745-L1748),
+explicit. The current [ten-kind list](../../../../../../crates/llvmkit-ir/src/attributes.rs#L464-L476)
+serves a [musttail comparison](../../../../../../crates/llvmkit-ir/src/verifier.rs#L4633-L4643)
+and omits `zeroext`. It cannot supply the entire direct call contract.
+This is a source comparison. The executable checks below used the two
+released LLVM builds recorded above.
 
 ## Reproduce
 
