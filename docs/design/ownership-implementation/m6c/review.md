@@ -233,9 +233,11 @@ that particular definition still exists.
 
 ## Engineering questions still open
 
-* [D13](decisions.md#internal-acceptance-test) still needs a representation
-  for queued blocks that prevents mismatched stored operands inside
-  the library. Neither prototype qualifies for adoption yet.
+* [D13](decisions.md#internal-acceptance-test) now has a
+  [queue experiment](experiments/queued-pair/README.md) that rejects
+  exchanging stored operands inside the queue itself. The graph adapter
+  can still overwrite a raw ID in a deliberately altered build. The
+  representation remains under review.
 * Combine owner, position and exact-type evidence in one realistic
   experiment. Recheck ordinary helpers, scoped loans, live observations,
   diagnostics, mixed successors and late inputs together.

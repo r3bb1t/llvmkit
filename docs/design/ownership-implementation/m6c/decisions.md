@@ -71,6 +71,15 @@ Do not declare either experiment sufficient for production or expose a
 mandatory suspension protocol. The choice of storage representation and
 the names of public conveniences remain open.
 
+The [queued pair trial](experiments/queued-pair/README.md) keeps the
+site in the types of the stored block and its value. Rust rejects
+exchanging those fields even inside the queue. An ordinary writer and
+a scoped call can share one helper. Exposing the common storage lifetime
+makes the swap compile. Keep the distinction between stored sites and
+live writer visits. The graph adapter still has access to a writable
+raw ID. A deliberate substitution there compiles and fails the trace
+audit. Keep this as a negative control for the next representation.
+
 ## Repeated destinations
 
 A switch may send several cases, including its default, to the same
@@ -239,9 +248,10 @@ block if all possible new paths still execute the definition. This is
 a sufficient test for ordinary definitions under the stated assumptions.
 It is a candidate algorithm, with no commitment to scanning on each use.
 
-If a proof is missing, keep the obligation in the draft, let the caller
-supply an explicit block parameter, or wait until the relevant edges are
-closed. Never register a speculative operand as established. A check
+If a proof is missing, let the caller supply an explicit block parameter
+or wait until the relevant edges are closed. Missing inputs to a declared
+parameter remain obligations of the draft. Never register a speculative
+operand as established. A check
 valid only in the current graph can support observation under a shared
 loan. Even a currently unreachable block can acquire predecessors. Do
 not generalize the [current dominance query](../../../../crates/llvmkit-ir/src/dominators.rs#L446)
