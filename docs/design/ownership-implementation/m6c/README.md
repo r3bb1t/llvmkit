@@ -67,10 +67,11 @@ its predecessor list is open.
 tests replacement and admission together. The public spelling remains
 open. A callable identity must preserve its
 agreed signature across loans. It cannot grant a second definition.
-Module completion must distinguish an intentional external declaration
-from an abandoned definition. The existing
-[completion rules](#finishing-a-function) cover obligations within a
-function. The proposed module contract needs a separate demonstration.
+The [first attached block](decisions.md#starting-a-function-body)
+starts a definition. Before then, LLVM's declaration rules apply at
+module completion. Once a body begins, dropping its builder leaves
+the [completion rules](#finishing-a-function) in force. The proposed
+module contract needs a separate demonstration.
 
 ### One helper, ordinary and scoped calls
 

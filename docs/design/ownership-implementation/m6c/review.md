@@ -265,8 +265,10 @@ overstate alignment in the packed field example.
   Check imported type relationships, nested schemas, plain pointers,
   loops, pending switches and edge-defined results. Review the split
   diagnostic and measure the cost of the combined design.
-* Prove whole-module completion for declarations, abandoned definitions
-  and editing. Audit all publication paths and separate edit-target
+* Demonstrate the [first-block rule](decisions.md#starting-a-function-body)
+  across a whole module. Cover a legal declaration, a bodyless internal
+  function, a forgotten first block and a call that precedes the callee's
+  body. Include editing. Audit all publication paths and separate edit-target
   freshness from analysis invalidation. Retain M5 recovery in the interim.
 
 The design remains open. Production implementation, public doctrine

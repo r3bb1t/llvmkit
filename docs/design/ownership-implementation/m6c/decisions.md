@@ -13,6 +13,7 @@ describe possible interfaces. The production library has not adopted them.
 | [LLVM compatibility](#llvm-compatibility) | Reimplement LLVM behavior in pure Rust. Keep LLVM IR interoperable and design the API for Rust callers. |
 | [Operand availability](#operand-availability) | Keep a block and its proven operands together across visits. Keep application state downstream. Reject the initial representation as a complete D13 solution. |
 | [Repeated destinations](#repeated-destinations) | Supply one exact value per source, destination and PHI. Keep every edge and every corresponding use. Admit a branch as a whole. |
+| [Starting a function body](#starting-a-function-body) | The first attached block starts a definition. Before that, a callable declaration is enough where LLVM permits one. |
 | [Function completion](#function-completion) | Check outstanding work through a shared borrow. On success consume the writer. On refusal return it unchanged. |
 | [Availability while adding paths](#availability-while-adding-paths) | Prove a value reaches its actual use through future appends. A current dominator tree alone is insufficient. |
 | [Module admission](#module-admission) | Expose ordinary modules only after verification. Keep construction, diagnostic input and arbitrary editing distinct. |
@@ -241,6 +242,41 @@ equivalent named-block cases, parsing succeeded for each variant. Verification
 rejected the conflicting pair, accepted the repeated value and rejected
 the single occurrence. The source reference is LLVM 22.1.4. This tests LLVM
 semantics only. It does not demonstrate atomic publication in llvmkit.
+
+## Starting a function body
+
+**Working decision.** Use one function creation operation. Attaching
+the first basic block starts the definition. Ordinary and scoped builders
+follow the same rule. Neither creating a typed function nor calling it
+requires the caller to promise a body in advance.
+
+```text
+add function ──► declaration ──► first block attached ──► function.finish()
+                 callable       body in progress         completed body
+                      └──────── same typed function ID ─────────┘
+```
+
+For a new function with zero blocks, apply LLVM's
+[declaration linkage rule](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L310-L311)
+at [module completion](#module-admission). Only `external` and
+`extern_weak` permit a declaration. An `internal` function may wait in
+the draft while other functions call it, but it needs a body before the
+module can finish. Other LLVM rules still apply. In particular, legal
+linkage alone cannot establish that the module is valid.
+
+After the first block attaches, [function completion](#function-completion)
+applies even if the caller drops or forgets the builder. An empty first
+block is already part of a body. Never treat an abandoned body as a
+declaration or invent a terminator. Keep the callable signature stable
+through this transition. A copy of the ID grants no second writer.
+
+[LLVM distinguishes a declaration from a materializable body](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Globals.cpp#L328-L336).
+The zero-block rule here describes fresh construction. It makes no
+assumption about a lazy reader. [Mergen calls a declared symbol](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/Semantics_Helpers.ipp#L154-L170)
+and [LLVM's tutorial reuses a declaration when defining the function](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/examples/Kaleidoscope/Chapter3/toy.cpp#L484-L495).
+The [current typed call test](../../../../crates/llvmkit-ir/tests/typed_call_projection.rs#L52-L74)
+also creates the callee before its body. The whole-module completion
+contract still needs a demonstration.
 
 ## Function completion
 
