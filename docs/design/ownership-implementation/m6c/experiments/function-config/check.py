@@ -111,6 +111,7 @@ def main():
     src = (here / "shape.rs").read_text()
     with tempfile.TemporaryDirectory() as tmp:
         run(cmd, tmp, "current", (here / "current.rs").read_text(), out)
+        run(cmd, tmp, "direct_call", (here / "direct_call.rs").read_text(), out)
         run(cmd, tmp, "shape", src, out)
         wrong = change(src, "param_attribute(0, Flag::NO_ALIAS)",
                        "param_attribute(1, Flag::NO_ALIAS)")

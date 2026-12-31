@@ -2,7 +2,8 @@
 
 **Experiment on [148b929c](https://github.com/r3bb1t/llvmkit/commit/148b929ce985111d7c6512fdc3302fe679b6702f).**
 The caller and the compiler probes live outside the Cargo workspace packages.
-The configuration syntax is a proposal. Production code is unchanged.
+Typed parameter views are the [working choice](../../decisions.md#function-configuration).
+Production code is unchanged.
 
 ## Give the caller the actual parameters
 
@@ -130,6 +131,40 @@ rejection before publication and recovery from interrupted callbacks.
 [Current custom schema hooks](../../../../../../crates/llvmkit-ir/src/module.rs#L5127-L5135)
 can refuse after a raw declaration exists.
 
+## Direct calls
+
+[A separate caller](direct_call.rs) on
+[d724fc54](https://github.com/r3bb1t/llvmkit/commit/d724fc54459b808d9b5c8388148f804c394d13a2)
+keeps the typed function ID and passes the same argument to the same
+callee twice. It uses `call` first and then `call_with_config` with
+`CallSiteConfig::new("configured")`. LLVMKit prints the following lines.
+
+```llvm
+declare fastcc i32 @lookup(i8 zeroext %0)
+
+; Inside caller
+%plain = call fastcc i32 @lookup(i8 %0)
+%configured = call i32 @lookup(i8 %0)
+```
+
+The [plain call](../../../../../../crates/llvmkit-ir/src/ir_builder.rs#L7241-L7268)
+preserves the calling convention. The [explicit config](../../../../../../crates/llvmkit-ir/src/ir_builder.rs#L769-L783)
+starts at the C convention with an empty attribute list, as
+[documented](../../../../../type-safety-vs-llvm.md#deliberate-divergences-from-upstream-defaults).
+Both omit `zeroext`. LLVMKit and both reference verifiers accept this
+module. Do not execute it. The [calling convention must agree](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L318-L322)
+and [ABI attributes must be specified on both sides](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L1285-L1300).
+LLVM permits differences in optimization attributes such
+as `noalias`. Some classifications depend on context, including
+[`noundef` under MemorySanitizer](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#L1635-L1642).
+
+**Open for discussion.** Should direct typed calls always use the known
+callee's convention and required ABI attributes, even when the caller
+supplies other options? A [Mergen call](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/semantics/Semantics_Helpers.ipp#L154-L170)
+uses a known callee and its arguments. [Rust's LLVM backend](https://doc.rust-lang.org/beta/nightly-rustc/src/rustc_codegen_llvm/abi.rs.html)
+applies ABI information at both functions and call sites. Indirect
+calls, imported IR and unknown external contracts need separate review.
+
 ## Reproduce
 
 From the repository root with a Rust 1.101.0 toolchain and the locked
@@ -148,5 +183,5 @@ done
 The driver runs the Rust checks independently of LLVM. The comparison
 above used the printed modules with `LLVMParseIRInContext` and
 `LLVMVerifyModule` from the two Rust toolchains as external references.
-The assembler loop is a local alternative. Expect `pointer`, `missing`
-and `lookup` to pass and the other six files to be rejected.
+The assembler loop is a local alternative. Expect `pointer`, `missing`,
+`lookup` and `direct_call` to pass and the other six files to be rejected.
