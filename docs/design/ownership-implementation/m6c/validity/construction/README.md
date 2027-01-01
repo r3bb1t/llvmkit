@@ -25,7 +25,7 @@ controls beside the successful experiments.
 
 - [x] Narrow D17 to builder output. Keep exact saved identities through
   edits. Erasure retires an ID. Replacement of uses never silently redirects it.
-- [ ] Compare borrowing, moving the owner and scoped construction. Exercise
+- [x] Compare borrowing, moving the owner and scoped construction. Exercise
   ordinary sum, consumption, early return, forgotten handles and panic.
 - [ ] Try multiple live blocks, late edges, PHI completeness, loops,
   persistent definitions, declarations and mutual calls. Probe which
@@ -47,3 +47,9 @@ At the baseline run `python3 check.py`, `python3 graph.py`,
 and `python3 roots.py`. Append `stable` for the second compiler.
 For later checkpoints use the commands linked below. Each push uses
 the current branch and is checked against the remote head.
+
+## Ordinary completion
+
+[Sum and the borrowed-parent counterexample](sum.md) compare a final
+statement with a returned module. Run `python3 trial.py sum` and
+`python3 trial.py sum stable` here. Next test runtime-sized construction.

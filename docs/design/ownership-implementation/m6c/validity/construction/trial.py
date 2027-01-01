@@ -1,0 +1,54 @@
+"""Standalone research driver. Use Rust 1.96.0 or stable with locked dependencies."""
+import json
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+name = sys.argv.pop(1)
+from check import TOOLCHAIN, compiler, link
+
+
+def guard():
+    manifest = HERE.parents[1] / "experiments/d13-probe/Cargo.toml"
+    docs = sp.check_output(["cargo", TOOLCHAIN, "build", "--quiet", "--locked", "--lib",
+                            "-p", "graph", "--manifest-path", manifest, "--message-format=json"],
+                           text=True)
+    path, = [p for row in map(json.loads, docs.splitlines())
+             if row.get("target", {}).get("name") == "generativity"
+             for p in row.get("filenames", []) if p.endswith(".rlib")]
+    return ["--extern", "generativity=" + path]
+
+
+def check(source, flags, controls, reader=True):
+    with tempfile.TemporaryDirectory() as output:
+        exe = Path(output) / "run"
+        for tag, diagnostic in controls.items():
+            cmd = compiler(HERE / source, exe, *flags, "--cfg", tag, "--emit=metadata")
+            result = sp.run(cmd, capture_output=True, text=True)
+            assert result.returncode and diagnostic in result.stderr, (tag, result.stderr[:1200])
+            print(tag, diagnostic)
+        sp.run(compiler(HERE / source, exe, *flags), check=True)
+        result = sp.run([exe], check=True, text=True, stdout=sp.PIPE, stderr=sp.PIPE if source=="borrow.rs" else None).stdout
+        if reader:
+            assert result.startswith("; case ")
+            if name == "sum":
+                assert result.count("  %v0 = add i64 %x, %y") == 4
+                assert result.count("ret i64 %v0") == 4
+                assert result.count(" = add ") == 4
+            sp.run(compiler("read.rs", exe, *link("llvmkit-asmparser")), check=True)
+            sp.run([exe], input=result, text=True, check=True)
+        else:
+            print(result.strip())
+
+
+sp.run(["rustc", TOOLCHAIN, "-V"], check=True)
+if name == "sum":
+    check("borrow.rs", [], {}, reader=False)
+    check("sum.rs", guard(), dict(after="E0382", twice="E0382", width="E0308", foreign="E0716",
+                                 previous="E0308", premature="E0599", escape="lifetime"))
+else:
+    raise SystemExit("Unknown trial")
