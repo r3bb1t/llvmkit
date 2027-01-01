@@ -70,3 +70,10 @@ runner exercises persistence, mismatch, foreign relations and escape.
 Run `python3 editor.py` here. The [application](lab/examples/application.rs)
 executes shared helpers with native arithmetic and an IR builder.
 The deliberate caught application panic in the driver is expected.
+
+## Internal evidence
+
+[Private typed issuer](internal.md) tests the same load, arithmetic and
+store sequence with instruction records and compiler failures inside
+the operation layer. The runner includes a caught application failure
+between complete instructions in this example.

@@ -1,0 +1,8 @@
+{
+    "internal_role":["E0308","Address"],
+    "internal_result":["E0308","Word"],
+    "internal_void":["E0308","Word"],
+    "internal_raw":["E0616","private"],
+    "internal_forgery":["E0423","private"],
+    "internal_cross":["E0716","second"]
+}
