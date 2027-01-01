@@ -35,3 +35,10 @@ equivalent. No production tests or test registry entries are added.
   twice (argc + 42), executed by LLVM. See Rust 1.96.0
   [OnceCell::set](https://github.com/rust-lang/rust/blob/1.96.0/library/core/src/cell/once.rs#L92)
   and [Box::write](https://doc.rust-lang.org/1.96.0/std/boxed/struct.Box.html#method.write).
+
+* PF-1 and PF-2. [LLVM 22.1.4 VectorUtils.cpp lines 1147–1164](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/Analysis/VectorUtils.cpp#L1147)
+  specifies the two lane loops. `capacity.rs`, `capacity.py` and
+  `shape.rs` are Rust-only layout, checked lane and differential
+  controls. C++ SmallVector has no identical Rust layout contract.
+  See [Vec::with_capacity](https://doc.rust-lang.org/1.96.0/std/vec/struct.Vec.html#method.with_capacity)
+  and [Layout::array](https://doc.rust-lang.org/1.96.0/std/alloc/struct.Layout.html#method.array).

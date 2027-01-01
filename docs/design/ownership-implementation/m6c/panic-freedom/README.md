@@ -55,3 +55,9 @@ assertions enabled. `debug` and `release` can also be selected individually.
 Run `python3 trial.py` in the same environment. See the [design,
 measurements and limitations](design.md). The real library and this
 experiment are different artifacts. The latter is a feasibility test.
+
+## Open production findings
+
+Run `python3 capacity.py` for [PF-1 and PF-2](capacity.md).
+Both mask helpers panic on safe inputs before allocation. The independent
+alternative checks only the lane and materialization boundaries.
