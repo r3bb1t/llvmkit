@@ -343,6 +343,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "llvmkit-clangd"
+version = "0.0.4"
+dependencies = [
+ "llvmkit-support",
+ "thiserror",
+ "trybuild",
+]
+
+[[package]]
 name = "llvmkit-ir"
 version = "0.0.4"
 dependencies = [

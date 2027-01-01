@@ -1,0 +1,11 @@
+error[E0597]: `source` does not live long enough
+ --> src/tests/compile_fail/borrow_outlives_input.rs:6:13
+  |
+4 |     let stream = {
+  |         ------ borrow later stored here
+5 |         let source = String::from("int main();");
+  |             ------ binding `source` declared here
+6 |         lex(&source, &LanguageOptions::default()).unwrap()
+  |             ^^^^^^^ borrowed value does not live long enough
+7 |     };
+  |     - `source` dropped here while still borrowed

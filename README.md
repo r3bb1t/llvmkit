@@ -11,9 +11,13 @@ is still ahead. The build and runtime are independent of `libLLVM`.
 
 ## Status
 
-The source tree targets LLVM 22.1.4 (`llvmorg-22.1.4`). This guide describes the
+The LLVM IR crates target LLVM 22.1.4 (`llvmorg-22.1.4`). This guide describes the
 unreleased workspace API. For published versions and milestones, see the
 [release roadmap](ROADMAP.md).
+
+- **C-family lexing.** [`llvmkit-clangd`](llvmkit-clangd/README.md) is a
+  standalone lexer based on clangd 23.1.8. Start with its guide for dependency
+  setup, raw and cooked token streams, source spans, and reader/writer examples.
 
 - **Textual IR.** Parse compiler-produced `.ll`, construct typed IR, verify
   it, and print it with `Display`. Coverage and known differences are tracked
@@ -136,6 +140,7 @@ textual pipelines, and the underlying trait API.
 | `llvmkit` | Umbrella with `ir`, `asmparser`, `transforms`, and `support` modules |
 | `llvmkit-ir` | IR, builder, printer, verifier, analysis and pass infrastructure |
 | `llvmkit-asmparser` | LLVM assembly lexer and parser |
+| [`llvmkit-clangd`](llvmkit-clangd/README.md) | C-family lexer with raw and cooked token streams |
 | `llvmkit-transforms` | Optimization passes and textual pipeline construction |
 | `llvmkit-support` | Source locations and related utilities |
 | `llvmkit-macros` | `Branded` and `IrStruct` derives |

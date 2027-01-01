@@ -8,6 +8,7 @@ alongside dated evidence, and the design records preserve earlier decisions.
 
 | Document | What it is |
 |---|---|
+| [Clangd lexer guide](../llvmkit-clangd/README.md) | Add the standalone C-family lexer, choose a dialect and token stage, inspect spans, and read or write token streams. |
 | [Pass and analysis guide](pass-authoring.md) | Typed handler inputs, edit phases, memory queries, and textual pipelines. |
 | [Type Safety: llvmkit vs. LLVM C++](type-safety-vs-llvm.md) | The main technical reference. Maps LLVM C++ failure modes to the llvmkit type that forecloses each one, with worked "bad program" samples, the Doctrine IDs (D1–D11), and — importantly — where a guarantee is a *compile* error versus a `verify()` check. |
 | [`IrStruct` derive macro](ir-struct-derive.md) | User guide for `#[derive(IrStruct)]`: generated wrappers, `StructFields<S>`, the helper attributes, and the struct shapes it rejects. |

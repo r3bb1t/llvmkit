@@ -1,0 +1,27 @@
+[package]
+name                   = "llvmkit-clangd"
+description            = "Pure Rust port of clangd's C-family token streams."
+readme                 = "README.md"
+authors.workspace      = true
+edition.workspace      = true
+version.workspace      = true
+license.workspace      = true
+repository.workspace   = true
+homepage.workspace     = true
+rust-version.workspace = true
+keywords.workspace     = true
+categories.workspace   = true
+
+[lints]
+workspace = true
+
+[dependencies]
+llvmkit-support.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+trybuild = "1"
+
+[[test]]
+name = "consumer"
+path = "src/tests/consumer.rs"

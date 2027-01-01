@@ -1,0 +1,11 @@
+error[E0597]: `stream` does not live long enough
+ --> src/tests/compile_fail/view_outlives_stream.rs:6:9
+  |
+4 |     let view = {
+  |         ---- borrow later stored here
+5 |         let stream = lex_owned(String::from("int main();"), &LanguageOptions::default()).unwrap();
+  |             ------ binding `stream` declared here
+6 |         stream.front()
+  |         ^^^^^^ borrowed value does not live long enough
+7 |     };
+  |     - `stream` dropped here while still borrowed
