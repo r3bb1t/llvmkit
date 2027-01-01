@@ -1,5 +1,9 @@
 # Consumer API investigation
 
+Start with the [recommendations and future reference](REVIEW.md).
+The [burden inventory](inventory.md) links current limitations to the
+consolidated baseline. [Refusal audit](fallibility.md) gives the counterexamples.
+
 Independent research on [3f43565b](https://github.com/r3bb1t/llvmkit/tree/3f43565b).
 The [consolidated specification](../architecture.md) remains in force.
 Only this isolated study changes. No production or M7 work.
