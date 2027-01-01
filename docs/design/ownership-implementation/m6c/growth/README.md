@@ -114,3 +114,65 @@ snapshot must consult the owner before changing the graph. Append-only
 issuers can transfer a unique capability instead of repeatedly scanning
 the CFG. General edits remain outside that guarantee. Keep this finding
 separate from the pre-existing [production defects](../erasure/issuer.md#two-open-production-defects).
+
+## One incremental program
+
+[Downstream caller](../erasure/examples/billing.rs) ·
+[Restricted adapter](../erasure/examples/billing/engine.rs) ·
+[Typed folder](../erasure/examples/billing/laws.rs) · [Execution driver](replay.py).
+These files are part of the existing external research crate. They use
+the actual SSA builder, types, declarations, graph, constant folder,
+operands, typed memory, verification and printer. The wrapper has a
+deliberately small grammar. It supplies neither a parallel graph nor a
+new production API.
+
+```text
+entry (42) ───────────────▶ prices ──▶ bill
+   └────────▶ discount ─────┘ open      sealed
+                 (late rate)
+
+bill computes (rate + 1) + 3 × argc + (rate + 1)
+               └── before late edge     └── after sealing prices
+```
+
+The first line uses a pending rate through the already sealed bill block.
+Its writer folds `40 + 2` at entry. The recognized `rate + 0` law is
+valid for any eventual rate. The writer emits the dependent `+ 1`
+immediately. A policy can explicitly substitute either operand under
+its own responsibility. Request-specific private answers prevent a
+policy from passing off its own choice as a library law. This test hook
+is limited to plain i32 addition with an exact right-hand zero. The
+wider [substitution contract](../erasure/fold-coverage.md) still applies.
+
+The application stores the first amount through a nested typed field
+of a four-record allocation indexed by `argc & 3`. It loads that amount,
+extends it and the argument to runtime widths, admits equality, saves the
+pair and continues the loop through independent scoped loans after a move.
+The loop uses the same production operations as the ordinary path. The
+adapter checks the packet's actual origin at each visit. A peer graph
+cannot take the packet. A sibling function's parameter cannot define the
+variable. At the final visit the caller supplies the late edge, obtains
+the settled rate, computes the second line and returns via a consuming
+handle. The distinct-input case checks classified incoming indices and
+predecessors. It also checks the surviving definition's identity.
+
+For the checkpoint adding `billing.rs`, run `python3 replay.py` from here.
+To print the IR run
+`(cd ../erasure && cargo +1.96.0 run --locked --example billing -- library 37 43)`.
+Expected totals are hand-evaluated from the two line items and surcharges.
+The driver checks unoptimized IR, use-list order and actual lli execution
+before and after LLVM 22.1.4 O2. Exit codes stay within one byte.
+
+| Mode | No extra argument | One extra argument | Observation |
+|---|---:|---:|---|
+| Recognized i37, late 43 | 89 | 94 | Live PHI. Both dependent additions remain. |
+| Custom i137, late 43 | 89 | 94 | Same totals under the author's law. |
+| Decline i37, late 43 | 89 | 94 | The identity instruction survives emission. |
+| Recognized i37, late 42 | 89 | 92 | SSA replaces the provisional PHI in registered uses. The first addition now uses literal 42. The second addition folds directly. |
+| Wrong custom rule, late 43 | 47 | 51 | Verified at both stages. Substituting zero for rate changed the answer. |
+
+The equal-price case demonstrates **explicit maintenance** of a real
+computation through registered users. No automatic refolding of the old
+addition is required. The retired placeholder is held privately for a
+liveness assertion. The caller retains the emitted amount and batch, never
+a promise that the placeholder is permanent.

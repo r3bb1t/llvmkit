@@ -46,8 +46,31 @@ def seal():
     execute("stale writer (incorrect)", fork, [(1, 42), (2, 42)])
 
 
+def billing():
+    # Absolute prices 42 and 43, two line charges of price+1, three
+    # surcharges of argc. Hand-evaluated cases, independent of the IR.
+    prices = [(1, 89), (2, 94), (3, 97), (4, 100)]
+    for mode, bits, late, expected in [
+        ("library", 37, 43, prices),
+        ("custom", 137, 43, prices),
+        ("decline", 37, 43, prices),
+        ("library", 37, 42, [(1, 89), (2, 92), (3, 95), (4, 98)]),
+        ("wrong", 37, 43, [(1, 47), (2, 51)]),
+    ]:
+        ir = run("billing", mode, bits, late)
+        assert b"folded_price" not in ir
+        assert (b"%identity = add" in ir) == (mode == "decline")
+        assert (b"%rate = phi i32" in ir) == (b"%second_line = add" in ir) == (late != 42)
+        assert ir.count(f" = add i{bits} ".encode()) == 3
+        assert b"%first_line = add i32" in ir
+        assert b"alloca %Record, i32 4" in ir and b"getelementptr %Line" in ir
+        assert ir.count(b"load i32") == ir.count(b"store i32") == 2
+        execute(f"{mode} i{bits} late={late}", ir, expected)
+
+
 if __name__ == "__main__":
     check_tools()
     for tool in (LLI, ORDER):
         assert b"LLVM version 22.1.4" in sp.check_output([tool, "--version"])
     seal()
+    billing()
