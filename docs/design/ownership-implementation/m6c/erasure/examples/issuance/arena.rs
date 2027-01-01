@@ -1,5 +1,5 @@
 //! One append-only block. Private storage, no general (slot, marker) constructor.
-use super::op::{Data, Definition, Layout, Operation, Shape};
+use super::op::{Bits, Data, Definition, Layout, Operation, Shape};
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -80,7 +80,7 @@ macro_rules! schema {
 }
 
 schema! {
-    Parameter(0), Add(2), Equal(2), Truncate(1), Load(1), Store(2),
+    Parameter(0), Byte(0, bits: u8), Add(2), Equal(2), Truncate(1), Load(1), Store(2),
     Extract(1, field: u32),
 }
 
@@ -193,6 +193,27 @@ impl<'g> Writer<'_, 'g> {
     pub fn resolve<S: Data>(&self, id: Id<S>) -> Result<Local<'g, S>, Error> {
         self.graph.row(id.0)?;
         Ok(Local(id, PhantomData))
+    }
+
+    // A production constant interner would supply this existing entry.
+    pub(super) fn existing_byte(&self, bits: u8) -> Option<Local<'g, Bits<8>>> {
+        let index = self
+            .graph
+            .rows
+            .iter()
+            .position(|r| r.code == Code::Byte([], bits))?;
+        let key = Key {
+            owner: self.graph.owner,
+            index,
+        };
+        Some(Local(Id(key, Bits, PhantomData), PhantomData))
+    }
+
+    pub(super) fn byte_bits(&self, x: Local<'g, Bits<8>>) -> Option<u8> {
+        match self.graph.rows.get(x.0.0.index)?.code {
+            Code::Byte([], bits) => Some(bits),
+            _ => None,
+        }
     }
 
     pub(super) fn insert<O: Operation<'g>>(&mut self, op: O) -> Inserted<'g, O> {

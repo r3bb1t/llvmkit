@@ -44,7 +44,12 @@ def lab():
         ("hover", "let saved = b.store", "saved"),
         ("hover", "let byte = w.resolve", "byte"),
     ])
-    for name in ("main", "arena", "op"):
+    editor.inspect("issuance/fold", [
+        ("hover", "let overflow = w.add_bytes", "overflow"),
+        ("hover", "let reused = w.with_rule", "reused"),
+        ("hover", "let two = w.resolve", "two"),
+    ])
+    for name in ("main", "arena", "op", "fold"):
         path = HERE / f"examples/issuance/{name}.rs"
         doc = dict(uri=path.as_uri())
         result = editor.call("textDocument/diagnostic", dict(textDocument=doc))

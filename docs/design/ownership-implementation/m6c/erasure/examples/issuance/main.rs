@@ -1,6 +1,7 @@
 //! Isolated D13 construction experiment, not a second production graph.
 #![forbid(unsafe_code)]
 mod arena;
+mod fold;
 mod op;
 
 use arena::{Code, Error, Graph, Id, Local, Writer};
@@ -25,6 +26,7 @@ struct State {
 }
 
 fn main() -> Result<(), Error> {
+    fold::trial()?;
     let mut graph = Graph::new()?;
     let (state, sum, source, mask, store, projected, loaded, pointer, reader, stored, projection) =
         graph.visit(|b| {

@@ -192,3 +192,51 @@ Do not extrapolate to names, parent layout, constants with uses, caches or
 edits across owners. Keep the production interruption barrier until the
 whole production write set is covered. Dropping an ordinary caller result
 after the call leaves an immediately published instruction.
+
+## Fourth checkpoint — what authority should a folder have?
+
+[Two working alternatives](examples/issuance/fold.rs). Run issuance.py
+and issuer_lsp.py lab as above. Both leave emission with the writer.
+
+1. **Choose relative to the operation.** The byte hook sees literal facts
+   and returns Emit, Left or Constant(u8). The writer interprets Left
+   against the current add. Constant carries bits and the writer interns
+   them using the exact result shape. Even the callback implementation
+   cannot insert an ID into the answer. A wrong variant still compiles.
+   Use this where the legal answers are naturally small. A comparison
+   needs a mask-shaped answer. A load operand is a pointer and gains no
+   eligibility as a replacement merely by being an operand.
+2. **Bind a result to this invocation.** A generic higher-ranked callback
+   sees the matched pair and returns an opaque invariant answer. The
+   model gives it Left and Decline. The identity-carrying answer cannot be
+   moved between two nested invocations **even for the same pair** in the
+   mutation test. This costs a lifetime in the implementation. It is useful
+   for request-bound capabilities. It adds little for closed decisions
+   without IDs. The issuer that owns the fields can still construct a lie.
+
+An independent runtime candidate is a third, separate **admission**
+experiment. Same local writer proves owner and availability here. A
+discovered i11 fails for an i37 request. The tested i37 candidate passes
+without demonstrating equivalence. An independent source would first need
+owner, liveness and availability too. Never map a mismatch to a decline.
+Keep the normal custom hook free of a folder-specific error type. These
+examples do not implement a general rewrite language or prescribe a public
+variant for every simplification. Emit on decline exactly once.
+
+The constant path tests wrapping 255 + 1 to an existing zero and 1 + 1
+to a newly interned two. Neither creates an add instruction or operand
+uses. The symbolic add inserts once with two uses. A later custom rule
+for that add's result plus zero reuses the existing add's value. Its
+defining instruction exists, but this invocation inserted nothing. The
+first visit accounts for six total rows including constants and the
+argument, and two uses. The second visit resolves the folded two and checks
+runtime cases. The linear byte lookup stands in for the real interner.
+Matching the right constant key is another narrowly trusted operation.
+
+The suite now rejects 30 programs and catches 10 additional compiling
+mutations, including the wrong same-typed fold, wrong modular arithmetic
+and wrong dynamic replacement. Four fault points still recover.
+rust-analyzer sees Outcome<Bits<8>>, Outcome<Runtime> and the typed
+Store origin at the internal boundary. Keep those internals out of
+consumer signatures. The direct projection is the value, with detailed
+outcome available when a consumer actually needs insertion identity.

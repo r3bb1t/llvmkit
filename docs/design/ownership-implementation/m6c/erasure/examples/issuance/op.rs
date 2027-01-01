@@ -137,6 +137,18 @@ pub(super) trait Operation<'g>: closed::Rule {
 
 pub(super) trait Definition<'g>: Operation<'g> {}
 
+struct Byte(u8);
+impl closed::Rule for Byte {}
+impl<'g> Operation<'g> for Byte {
+    type Out = Bits<8>;
+    fn result(&self) -> Self::Out {
+        Bits
+    }
+    fn code(self) -> Code<Operand<'g>> {
+        Code::Byte([], self.0)
+    }
+}
+
 struct Parameter<S>(S);
 impl<S> closed::Rule for Parameter<S> {}
 impl<'g, S: Data> Operation<'g> for Parameter<S> {
@@ -238,8 +250,20 @@ impl<'g, S: Arithmetic> Pair<'g, S> {
 }
 
 impl<'g> Writer<'_, 'g> {
+    pub fn byte(&mut self, bits: u8) -> Local<'g, Bits<8>> {
+        self.existing_byte(bits)
+            .unwrap_or_else(|| self.insert(Byte(bits)).value())
+    }
+
     pub fn parameter<S: Data>(&mut self, shape: S) -> Local<'g, S> {
         self.insert(Parameter(shape)).value()
+    }
+
+    pub(super) fn insert_pair<S: Arithmetic>(
+        &mut self,
+        pair: Pair<'g, S>,
+    ) -> Inserted<'g, Add<'g, S>> {
+        self.insert(Add(pair))
     }
 
     pub fn int_add<S: Static>(

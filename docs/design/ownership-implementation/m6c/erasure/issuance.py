@@ -11,6 +11,14 @@ files = {p.stem: p.read_text() for p in source.glob("*.rs")}
 
 # File, unique expression, substitute, expected error. Preserve one clean control.
 reject = [
+    ("fold", "let reused = w.with_rule(pair, |q| q.left());",
+     "let reused = w.with_rule(pair, |q| { let _ = invoke(pair, |_| q.left()); Answer(None, PhantomData) });", "lifetime"),
+    ("fold", "ByteAction::Left => Path::Reused(x)", "ByteAction::Left => Path::Inserted(x)", "E0308"),
+    ("fold", "let typed = w.external(pair, b)?;", "let typed = w.external(pair, two)?;", "E0308"),
+    ("fold", "ByteAction::Constant(a.wrapping_add(b))", "ByteAction::Constant(u64::from(a))", "E0308"),
+    ("fold", "self.insert_pair(pair)", "self.insert_pair(pair).value()", "E0308"),
+    ("main", "let mut graph = Graph::new()?;",
+     "let _ = fold::Answer::<Bits<8>>(None, std::marker::PhantomData); let mut graph = Graph::new()?;", "E0603"),
     ("op", "op.to, [op.input", "op.input.shape(), [op.input", "E0308"),
     ("op", "Ok(self.insert(Truncate { input, to }).value())", "Ok(input)", "E0308"),
     ("op", "op.0.0.shape().mask()", "op.0.0.shape()", "E0308"),
@@ -42,6 +50,9 @@ reject = [
 
 # Valid Rust that must fail the behavioural assertions. Same access as the real primitive.
 accept = [
+    ("fold", "ByteAction::Left => Path::Reused(x)", "ByteAction::Left => Path::Reused(y)", "selected old instruction result"),
+    ("fold", "a.wrapping_add(b)", "a.wrapping_sub(b)", "wrapping fold"),
+    ("fold", "Ok(Outcome(Path::Reused(x)))", "Ok(Outcome(Path::Reused(pair.current())))", "assertion"),
     ("main", "b.int_add(x, x).value()", "{ let _ = b.int_add(x, x); x }", "wrong same-type result"),
     ("op", "[value.operand(), dest.pointer.operand()]",
      "[dest.pointer.operand(), value.operand()]", "pointer role"),
