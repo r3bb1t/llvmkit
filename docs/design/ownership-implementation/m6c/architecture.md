@@ -1,77 +1,36 @@
-# LLVMKit doctrine and architecture proposal
+# LLVMKit implementation specification for D1–D18
 
-**Decision reference for M6C.** This is a proposed consolidation for review.
-[Published D1–D11](../../../../README.md#type-safety-doctrine) govern production.
-The [drafts](doctrine-drafts.md), decision records and experiments preserve the
-reasoning behind this document. The review starts at `358ef656` and incorporates
-the D13 approval recorded at `eeb43625`. Production changes and M7 remain paused.
+**Authoritative proposal · M6C · awaiting final approval.** Start here for
+the intended architecture. D18 is independently approved and mandatory.
+The design direction is accepted. This handoff grants no permission to
+implement it, change CI or start M7. The production baseline for this
+review is [036b399c](https://github.com/r3bb1t/llvmkit/tree/036b399c)
+on `feature-71/m6-in-progress`. Work in pure safe Rust. No source
+compatibility or migration shim is required for pre-0.1 APIs.
 
-**After review of 31f5d754.** The D7 and D10 directions and the
-D12/D13 rule for future construction are approved for this proposal.
-See the [combined investigation](growth/README.md) for experiments
-following that decision. Published wording and implementation status
-remain separate.
+[Rules](#proposed-doctrine) · [Ownership](#ownership-and-identity)
+· [Publication](#one-immediate-emission-path)
+· [Control flow](#control-flow-declarations-and-completion)
+· [Writing Rust](#future-consumer-experience)
+· [Superseded choices](#decision-audit) · [Counterexamples](#composition-review)
+· [Evidence](#evidence-and-limits) · [Delivery](#before-implementation)
 
-**Approved after f3dce339.** The [SSA identity study](growth/lineage/README.md)
-refines D12, D13 and D16. Keep three identity roles, private provisional
-PHIs, optional explicit SSA retention, construction-limited history and
-authoritative sealing. Public spellings and implementation remain open.
+## Intent
 
-**Approved after 8d8d7715.** The [path study](growth/lineage/paths/README.md#decision-for-review)
-establishes the direction for optional exclusively attached SSA storage,
-independent application snapshots, availability at the particular source
-and private reuse of evidence. Structural authority stays with the graph.
-See [multiple active functions](functions/decision.md) for the approved direction
-and [open production findings](production-findings.md) for regression obligations.
-
-**After f7ede016.** Independent scheduling, simultaneous local construction,
-optional per-function SSA and exclusive internal publication are approved.
-The [retained-position study](positions/decision.md) tests their composition
-with simplification. See the [subsequent architectural review](positions/review.md)
-for the remaining boundaries on mixed PHIs and direct-return methods.
-
-**Approved after 9247ef3b.** Preserve established evidence across
-compatible construction, reborrow the internal publisher briefly and
-require observation purity. See the [mixed PHI study](mixed/README.md).
-Its [construction contract](mixed/decision.md) and [structural review](mixed/decision.md#reassessment-before-the-publication-investigation)
-separate remaining production obligations from the direct-return question.
-
-**Approved after bc72da1c.** Preserve declared parameter PHIs throughout
-construction. Simplify automatic PHIs and eligible uses independently.
-The graph grants at most one SSA attachment per function, including
-before the first block exists. A forgotten visit cannot release this
-claim. [Publication research](publication/README.md) examines which
-operations on that owner can genuinely return directly.
-
-**D18 is approved as a mandatory doctrine.** [The panic audit](panic-freedom/README.md)
-establishes the need for a separate host execution rule. Production work
-and M7 remain paused pending final review of this specification.
-
-**Publication research after b4e4bdb9.** See the [recommendation](publication/decision.md)
-and [operation matrix](publication/matrix.md). A direct emitter needs a
-closed publication path across every sibling operation available during
-its loan. The [counterexample](publication/commit.md#which-operations-may-share-a-direct-writer)
-applies even when the sibling already returns a diagnostic.
-
-[Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
-· [Consumer API](#future-consumer-experience)
-· [Decision audit](#decision-audit) · [Composition review](#composition-review)
-· [Evidence and limits](#evidence-and-limits) · [Before implementation](#before-implementation)
-
-**Review conclusion.** Keep the shared emitter and operation-driven result.
-Require an irreversible fold to remain correct under permitted future
-appends. Start with the [late PHI example](#1-a-fold-can-outlive-its-premise)
-and the [public folder contract](#custom-folders). Retain verification,
-owner admission and interruption protection. The [combined program](growth/README.md#one-incremental-program)
-now demonstrates a restricted join. Its [stale writer control](growth/README.md#a-stale-state-can-still-publish-an-edge)
-shows why the owner must protect incoming edges across sessions.
+Let a compiler build IR in ordinary Rust functions, inspect it between
+steps, save exact typed identities and resume later. A scoped caller gets
+the same instructions and evidence. Keep control flow incremental so a
+frontend can build a known grammar and another consumer can discover
+successors at runtime. Never require either to adopt application-specific
+state, a job scheduler or a second IR. Analyses, CPU semantics, domain
+facts, path queues and inferred source signatures belong to consumers.
 
 **The design in one example.** A caller asks for an integer sum. The builder
 returns the exact integer result. A constant, an earlier definition or a new
 instruction can supply it. Only insertion creates a new instruction identity.
-The caller can keep the result ID, end the loan, move the module and use a
-different helper later. The new helper needs evidence that the definition
-is usable **here**. It should never need to rediscover its known width.
+The caller can save a permanent result's typed ID, or explicitly retain
+an SSA read that can simplify. A new helper needs evidence of availability
+**here**. It should never need to rediscover the operand's known width.
 
 ```text
 application owns state and typed IDs        module owns one graph
@@ -89,31 +48,43 @@ application owns state and typed IDs        module owns one graph
 
 ## How to read the decisions
 
-| Label | Meaning |
-|---|---|
-| Published | Binding rule in the repository. Some production APIs still violate it. |
-| Approved | Accepted direction for the design or working draft. No production authorization follows. |
-| Proposed | Wording, policy, spelling or reconciliation still open for review. |
-| Evidence | A cited experiment, source inspection or counterexample, limited to its stated inputs and revision. |
-| Unproven | No end-to-end guarantee. Keep the existing protection or real failure boundary. |
-
-The approved core is exclusive graph ownership, ordinary and scoped access
-to one emitter, persistent typed identities, short observations, consuming
-terminators, exact dynamic admission, composable field paths, the hybrid
-operation architecture, explicit folding responsibility and the stronger
-D17 objective. Specific Rust spellings, the independent-root interface,
-a general persistent SSA algorithm and removal of verification are outside
-that approval.
+* **Authority.** This file settles conflicts among earlier design records
+  for the proposed migration. Use [AGENTS.md](../../../../AGENTS.md)
+  for repository workflow, the [README](../../../../README.md#type-safety-doctrine)
+  for published context and the source for actual signatures. The
+  [implementation checklist](../../ownership-implementation.md) tracks
+  delivery. Historical experiments, drafts and local registries explain
+  the choices. They cannot expand this contract.
+* **Status.** D1–D11 retain their IDs. Apply the approved D7 and D10
+  clarifications here. D12–D17 are consolidation of the design decisions
+  for final review. D17 sets a target for completed products. D18 applies
+  now, including while migrating. Requirements state what to build.
+  Only the [evidence section](#evidence-and-limits) describes what was
+  demonstrated. Do not claim conformance from this document.
+* **Policy selected for this proposal.** Use independent owned roots with
+  checked issuance of compact persistent IDs, optional lexical binding
+  and an equivalent scope. Reject invalid local names on insertion.
+  Keep a specific error on a newly discovered obligation. These choices
+  close the alternatives left in the publication study for this proposal.
+  Exact spellings, private representations and numerical budgets remain
+  subject to measurement and review. Changing an invariant requires a
+  decision here and a counterexample or proof.
+* **Limits.** Keep independent verification. Preserve inspection of
+  unverified input and exclusive arbitrary editing as separate capabilities.
+  This work does not specify a new parser, optimizer, pass scheduler,
+  intrinsics-specific facade or concurrent IR mutation. Follow the
+  release rules for currently supported operations. Do not fill missing
+  functionality with stubs or downgrade a type to make a port easier.
 
 ## Proposed doctrine
 
-The numbers remain stable. The sections below consolidate the rules in
-one place. A proposed change to a published rule is marked explicitly.
+Keep these doctrine IDs stable. Apply the rules together to both public
+interfaces and internal implementations.
 
 ### D1. Encode operational state
 
 **Published.** Distinguish states with different legal operations in the
-types that carry authority. **Proposed clarification.** Use typestate for
+types that carry authority. **Required application.** Use typestate for
 the facts a handle actually controls. A dynamic graph can own a mixture
 of open and terminated blocks. Its owner must establish the current state
 before issuing a more precise handle. Closing the outgoing instruction
@@ -178,18 +149,11 @@ incarnation and applicable function before indexing or interpreting a
 miss. Moving preserves identity. Cloning an object creates a fresh one.
 Erasure, brand reissue and slot reuse must never redirect an old handle.
 
-**Approved direction for amendment.** Separate this invariant from the published
-implementation contract for a process registry, named brand admission
-and finite module tags. Today named registration can refuse an in-use
-or retired brand. Dynamic owners are exempt from exclusive registration.
-Both require fresh instance tags and report exhaustion. Preserve the
-current rules while they are public.
-A replacement may use a movable owner with durable instance identity
-and a fresh borrowed construction domain. Retain the static distinction
-for statically distinct owners and an explicit answer to identity exhaustion.
-Do not require a thread claim, global current context or a public guard.
-Offer registration explicitly for a caller requiring exclusive brand
-use. The production representation remains open.
+**Approved amendment.** Preserve this invariant independently of any
+process registry. The movable owner carries durable instance identity.
+A borrowed construction domain distinguishes temporary operands. Keep
+exclusive brand registration an explicit service. Never require a thread
+claim, a current global context or public guard. See [issuance](#issuing-identity-and-construction-authority).
 
 ### D8. Grant verification explicitly
 
@@ -216,19 +180,15 @@ current. Read-only traversal needs no mutation authority.
 
 ### D10. Define the boundary of execution guarantees
 
-**Published conflict.** The current wording promises defined IR behaviour
-for legal calls. General LLVM construction cannot meet that wording merely
-by enforcing verifier predicates.
-
-**Approved direction for replacement.** Safe LLVMKit operations preserve Rust safety,
+**Approved clarification.** Safe LLVMKit operations preserve Rust safety,
 structural contracts and LLVM's specified semantics. Introduce no unstated
 assumptions, casts, flags, repairs or execution guards. A frontend owns
 the mapping of source semantics to LLVM, including traps. A transformation
 must preserve defined behaviour under LLVM refinement. The library must
 not introduce new undefined behaviour by an incorrect transformation.
 A structurally valid `udiv` can still execute with a zero divisor. A
-frontend preserving a machine exception must model it explicitly. This
-amendment narrows the published execution claim. Publication is pending.
+frontend preserving a machine exception must model it explicitly. This narrows
+the earlier claim of defined execution for arbitrary LLVM inputs.
 
 ### D11. Preserve the source of each expectation
 
@@ -242,7 +202,7 @@ and LLVM libraries. Record the source revision and tool versions separately.
 
 ### D12. Specify when evidence expires
 
-**Working proposal.** D4 establishes a relationship. D6 describes its
+**Design requirement.** D4 establishes a relationship. D6 describes its
 dimensions. D12 states what keeps it true. Preserve immutable facts with
 their exact identities or an opaque group of related identities. Reacquire
 only missing or invalidated premises. Naming the same Rust type or
@@ -256,13 +216,13 @@ construction or the owner explicitly maintains the affected computation.
 Distinguish usability now from permanence of identity. An identity fold
 on a provisional input must preserve its restrictions.
 
-**Proposed clarification.** Distinguish closed incoming edges, completed
+**Required application.** Distinguish closed incoming edges, completed
 inputs, survival of an object and a stable semantic conclusion. A complete
 PHI in a sealed join [can disappear later](growth/lineage/README.md#sealed-here-simplified-later).
 
 ### D13. Enforce the same invariants inside LLVMKit
 
-**Approved for the draft.** Both construction styles use handwritten
+**Approved direction.** Both construction styles use handwritten
 public methods, one admitted operation and shared family rules. Derive
 eligibility, options, exact projection, folder routing, payload and uses
 from their appropriate authoritative inputs. Use a small private inventory
@@ -278,12 +238,11 @@ maintained SSA replacement. An unrecorded application decision cannot.
 See the [capability recommendations](growth/README.md#recommendation)
 for the proposed implementation boundary.
 
-**Proposed clarification.** Block every route to a closed destination
+**Required application.** Block every route to a closed destination
 before publication. Keep the sole writable bindings and pending input
 records with the owner. Never restore them from copied application state.
 Use one coherent transition for registered replacement, exact retirement
-and authorized SSA forwarding. The [D13 draft](doctrine-drafts.md#d13-enforce-invariants-inside-the-implementation)
-specifies the failure boundary.
+and authorized SSA forwarding. See [publication](#immediate-publication-and-interruption) for the failure boundary.
 
 **Approved placement.** The graph retains closure even outside automatic
 SSA. A private construction component may hold the authoritative bindings
@@ -303,7 +262,7 @@ single registrar. D8 retains independence where sharing would hide a defect.
 
 ### D14. Keep requirements local
 
-**Proposed.** A helper should request the smallest general LLVM capability
+**Design requirement.** A helper should request the smallest general LLVM capability
 it needs. An arithmetic emitter cannot terminate, reposition or edit the
 graph. A terminator has the signature and destination relationships it
 needs. A type observation gives no blanket operand or allocation permission.
@@ -312,7 +271,7 @@ high-level signatures in consumers.
 
 ### D15. Make guarantees discoverable
 
-**Accepted for review as a separate draft.** Use receiver methods, named
+**Design requirement.** Use receiver methods, named
 roles and inferred types to show what is currently legal. Keep irrelevant
 continuations and proof parameters out of common helpers. Check completion,
 hover, definitions, references and diagnostics in an external crate. Pair
@@ -330,7 +289,7 @@ permissions. A mutable reference alone permits replacement of its referent.
 When a helper must preserve its destination, bind the destination or
 restrict the operations it can perform.
 
-**Proposed clarification.** An exact LLVM ID has one fixed referent.
+**Required application.** An exact LLVM ID has one fixed referent.
 Read a typed variable at a program point to obtain the current binding.
 Resolve an optionally saved SSA definition explicitly to use the operand
 captured before a reassignment. Only this last lookup can follow SSA
@@ -417,6 +376,7 @@ checking may still need a separate derivation.
 | Who can create evidence or write the graph? | Restricted issuer and single publisher, D13 | D5 describes actual uses. D8 checks validity independently. |
 | Where should constraints appear? | Smallest relevant capability, D14 | D15 checks what the caller can see and understand. |
 | Is the program correct? | LLVM execution contract and the author of the rewrite, D10 and D13 | D11 records independent evidence. Verification alone does not answer this question. |
+| Can the host operation panic? | Transitive implementation and dependency contracts, D18 | Keep an evidence record for each residual guard. |
 
 ### Ownership and identity
 
@@ -426,7 +386,7 @@ refer to the same function. The application owns its state. A persistent
 session can be returned from a factory, queued and moved between visits.
 It does not keep a writer borrow alive.
 
-**Proposed root contract.** An ordinary owner can admit independent
+**Root contract.** An ordinary owner can admit independent
 typed IDs at a visit. For repeated direct operations, establish a fresh
 invariant domain at an outer module scope, an optional lexical binding
 or a short internal visit. No mandatory TLS, one-context-per-thread rule,
@@ -461,28 +421,74 @@ retain one active publication authority. Several pending bodies, disjoint
 handles or outstanding application tasks do not split the shared use lists,
 interner, names or revision counters.
 
-**Approved after f7ede016.** Let the application choose any
-next legal visit. Do not couple the lifetime of an unfinished body to a
-module borrow. Calls depend on the admitted declaration. A retained local
-point may span compatible turns of a sibling while only one emitter can
-publish. The [pair experiment](functions/README.md#can-the-alternating-path-avoid-those-repeated-position-checks)
-preserved two checked positions through 67 publications. It does not
-establish general SSA or concurrent mutation safety. A read-only
-[module observation](functions/README.md#a-failed-observation-can-close-a-sibling)
-cannot finish a sibling. Keep parallel planning optional and keep the
-split publisher out of the default consumer workflow.
+#### Issuing identity and construction authority
 
-The [combined two-function case](functions/README.md#two-live-functions-and-one-interrupted-publication)
-exercised sibling calls, a late predecessor, graph-owned closure, retained
-definitions and three interruption sites with the checked SSA adapter.
-The [retained-position experiment](positions/decision.md) subsequently
-combined the two. It kept the same three necessary position admissions
-for two open ends and a new source even when an automatic replacement
-itself retired. Only the affected operand needs its new representative.
-The [publisher stays internal](positions/README.md#two-positions-and-one-publisher).
-The result is confined to the stated grammar.
-An unfinished third body must not mask a module-wide interruption. Check
-coherence before interpreting pending work.
+| Role | Contract |
+|---|---|
+| Movable owner | A `ModuleBuilder` owns the graph and its pending state. No consumer lifetime, ambient context or thread claim. Transfer the whole session between workers when its fields support Send. No simultaneous mutation of shared records. |
+| Escaping typed ID | Include domain, non-reused instance tag, local family, slot and live incarnation or equivalent non-aliasing index. Carry invariant static brand and exact semantic parameters where known. Store the applicable function origin. Keep independent owner creation fallible at actual tag exhaustion. Reject reuse after erasure, identity exhaustion, or mismatched owner before local access. |
+| Exact relationship | A persistent pair or typed collection owns its particular endpoints together with the immutable relation. Replacement is a new admission. A heterogeneous key binds the family and role of its own slot. A lookup never manufactures a marker from a user type argument alone. |
+| Root binding | A lexical binder or a higher-ranked scope binds the same exclusive owner. Reborrow it for ordinary calls. No public Context or guard parameter. A one-shot owned operation can use an internal binder and admit independent IDs. Never put a binder in application state. |
+| Local point P | Bind actual root, function, block and append authority invariantly. Even a fresh module brand cannot distinguish two functions within that module. A point outlives a helper reborrow, never its originating authority. No public constructor, retarget, exchange or replacement of its identity source. |
+| Durable observations | Keep exact IDs and immutable facts. A view or emitter remains short-lived. Revalidate only facts genuinely missing at the chosen use. A trait object, associated output or `doc(hidden)` method cannot bypass the boundary. |
+
+Use **checked finite root issuance** for the first production target.
+No wrapping, retirement reuse, pointer-derived identity or blanket
+promise that every future ID representation is Copy. Keep local admitted
+operands copyable. A new object or cloned graph needs distinct identities
+and an explicit mapping. A copy of application state preserves existing
+references. Separate optional exclusive named-brand registration from
+routine creation. [Extended tags](publication/limits.md) trade compact
+handles for cloneable wide identity and further synchronization review.
+They are an alternative if measured demand changes. They are unnecessary
+for direct arithmetic.
+
+Never inherit a finite **per-instruction** failure by accident. Use
+owner-local append storage with typed non-reused positions, segmented
+growth and proven representability for live records. Distinguish that
+bound from cumulative allocation, retirement, revision and serial-number
+counts. For an exhaustible counter required on an otherwise direct path,
+prepare exact, extendable state before the write or retain the precise
+error on the affected surface until a total mechanism exists. Invalidate
+by capability or dependency where possible. A wrapping freshness token,
+a hidden quota and an unbounded allocation inside the final write each
+break this contract.
+
+#### Function scheduling and optional SSA
+
+The module owns types, constants, globals, declarations, shared names,
+cross-function references, use lists and coherence. Each function owns
+its body status, block incarnations, edge multiset, immutable declared
+signatures and authoritative incoming closure. It may attach **one**
+exclusive SSA construction component. Claim it before the first block
+can be created through it. The graph rejects a competing claim even when
+both clients observed an empty body. Tie attachment, release and recovery
+to the owner. A forgotten loan cannot free the claim. An alternate
+writer must maintain the same obligations or be excluded by capability.
+
+* Keep variable bindings, pending reads, automatic PHI membership,
+  forwarding history and dependency information in the optional component.
+  No mandatory SSA map, memo or per-block SSA allocation on the plain
+  path. A compiler may use declared arguments alone.
+* Allow many unfinished functions and arbitrary legal visit order.
+  Keep simultaneous disjoint local points, each with its own invariant
+  origin. Select one through a short exclusive reborrow for actual
+  publication. Never give two independently usable aliases to the module
+  publisher. A single block needs no selection. Independent modules can
+  be nested. Calls reference declarations, never a loan of the callee body.
+* A persistent position denotes the right to append at this open end.
+  It is independent of offsets, previous neighbors and the identity of
+  a private PHI. A local use can survive a sibling visit, compatible
+  head insertion and cascading simplification. Keep the affected
+  relation current. Changing function or edge cannot transfer availability.
+  The health of the shared publisher outranks local success or a cache hit.
+* A query for an existing binding is pure. A demand for a missing read
+  is a construction operation. Distinguish `lookup` from `read` on
+  the receiver. A snapshot of application variables, an assignment on
+  another path or a copied queue cannot restore graph bookkeeping.
+
+[Scheduling evidence](functions/decision.md) ·
+[Retained positions](positions/decision.md) · [Mixed roles](mixed/decision.md).
 
 **Observation purity is required.** A read cannot commit pending work,
 alter legal continuations or consume construction authority, even when it
@@ -491,6 +497,19 @@ See the [draft rule](doctrine-drafts.md#observation-purity) and
 [retained positions study](positions/README.md).
 
 ### Lifetime of evidence
+
+Read-only observations must preserve graph, hidden seals, pending work,
+attachment, authority, mutation clocks, verification and the next legal
+continuation, including on failure. A private memo may change only when
+semantically invisible and valid for its exact dependencies. Never let a
+memo bypass owner or health admission.
+
+Classify a fact before carrying it across a loan. **Structural** facts
+follow a proven shape or signature. **Immutable identity** facts follow a
+specific surviving object. **Construction-dependent** facts need stable
+premises or maintenance of every affected use. **Analysis-dependent**
+facts require the relevant run and preservation evidence. A literal result
+and an inferred constant have different lifetimes.
 
 | Event | Retain | Re-establish or invalidate |
 |---|---|---|
@@ -552,6 +571,53 @@ and its folder modules. Keep independent checks in `verifier.rs`. The
 [operation study](erasure/operation-authority.md) compares LLVM's
 Instruction.def and MLIR's declarative operations. A list of names cannot
 derive every semantic rule. No new build-time language is proposed.
+
+#### Immediate publication and interruption
+
+The unit of proof includes every operation reachable while a direct
+writer can be used, including sibling functions, custom folders, names,
+constant users, indexing, debug attachments, finalizers and recovery.
+A Result on a sibling does not preserve a live direct writer if that
+sibling can leave the owner interrupted. Exclude such writers for the
+whole direct loan or prove total commitment or exact restoration for
+their internal effects. Establish coherence before checking a cache,
+pending work, absence or verification state. Never return fresh
+authority through an interrupted path.
+
+| Boundary | Required externally observable state |
+|---|---|
+| Before commitment | A refusal leaves this operation unpublished and the previous coherent prefix accessible. A fold decline is a successful decision to insert. An earlier explicit successful write remains. Inert storage preparation cannot publish a name, definition, user or revision. |
+| Closed installation | Transfer prepared private records under one exclusive publisher. Register each occurrence and its matching reverse edge, update owner state, placement, names and invalidation as one coherent change. No user execution, fresh growth, unresolved check or destructor depending on client code. |
+| After commitment | Return the actual result or transition. If a separate notification or its destructor fails, retain committed work and expose its status on recovery. Never retry a committed instruction implicitly. |
+| Interrupted legacy writer | Until a path earns the stronger contract, keep its private interruption barrier. Deny affected reads, writes, analysis reuse and completion until exact recovery is established. An interrupted writer is distinct from a healthy unfinished one. This containment is no exception to D18. |
+
+Do not let user code run while the owner is incoherent. Prepare owned
+arguments and drop temporaries outside the critical region. Reentry
+through another library must be disjoint, forbidden by authority or
+followed by fresh validation of affected premises. Conversions, iterators,
+formatting and closures can run code even when their return types look
+infallible. Preserve explicit partial success across calls. No
+catching or aborting as the implementation of a total signature.
+
+**Internal issuance.** A family rule admits the actual typed operands,
+destination, properties and mode. Retain the exact dynamic witnesses
+inside the request, including which endpoints and which proof they bind.
+A broad marker shared by two incompatible runtime types proves nothing.
+Use an invariant group for proven equal types and a private call-relative
+identity when concurrent requests could exchange evidence. Issue the
+typed result from the chosen operation's payload or validated answer.
+No generic `slot + requested marker` constructor. Structural code can
+exclude a mismatched family, witness or request. It cannot infer whether
+a valid same-type operand computes the intended answer.
+
+**Single representation.** Keep heterogeneity behind the owning module.
+Stored operands carry the operation's roles. A compact private index can
+be used inside a proven domain, with no free conversion to a typed value.
+Derive traversal, incoming-edge records and mutations from the stored
+payload. A reverse index is maintained data, never another authority.
+Verify expectations independently of the issuer. A generated forwarding
+check can catch an accidental opcode swap. A shared faulty rule can
+fool both generator and checker, so keep independent semantic fixtures.
 
 ### Effect and error contract
 
@@ -648,6 +714,77 @@ the end of a borrow from proof of completion. A parent that remains usable
 after both `ret` and `mem::forget` still has builder authority. Only the
 successful consuming path or a real observation can strengthen it.
 
+#### Authoritative incoming state and SSA algorithm
+
+Treat outgoing termination, closed incoming edges, supplied incoming
+values, stable semantic knowledge and whole-function completion as
+different facts. A PHI chooses the incoming value for the edge that
+entered this block. A loop can use it before the backedge exists.
+Keep actual LLVM instructions in place immediately. No shadow CFG.
+
+1. **Declare.** Freeze typed parameter order, arity and nominal roles at
+   block creation. The first PHIs are the declared parameters in that
+   order, with stable exact IDs through construction. Automatic PHIs
+   follow that prefix and precede ordinary instructions. Keep incoming
+   values in the actual registered operands. Private pending metadata
+   describes missing contributions. Never infer public arity by counting
+   the current leading PHIs. Never remove a declared PHI during construction.
+2. **Demand.** Assignments bind typed variables on a particular path.
+   A read uses the established local binding or requests the incoming
+   definition. Cache a private provisional definition before following
+   recursive demand. Use an iterative worklist keyed by function, block
+   and variable so a cycle terminates. A later assignment cuts demand for
+   later outgoing reads without cancelling an already issued earlier read.
+3. **Admit either order.** A proposed edge must account for prior demands.
+   A proposed read must account for existing edges. Project the prospective
+   edge multiset, including repeated destinations. Follow transitive
+   outstanding demand through predecessors without a fixed outgoing
+   definition. Check the first knowable failure for type, source position,
+   destination openness, arity, multiplicity, operand capacity, storage
+   and special control constraints before publishing any part. Propagate
+   only affected dependencies in production. Compare to the [full-walk
+   reference](publication/README.md#why-local-phi-checks-are-insufficient).
+4. **Seal.** The graph alone closes incoming edges. Check the authoritative
+   edge occurrences on every entry path, including an alternate branch
+   spelling, switch addition and edge-producing calls. Plan closure and
+   pending input completion separately. A failure cannot reopen an
+   established seal. A failed batch has no phantom edges. Report precisely
+   which completed steps survive a subsequent failure. A strict read
+   without a reaching definition and an unseeded demanded cycle require
+   a diagnostic once established. An explicit initialization policy may
+   supply a declared value. Never invent zero, poison or undef.
+5. **Simplify.** Use a worklist for dependent PHIs and cycles. Require a
+   valid, available representative under allowed future growth. Preserve
+   nontrivial recurrences. Do not select an arbitrary member of a cycle
+   or treat self-reference as an independent seed. On proof, update
+   every affected registered use and reverse occurrence, preserve the
+   original read's availability, retire the private object and maintain
+   acyclic explicit forwarding. Reprocess dependents, including other
+   blocks. A declared use may simplify under the same evidence. The
+   declared object and signature survive.
+6. **Retain.** An exact LLVM ID resolves to that object or fails. A
+   variable means its current binding at a point. An explicitly retained
+   SSA definition means the earlier read and may resolve through successive
+   simplifications. No ordinary ID for a provisional PHI, including
+   through identity folds, observation or ID extraction. Keep the local
+   operand usable in arithmetic. Resolve only the changed representative,
+   never the newest variable binding. Settle selected captures into exact
+   surviving IDs or report inability before releasing construction-only
+   history. After release the old capture cannot be interpreted as a
+   different definition.
+
+A dynamic edge can introduce a bypass **upstream** of an already sealed
+block. For a durable ordinary use require a stable argument or constant,
+a local earlier definition, a closed-path proof, explicit constrained
+growth or an owner-maintained relation. For a merge validate availability
+at the corresponding predecessor, including normal-edge-only results.
+A local point, a var binding and a dominance proof are distinct. A
+correct typed tuple can still carry a sibling's unavailable value.
+
+[Private definitions and cycles](growth/lineage/README.md) ·
+[Paths and retention](growth/lineage/paths/README.md) ·
+[Declared and automatic PHIs](mixed/README.md).
+
 ### Reading, editing and revalidation
 
 Classify on a short read. Traverse typed instruction identities, operand
@@ -674,8 +811,8 @@ general edit → changed, unverified graph ────────────�
 
 Malformed syntax and unsupported input may fail parsing. An unverified
 reader may report unresolved or malformed relationships. No unchecked
-cast into a verified-only view follows. Full pass, parser and persistent
-SSA designs remain separate work.
+cast into a verified-only view follows. The separate pass and parser projects must
+preserve these boundaries.
 
 ## Future consumer experience
 

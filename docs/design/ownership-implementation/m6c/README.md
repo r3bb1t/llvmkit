@@ -1,9 +1,22 @@
-# M6C construction and ownership discussion
+# M6C construction and ownership research
 
-After 23ae5804 · [Panic freedom](panic-freedom/README.md).
-Consolidation is paused. Review [proposed D18](doctrine-drafts.md#d18-panic-freedom-across-safe-calls),
-the [acceptance gates](panic-freedom/acceptance.md) and
-[two open production panics](panic-freedom/capacity.md) first.
+**Start with the [authoritative proposed D1–D18 specification](architecture.md).**
+D18 is approved and mandatory. The consolidated architecture awaits
+final approval. Do not start production implementation or M7.
+
+The entries below are dated experiments and decision records. Follow
+the specification when an older spelling, working choice, open question,
+coverage claim or milestone recommendation conflicts. Keep original
+prototypes and their failing controls available for replay. See the
+[production findings](production-findings.md) before interpreting a
+passing experiment.
+
+## Research chronology
+
+After 23ae5804 · [Panic freedom](panic-freedom/README.md)
+· [D18](architecture.md#d18-panic-freedom-across-safe-calls)
+· [Enforcement experiments](panic-freedom/enforcement.md)
+· [Open mask failures](panic-freedom/capacity.md).
 
 After bc72da1c · [Infallible publication investigation](publication/README.md)
 · [Recommendation for consolidation](publication/decision.md)
