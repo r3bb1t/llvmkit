@@ -71,6 +71,10 @@ owner + live ID → exact type from its row
   dominance proof. The earlier [optimized model](issuer.md#fifth-checkpoint--independently-owned-and-discovered-inputs)
   separately demonstrates an admitted loop without repeated width tests.
 
+[Vector case and same-type counterexample](catalog/relationships.md).
+Sharing lane evidence across widths works. Even after static admission two
+verified choices can compute different results for the same inputs.
+
 ## Production navigation
 
 At the baseline rust-analyzer reported 1,804 references to
