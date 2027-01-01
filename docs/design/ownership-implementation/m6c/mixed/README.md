@@ -1,5 +1,8 @@
 # Declared block arguments with automatic SSA
 
+[Decision for review](decision.md) · [Caller](client.rs) ·
+[Structural reassessment](decision.md#reassessment-before-the-publication-investigation)
+
 After `9247ef3b`. Approved inputs are [retained evidence](../positions/decision.md),
 one internal exclusive publisher with short reborrows, and [observation
 purity](../doctrine-drafts.md#observation-purity). Research only. The
@@ -335,7 +338,7 @@ public constructor. The existing SSA linker still derives predecessors
 from the actual terminator and registers the explicit inputs inside
 the same publication guard.
 
-Use `python3 -B suite.py` from this directory for the revised adapter.
+Use `python3 -B suite.py` at `62f7086e` for the revised adapter.
 The scatter driver checks three lowerings and three projections for
 five edges across two source terminators, with ten registrations.
 The common single-destination branch needs no grouping collection

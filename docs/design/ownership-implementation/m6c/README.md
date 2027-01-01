@@ -1,6 +1,8 @@
 # M6C construction and ownership discussion
 
 After 9247ef3b · [Declared arguments and automatic SSA](mixed/README.md).
+See the [recommended contract](mixed/decision.md), [competing initial claims](mixed/README.md#two-first-writers-and-heterogeneous-arguments)
+and [structural reassessment](mixed/decision.md#reassessment-before-the-publication-investigation).
 
 After f7ede016 · [Retained positions and automatic SSA](positions/README.md)
 · [Which facts survive each operation](positions/decision.md)

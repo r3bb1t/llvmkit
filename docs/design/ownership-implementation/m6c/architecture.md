@@ -33,6 +33,8 @@ for the remaining boundaries on mixed PHIs and direct-return methods.
 **Approved after 9247ef3b.** Preserve established evidence across
 compatible construction, reborrow the internal publisher briefly and
 require observation purity. See the [mixed PHI study](mixed/README.md).
+Its [proposed contract](mixed/decision.md) and [structural review](mixed/decision.md#reassessment-before-the-publication-investigation)
+separate remaining production obligations from the direct-return question.
 
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
 · [Consumer API](#future-consumer-experience)
@@ -536,6 +538,14 @@ A block label identifies a destination. An open block writer emits. A
 terminator consumes that writer. Sealing the predecessor list is a separate
 decision. A backedge can extend the inputs to a PHI in an already terminated
 block without reopening its ordinary instruction stream.
+
+**Required for mixed construction.** The declared argument signature stays
+fixed while automatic PHIs come and go. **Proposed representation.**
+Preserve the exact declared PHIs as an ordered prefix. Restrict automatic
+simplification to its own definitions. It may still rewrite incoming uses
+in declared PHIs. Simplify a use of a declared parameter only on a stable
+premise with an available replacement. [Comparison](mixed/README.md#do-we-need-a-second-identity)
+shows why deleting a declared object would change the identity contract.
 
 * When a target schema is known, bind branch arguments in order and
   publish each accepted edge with its required contributions. When

@@ -59,6 +59,13 @@ proved availability exactly where it is maintained. Distinguish an
 agreement between two edge records from completeness of either one.
 See the [transition table](positions/decision.md#evidence-by-transition).
 
+**Required for mixed construction.** A block's declared parameter
+relationships survive private SSA demand, sealing and simplification.
+Preserve arity, exact ordered types, parameter identity and existing
+call eligibility under compatible construction. A changed incoming
+operand is distinct from a change of declaration. A closed incoming
+set may still depend on provisional definitions elsewhere.
+
 Preserve dimensions independently and bind a relationship to the exact
 objects it describes. An unknown lane count cannot erase a known i32
 element. A dynamic source cannot erase a known cast destination. Store
@@ -152,6 +159,14 @@ failure behaviour and exhaustion. An observer must respect interruption
 barriers. A shared Rust receiver alone establishes none of this.
 
 ### Replacement and issuance
+
+**Proposed mixed rule.** Derive public arguments from the admitted
+declaration, never from the entire physical PHI run. Give each PHI
+one construction role. Only the automatic issuer can grant its
+simplifier authority over a private definition. Preserve one
+authoritative set of operands. Check each repeated destination's
+arguments as a group at the actual source and register every occurrence.
+Private reads cannot add public arguments. See the [issuer and controls](mixed/decision.md#internal-boundary).
 
 **Proposed after the [interruption control](positions/README.md#a-cache-hit-cannot-outrank-interruption).**
 No cached evidence can override a publication barrier. Bind a stored
@@ -349,6 +364,15 @@ to construction and make that boundary explicit. Exact LLVM IDs
 must remain independently usable after the owner releases that history.
 See the [consumer experiment](growth/lineage/README.md#retaining-an-earlier-read)
 and [settled lookup](growth/lineage/README.md#releasing-ssa-history).
+
+**Proposed declaration rule.** A declared parameter is identified by its
+particular block incarnation, signature and ordinal. Keep its exact PHI
+alive during construction even when a computation may use a simpler
+equivalent operand. No separate public handle is required. If a distinct
+editing contract removes an object, the historical ID never follows an
+alias. Acquire exclusive definition authority before the first block.
+The [competing-author example](mixed/README.md#two-first-writers-and-heterogeneous-arguments)
+shows why absence of a body does not imply absence of an author.
 
 **Approved application boundary.** A caller may independently copy
 its facts, deferred tasks, variable IDs and retained operands. Applying

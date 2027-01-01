@@ -126,6 +126,9 @@ out-of-scope work on editing, passes, parsing, M7 or parallel mutation.
 
 ## What warrants another experiment
 
+**Follow-up after 9247ef3b.** The [mixed study](../mixed/decision.md)
+addresses the following question and records the remaining limits.
+
 The first unresolved composition question is **whether a declared
 argument contract can coexist with private automatic PHIs under every
 admitted edge writer**. Restrict any next study to this boundary.
