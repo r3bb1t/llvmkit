@@ -22,13 +22,19 @@ fn score(b: &mut Block<'_, '_, '_>, s: State) -> IrResult<()> {
     b.set(s.total, sum)
 }
 
-fn late(mut b: Block<'_, '_, '_>, s: State, header: Label) -> IrResult<()> {
-    b.set_literal(s.current, 4)?;
+fn late(mut b: Block<'_, '_, '_>, s: State, header: Label, bonus: i32) -> IrResult<()> {
+    b.set_literal(s.current, bonus)?;
     b.br(header)
 }
 
 fn main() -> IrResult<()> {
-    let early = std::env::args().nth(1).as_deref() == Some("early");
+    let mode = std::env::args().nth(1);
+    let early = mode.as_deref() == Some("early");
+    let (other, amount) = if mode.as_deref() == Some("same") {
+        (2, 2)
+    } else {
+        (5, 4)
+    };
     let mut graph = Graph::new()?;
     let (s, header, inner, latch, exit, bonus) = {
         bind_graph!(g = &mut graph);
@@ -50,7 +56,7 @@ fn main() -> IrResult<()> {
         for (var, n) in [
             (s.outer, 0),
             (s.current, 2),
-            (s.next, 5),
+            (s.next, other),
             (s.total, 0),
             (s.unit, 1),
         ] {
@@ -60,7 +66,7 @@ fn main() -> IrResult<()> {
         b.branch_if_eq(count, 1, header, bonus)?;
         g.seal(bonus)?;
         if early {
-            late(g.block(bonus)?, s, header)?;
+            late(g.block(bonus)?, s, header, amount)?;
         }
         let mut b = g.block(header)?;
         // Force incomplete PHIs before the two loop backedges.
@@ -99,7 +105,7 @@ fn main() -> IrResult<()> {
     // The exit already has a return. One permitted path to outer is still missing.
     graph.scope(|g| {
         if !early {
-            late(g.block(bonus)?, s, header)?;
+            late(g.block(bonus)?, s, header, amount)?;
         }
         g.seal(header)
     })?;

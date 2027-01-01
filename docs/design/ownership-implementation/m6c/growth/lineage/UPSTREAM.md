@@ -54,3 +54,14 @@ in crates/llvmkit-ir/src/ssa_builder.rs. See its require_predecessors and
 the changed-edge control in crates/llvmkit-ir/tests/ssa_publication.rs.
 No upstream performance expectation. The execution oracle is the unchanged
 function argument.
+
+### Explicit object and incomplete seal
+
+`examples/keep.rs` adapts ../../erasure/examples/graph.rs and
+crates/llvmkit-ir/tests/block_args_terminators.rs typed edges. Compare
+llvmorg-22.1.4 lib/IR/Verifier.cpp repeated incoming block checks and
+docs/LangRef.rst PHI. `examples/refusal.rs` follows the strict undefined
+read tests in crates/llvmkit-ir/tests/ssa_builder.rs and complete_block
+in its corresponding source. State at retry and stable identity are
+Rust-specific. `nested same` and cases.py specialize the swap experiment
+above to equal seeds without asserting an LLVM optimization policy.

@@ -37,6 +37,15 @@ def cycles():
             assert link in ir
         assert b"%unit = phi" not in ir and b"add i32 %current, 1" in ir
         execute("nested "+mode,ir,scores)
+    ir,_=run("nested","same")
+    assert b"%current = phi i32" in ir and b"%following = phi i32" in ir
+    execute("constant swap",ir,[(n,3*n*n) for n in range(1,6)])
+    ir,_=run("keep")
+    assert ir.count(b"[ 42, %entry ]") == 2 and b"phi i32" in ir
+    execute("preserved explicit PHI",ir,[(1,42),(2,42)])
+    ir,log=run("refusal")
+    assert not ir and "completion refused" in log
+    print(log.strip())
     ir,_=run("unseeded")
     assert b"poison" not in ir
     execute("strict cycle (entry only)",ir,[(1,1),(2,2)])

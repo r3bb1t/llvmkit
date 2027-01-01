@@ -249,3 +249,32 @@ admission of foreign labels, missing variables, completed bodies, closed
 destinations and interrupted state where still possible. Do not remove
 the existing check in isolation. No new predecessor comparison is
 intrinsic to arithmetic between already admitted local words.
+
+## Preserving real PHIs and refusing completion
+
+These controls run in `python3 cases.py` from the revision adding
+[keep](examples/keep.rs) and [refusal](examples/refusal.rs).
+
+* **Explicit PHI.** A typed block parameter supplies an exact i32 ID
+  before its incoming values arrive. Both parallel edges carry 42.
+  LLVMKit retains the PHI with both occurrences, the same ID resolves
+  through verification and LLVM returns 42 on either path. This is a
+  viable contract for a deliberately requested IR object. It requires
+  keeping a redundant node and its uses until editing is allowed. It
+  does not demonstrate automatic SSA simplifying a pinned placeholder.
+* **A whole redundant cycle.** In `nested same`, both swap variables
+  start at 2 on every entry. The current simplifier retains both cyclic
+  PHIs. Each has a constant and a different PHI as inputs. Algebraically
+  the pair always holds (2, 2). Execution gives 3n², or 3, 12, 27, 48, 75
+  on argc 1 through 5, before and after O2. Completing SSA requires no
+  proof of minimality. Avoid a new strongly connected component analysis
+  just to publish a permanent ID. If future construction simplifies
+  whole cycles, stability promises must cover that additional operation.
+* **Refused seal.** The join is already terminated. The first strict
+  variable simplifies to 42 and its registered use changes. Completing
+  the next fails for a missing definition. A second attempt retains
+  the same progress. An old label can neither reopen the terminated
+  body nor add a predecessor. The independent late body can still be
+  completed, but the join still prevents completion. The test deliberately
+  sends no failed graph to LLVM. An error here does not imply rollback
+  or a promise that this particular graph can be repaired.
