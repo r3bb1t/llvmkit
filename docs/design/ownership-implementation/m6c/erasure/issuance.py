@@ -1,0 +1,80 @@
+"""Mutate the actual Rust trial, including the two private implementation modules."""
+from pathlib import Path
+import json
+import subprocess as sp
+import sys
+import tempfile
+
+tc = "+" + (sys.argv[1] if len(sys.argv) > 1 else "1.96.0")
+source = Path("examples/issuance")
+files = {p.stem: p.read_text() for p in source.glob("*.rs")}
+
+# File, unique expression, substitute, expected error. Preserve one clean control.
+reject = [
+    ("op", "self.to\n", "self.input.shape()\n", "E0308"),
+    ("op", "Ok(self.insert(Truncate { input, to }).value())", "Ok(input)", "E0308"),
+    ("op", "self.0.0.shape().mask()", "self.0.0.shape()", "E0308"),
+    ("op", "self.0.view\n", "self.0.pointer.shape()\n", "E0308"),
+    ("op", "self.insert(ByteField(record))", "self.insert(Parameter(Bits::<64>))", "E0308"),
+    ("op", "self.insert(Add(Pair(x, y)))", "x", "E0308"),
+    ("op", "self.insert(Store(x, addr))", "self.insert(Store(addr.pointer, addr))", "E0308"),
+    ("op", "self.insert(Load(addr))", "self.insert(Load(addr), Bits::<8>)", "E0061"),
+    ("op", "self.insert(Load(addr))", "super::arena::Inserted(addr.pointer)", "E0603"),
+    ("main", "let low = b.trunc_to", "let low: Local<'_, Bits<64>> = b.trunc_to", "E0308"),
+    ("main", "b.int_add(old, field)", "b.int_add(old, scalar)", "E0308"),
+    ("main", "b.store(next, address)", "b.store(scalar, address)", "E0308"),
+    ("main", "saved.instruction(),", "saved.value(),", "E0599"),
+    ("main", "let old = load.value();", "let old = load.instruction();", "E0308"),
+    ("main", "let mask = Pair::admit", "let mask: Local<'_, Scalable<Bits<32>>> = Pair::admit", "E0308"),
+    ("main", "let dynamic = repeat", "b.int_add(wide, input); let dynamic = repeat", "E0277"),
+    ("main", "let small = b.trunc_to", "let small: Local<'_, Bits<11>> = b.trunc_to", "E0308"),
+    ("main", "let saved = twice(w, byte).save();",
+     "let saved = Graph::new()?.visit(|other| twice(other, byte).save());", "E0521"),
+    ("main", "let mut foreign = Graph::new()?;",
+     "let _escape = moved.visit(|w| w.parameter(Bits::<8>)); let mut foreign = Graph::new()?;", "lifetime"),
+]
+
+# Valid Rust that must fail the behavioural assertions. Same access as the real primitive.
+accept = [
+    ("main", "b.int_add(x, x).value()", "{ let _ = b.int_add(x, x); x }", "wrong same-type result"),
+    ("op", "Code::Store([self.0.operand(), self.1.pointer.operand()])",
+     "Code::Store([self.1.pointer.operand(), self.0.operand()])", "pointer role"),
+    ("op", "Code::Extract([self.0.operand()], 1)", "Code::Extract([self.0.operand()], 0)", "selector"),
+    ("op", "Code::Add([x.operand(), y.operand()])", "Code::Equal([x.operand(), y.operand()])", "Equal"),
+    ("arena", "index: edit.rows,", "index: edit.rows.saturating_sub(1),", "assertion"),
+    ("arena", "user: key.index,", "user: key.index.saturating_sub(1),", "occurrences"),
+    ("arena", "                ordinal,\n", "                ordinal: ordinal + 1,\n", "occurrences"),
+]
+
+
+def run(tmp):
+    rust = ["rustc", tc, "--edition=2024", str(tmp/"main.rs"), "-o", str(tmp/"trial")]
+    for name, body in files.items():
+        (tmp/f"{name}.rs").write_text(body)
+    sp.run([*rust, "-Dwarnings"], check=True)
+    sp.run([tmp/"trial"], check=True)
+    for case in reject + accept:
+        name, before, after, expected = case
+        src = files[name]
+        assert src.count(before) == 1, (name, before)
+        path = tmp/f"{name}.rs"
+        path.write_text(src.replace(before, after))
+        if case in reject:
+            p = sp.run([*rust, "--emit=metadata", "--error-format=json"], text=True, capture_output=True)
+            errors = [x for x in map(json.loads, p.stderr.splitlines()) if x["level"] == "error"]
+            def correct(e):
+                if expected == "lifetime":
+                    return "lifetime may not live long enough" in e["message"]
+                return (e.get("code") or {}).get("code") == expected
+            assert p.returncode and any(map(correct, errors)), (before, expected, [e["message"] for e in errors])
+            print("rejected", name, before.strip(), expected, flush=True)
+        else:
+            sp.run([*rust, "-Awarnings"], check=True)
+            p = sp.run([tmp/"trial"], text=True, capture_output=True)
+            assert p.returncode and expected in p.stderr, (before, p.stderr)
+            print("compiled, caught by behaviour", name, before.strip(), flush=True)
+        path.write_text(src)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    run(Path(tmp))

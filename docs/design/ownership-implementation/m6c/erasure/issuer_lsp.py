@@ -27,8 +27,36 @@ def production():
         print(name, mode, len(result), sorted(names)[:5], flush=True)
 
 
+def lab():
+    editor.inspect("issuer_oracle", [
+        ("hover", "let low = b.trunc", "low"),
+        ("hover", "let returned = if", "returned"),
+    ])
+    editor.inspect("issuance/main", [
+        ("hover", "let low = b.trunc", "low"),
+        ("hover", "let small = b.trunc", "small"),
+        ("hover", "let dynamic = repeat", "dynamic"),
+        ("hover", "let vector = repeat", "vector"),
+        ("hover", "let mask = Pair", "mask"),
+        ("hover", "let all_runtime = repeat", "all_runtime"),
+        ("hover", "let old = load.value", "old"),
+        ("hover", "let field = selected", "field"),
+        ("hover", "let saved = b.store", "saved"),
+        ("hover", "let byte = w.resolve", "byte"),
+    ])
+    for name in ("main", "arena", "op"):
+        path = HERE / f"examples/issuance/{name}.rs"
+        doc = dict(uri=path.as_uri())
+        result = editor.call("textDocument/diagnostic", dict(textDocument=doc))
+        errors = [item for item in result["items"] if item.get("severity") == 1]
+        print(name, "native errors", [i["message"] for i in errors])
+        assert not errors
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 1:
         editor.run(ROOT, production)
+    elif sys.argv[1:] == ["lab"]:
+        editor.run(HERE, lab)
     else:
-        raise SystemExit("run without arguments")
+        raise SystemExit("use no argument or lab")

@@ -76,3 +76,73 @@ requested operation, including flags, poison and memory effects.
 Move issuance behind a consumed operation, try to splice two operations
 at the same privacy level, and test both natural and request-bound folder
 answers. Test the final raw storage boundary separately.
+
+## Second checkpoint — operation as the only insertion input
+
+[Caller](examples/issuance/main.rs) · [Rules](examples/issuance/op.rs)
+· [Arena](examples/issuance/arena.rs) · [Mutation driver](issuance.py)
+
+```sh
+cargo +1.96.0 run --locked --example issuance
+python3 issuance.py 1.96.0
+python3 issuer_lsp.py lab
+```
+
+This **standalone model** holds one append-only sequence per graph. It
+replaces the graph in the experiment. Do not put it alongside production
+storage. The [production experiment](examples/issuer_oracle.rs) uses real
+LLVMKit types. The model uses small stand-ins to change private boundaries.
+The interesting signature in the model is internal.
+
+```rust
+fn insert<O: Operation<'g>>(&mut self, op: O) -> Inserted<'g, O::Out>
+```
+
+The operation is consumed. The caller supplies neither an independent
+result parameter nor a position. Its rule computes a shape from the
+actual inputs. One new index yields both instruction and data projections.
+Only data shapes have a value projection. The stored operand sequence
+drives registration, including both occurrences of x in add(x, x).
+A single fresh visit binds local values to the writer. Ordinary helpers
+take a mutable writer. The existing [root alternatives](../emission/refine/roots/README.md)
+remain separate. The model uses the scoped binding for its local domain.
+
+| Input or role | Derived output in the trial |
+| --- | --- |
+| Runtime i64 truncated to a known byte | Bits<8>, still exact after movement and another visit |
+| Runtime i37 truncated to a discovered i11 | Runtime with exact width 11, strict inequality checked once |
+| Add, scalar or scalable | Input shape, including a runtime element and runtime minimum |
+| Equality | Bits<1> or Scalable<Bits<1>> retaining the minimum |
+| Load through ptr addrspace(3) interpreted as i8 | Bits<8> from the explicit view |
+| Store through that view | Instruction only |
+| Field 1 of { i64, i8 } | Bits<8> |
+
+Rust-analyzer confirmed the table's marker projections and reported no
+native errors in the three example files. Pair checks equality once for a
+runtime recurrence, including an unequal-lane negative. Its advance step
+preserves that relation, with no width test inside the loop. A pair of
+independently saved Runtime IDs does not itself prove equality. This model
+uses copied immutable dynamic evidence on handles, not a second type graph.
+The single append-only block makes every old definition available in
+the next visit. Real resolution also needs liveness and current availability.
+No load validity, alignment or alias conclusion follows from the view.
+The width ordering example exercises the dynamic route. Use the existing
+[static relations](casts.md) for known widths.
+
+### What broke in this version
+
+The first run rejected 19 substitutions, including using the cast input as
+its result, selecting a free destination at insertion, exposing a store as
+data and crossing writers. Seven altered programs **compiled** and failed
+their behavioural checks. They returned an old same-type value, reversed
+the store operands, selected the wrong field, emitted equality instead of
+addition, or corrupted raw row, user or ordinal selection. The driver edits
+temporary copies at the actual privacy levels. Neither private fields nor a
+sealed associated type make the operation implementation correct.
+
+This initial design gives too much authority to the last encoder. It can
+choose an unrelated opcode independently of the output projection. The
+argument placeholder even passes through instruction insertion internally.
+Narrow these boundaries next. The flat reverse log tests multiplicity,
+not a production lookup strategy. The unwind guard only covers the model's
+two private vectors. Interruption and folder behaviour need separate tests.
