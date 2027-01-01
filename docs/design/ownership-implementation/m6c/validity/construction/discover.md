@@ -23,7 +23,7 @@ declare the signatures of Even and Odd, require both bodies
 A declaration may be called before the body is known. Here both
 functions are internal, so each entry is explicitly requested before
 any call. An external declaration stays bodyless. A first attached
-block immediately requires its own terminator. See [22.1.4 declarations](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Globals.cpp#L328-L336)
+block immediately requires its own terminator. See [22.1.4 declarations · `GlobalValue::isDeclaration`](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Globals.cpp)
 and the [earlier linkage results](../functions.md). This trial fixes
 the signatures and the set of functions to isolate discovery of blocks.
 
@@ -55,11 +55,11 @@ backedge rewrites an existing expression. This tests persistent append-only
 definitions, with one variable and already known input types. It does
 not design M7, infer variable liveness or replace LLVMKit's SSA algorithm.
 
-[LLVM 22.1.4 PHIs](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Verifier.cpp#L3377-L3417)
-and [main](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/lib/IR/Verifier.cpp#L3875-L3910)
-count occurrences. In [Mergen](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/analysis/PathSolver.ipp#L463-L515)
-switch cases arrive over time. Its [snapshots](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/LifterClass_Concolic.hpp#L696-L730)
-are held per source. [bin_lift's session](https://github.com/r3bb1t/bin_lift/blob/63be22cbf5a6e2227308f5351af5df85f5d85167/crates/lift-core/src/session.rs#L68-L79)
+[LLVM 22.1.4 PHIs · `Verifier::visitBasicBlock`](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Verifier.cpp)
+and [main · `Verifier::visitBasicBlock`](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/lib/IR/Verifier.cpp)
+count occurrences. In [Mergen’s `solvePath`](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/analysis/PathSolver.ipp)
+switch cases arrive over time. Its [snapshots in `branch_backup_impl`](https://github.com/NaC-L/Mergen/blob/199805706ac00e156cc7e2a53ccc647c380f1786/lifter/core/LifterClass_Concolic.hpp)
+are held per source. [bin_lift's session · `Session::step`](https://github.com/r3bb1t/bin_lift/blob/63be22cbf5a6e2227308f5351af5df85f5d85167/crates/lift-core/src/session.rs)
 borrows a backend for individual steps. A frontend can choose its own
 application state and lookup policy. Neither a CPU abstraction nor a
 mandatory event protocol belongs in LLVMKit.
@@ -102,12 +102,12 @@ write interrupted between removing the prefix and inserting the body
 would be unsafe for subsequent publication. Do not copy this storage
 transition to production.
 
-Rust-analyzer at `e9b0f0af` resolves `ra def crates/llvmkit-ir/src/ssa_builder.rs 1045 16`
-to `complete_block`. Compare [sealing](../../../../../../crates/llvmkit-ir/src/ssa_builder.rs#L1036)
-with [the current final scan](../../../../../../crates/llvmkit-ir/src/ssa_builder.rs#L1140)
-and [an operandless PHI on first read](../../../../../../crates/llvmkit-ir/src/ssa_builder.rs#L1659).
-[Cranelift's finalize](https://github.com/bytecodealliance/wasmtime/blob/85de7f208d80ddbce37ae7457bd836ed88af250c/cranelift/frontend/src/frontend.rs#L685-L709) checks filled and
-sealed status in debug builds. Its [SSA fallback](https://github.com/bytecodealliance/wasmtime/blob/85de7f208d80ddbce37ae7457bd836ed88af250c/cranelift/frontend/src/ssa.rs#L680-L707)
+Rust-analyzer at `e9b0f0af` resolves `seal_block`'s call to
+`complete_block` via [the lookup script](lookups.py). Compare [sealing · `seal_block`](../../../../../../crates/llvmkit-ir/src/ssa_builder.rs)
+with [the current final scan · `finish`](../../../../../../crates/llvmkit-ir/src/ssa_builder.rs)
+and [an operandless PHI on first read · `read_variable_in`](../../../../../../crates/llvmkit-ir/src/ssa_builder.rs).
+[Cranelift's finalize](https://github.com/bytecodealliance/wasmtime/blob/85de7f208d80ddbce37ae7457bd836ed88af250c/cranelift/frontend/src/frontend.rs) checks filled and
+sealed status in debug builds. Its [SSA fallback](https://github.com/bytecodealliance/wasmtime/blob/85de7f208d80ddbce37ae7457bd836ed88af250c/cranelift/frontend/src/ssa.rs)
 can supply zero. Preserve the caller's choice of incoming values.
 A late case may invalidate an inferred constant. Keep the parameter ID
 and scope that inference to its observed predecessors.

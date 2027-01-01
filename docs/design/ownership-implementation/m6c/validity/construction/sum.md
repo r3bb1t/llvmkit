@@ -114,29 +114,22 @@ before moving the active prefix. This is not a capacity policy.
 
 ## Correspondence to LLVM and today's implementation
 
-[22.1.4 positioning](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h#L207-L210)
-selects the end. [CreateAdd](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h#L1403-L1411)
-asks the folder before insertion. [CreateRet](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h#L1172-L1176)
-inserts a terminator. The [verifier](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Verifier.cpp#L3377-L3417)
+[22.1.4 positioning · `SetInsertPoint`](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h)
+selects the end. [CreateAdd](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h)
+asks the folder before insertion. [CreateRet](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h)
+inserts a terminator. The [verifier · `Verifier::visitBasicBlock`](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Verifier.cpp)
 requires termination and consistent predecessors. On the main revision
-resolved for this investigation compare [positioning](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/include/llvm/IR/IRBuilder.h#L197),
-[return](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/include/llvm/IR/IRBuilder.h#L1194),
-[add](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/include/llvm/IR/IRBuilder.h#L1424) and
-[the missing terminator check](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/lib/IR/Verifier.cpp#L251-L261).
+resolved for this investigation compare [positioning · `SetInsertPoint`](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/include/llvm/IR/IRBuilder.h),
+[return · `CreateRet`](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/include/llvm/IR/IRBuilder.h),
+[add · `CreateAdd`](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/include/llvm/IR/IRBuilder.h) and
+[the missing terminator check · `Verifier::verify`](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/lib/IR/Verifier.cpp).
 
-Rust-analyzer at `e9b0f0af` resolves these from the repository root.
+Rust-analyzer at `e9b0f0af` resolves these in the checkout.
 
-```sh
-ra def crates/llvmkit-ir/src/function.rs 1181 21
-ra def crates/llvmkit-ir/src/ir_builder.rs 1156 41
-ra def crates/llvmkit-ir/src/ir_builder.rs 2346 16
-ra def crates/llvmkit-ir/src/ir_builder.rs 12830 18
-ra def crates/llvmkit-ir/src/ir_builder.rs 12833 27
-ra def crates/llvmkit-ir/src/ir_builder.rs 12644 16
-ra def crates/llvmkit-ir/src/ir_builder.rs 12247 16
-```
+Run `python3 lookups.py` here with the repository’s `ra` helper available.
+[The script](lookups.py) locates calls by enclosing function and expression.
 
-The [current ret](../../../../../../crates/llvmkit-ir/src/ir_builder.rs#L12826)
+The [current ret · `ret`](../../../../../../crates/llvmkit-ir/src/ir_builder.rs)
 already takes self. It admits the return, appends through publication,
 then retags the block. A static return type discharges one check.
 Admission of external values and interruption of a writer require their

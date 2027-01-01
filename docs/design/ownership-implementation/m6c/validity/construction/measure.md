@@ -1,7 +1,7 @@
 # What did completion cost in the probes?
 
 From this directory at LLVMKit source `e9b0f0af` and trial models
-`49ede698`, run `python3 measure.py 1.96.0` and `python3 measure.py stable`.
+`49ede698`, with the warnings-denied harness in this directory, run `python3 measure.py 1.96.0` and `python3 measure.py stable`.
 The [launcher](measure.py) substitutes a [timed driver](measure.rs) for
 each trial's main in temporary files. Rust 1.96.0 and 1.101.0, x86_64
 Linux, shared AMD EPYC 9V74, opt-level 3. Each row uses 11 samples with
@@ -18,12 +18,12 @@ No formatting of output IR, parsing or verification is timed.
 
 | Functions per batch | Direct µs, Rust 1.96 | Scoped µs, Rust 1.96 | Direct µs, Rust 1.101 | Scoped µs, Rust 1.101 |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 0.138 | 0.101 | 0.103 | 0.094 |
-| 64 | 8.48 | 8.36 | 8.54 | 7.32 |
-| 512 | 82.28 | 78.34 | 80.21 | 74.34 |
+| 1 | 0.117 | 0.116 | 0.099 | 0.093 |
+| 64 | 8.57 | 7.86 | 6.67 | 6.53 |
+| 512 | 102.89 | 123.10 | 72.70 | 74.15 |
 
 The observed ranges overlap. For 512 functions on Rust 1.96 the direct
-range was 73–89 µs, scoped 66–125 µs. There is no convincing performance
+range was 74–202 µs, scoped 89–201 µs. There is no convincing performance
 reason here to prefer either interface. Neither model measures the cost
 of a production use list, production name uniqueness or a custom folder.
 
@@ -37,10 +37,10 @@ the index, labels, parsing and graph allocation precede timing.
 
 | Blocks | Ready ns, Rust 1.96 | Audit µs, Rust 1.96 | Ready ns, Rust 1.101 | Audit µs, Rust 1.101 |
 | ---: | ---: | ---: | ---: | ---: |
-| 5 | 3.95 | 0.383 | 3.09 | 0.432 |
-| 19 | 2.92 | 1.92 | 2.89 | 2.37 |
-| 131 | 2.78 | 18.42 | 3.60 | 18.31 |
-| 1027 | 3.17 | 236.44 | 2.91 | 282.92 |
+| 5 | 2.93 | 0.376 | 8.77 | 0.940 |
+| 19 | 2.64 | 2.08 | 5.16 | 2.96 |
+| 131 | 3.11 | 23.49 | 3.29 | 29.18 |
+| 1027 | 3.22 | 309.02 | 4.71 | 331.09 |
 
 An already empty frontier is cheap to observe. A first call with queued
 edges still performs work. The audit does substantially more, including

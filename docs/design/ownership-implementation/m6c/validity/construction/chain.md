@@ -6,14 +6,14 @@ current writer owns the entire remaining construction of this module.
 A branch can hand it directly to the next block, even across a loop.
 
 ```text
-       b.br()      b.br_loop(seed)
-     ─────────► preheader ─────────► header ◄─────┐
-                                       │         │
-                                 cond_br_loop(c, next)
-                                       │ false   │ true
-                                       │         └── back to header
-                                       ▼
-                                 continuation ────► ret
+    b.br()      b.br_loop(seed)
+   ───────► preheader ────────► header ◄──────────┐
+                                  │               │
+                         cond_br_loop(c, next)    │
+                                  ├──── true ─────┘
+                                  │ false
+                                  ▼
+                            continuation ────► ret
 ```
 
 In [the executable model](chain.rs) the caller explicitly requests a
@@ -97,18 +97,15 @@ interrupted publication need independent treatment. The restricted
 vectors here still assume representability. No claim is made for
 unbounded inputs or for the printer's test assertions.
 
-At production source `e9b0f0af`, rust-analyzer resolves these three
-lookups from the repository root.
+At production source `e9b0f0af`, rust-analyzer resolves these symbol
+lookups in the checkout.
 
-```sh
-ra def crates/llvmkit-ir/src/ir_builder.rs 12830 21
-ra def crates/llvmkit-ir/src/ir_builder.rs 12833 27
-ra def crates/llvmkit-ir/src/ir_builder.rs 10751 60
-```
+Run `python3 lookups.py` here with the repository’s `ra` helper available.
+[The script](lookups.py) locates calls by enclosing function and expression.
 
-Follow [return admission](../../../../../../crates/llvmkit-ir/src/ir_builder.rs#L12704),
-[append](../../../../../../crates/llvmkit-ir/src/ir_builder.rs#L12639)
-and [operand room](../../../../../../crates/llvmkit-ir/src/instr_types.rs#L1188).
+Follow [return admission · `admit_return`](../../../../../../crates/llvmkit-ir/src/ir_builder.rs),
+[append · `append_ret`](../../../../../../crates/llvmkit-ir/src/ir_builder.rs)
+and [operand room · `require_room`](../../../../../../crates/llvmkit-ir/src/instr_types.rs).
 Production return still has independent admission and publication paths.
 See [the write audit](publication.md).
 

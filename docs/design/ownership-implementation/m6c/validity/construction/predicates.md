@@ -58,13 +58,13 @@ present different information to the reader.
 %b = call i64 (i64, i1) @Odd(i64 %x)  ; missing an explicit parameter
 ```
 
-In [22.1.4](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/AsmParser/LLParser.cpp#L8459-L8479)
-and [main](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/lib/AsmParser/LLParser.cpp#L9219-L9239),
+In [22.1.4 · `LLParser::parseCall`](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/AsmParser/LLParser.cpp)
+and [main · `LLParser::parseCall`](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/lib/AsmParser/LLParser.cpp),
 short syntax can infer the call-site type. The verifier compares actuals
-with that type in [22.1.4](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Verifier.cpp#L3832-L3856)
-and [main](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/lib/IR/Verifier.cpp#L4321-L4345).
-Compare [LLVMKit](../../../../../../crates/llvmkit-ir/src/verifier.rs#L3531-L3560)
-and `ra def crates/llvmkit-ir/src/verifier.rs 3537 56` at the same source.
+with that type in [22.1.4 · `Verifier::visitCallBase`](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Verifier.cpp)
+and [main · `Verifier::visitCallBase`](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/lib/IR/Verifier.cpp).
+Compare [LLVMKit · `check_call`](../../../../../../crates/llvmkit-ir/src/verifier.rs)
+and the `fn_ty_data` lookup in [the script](lookups.py) at the same source.
 Acceptance alone establishes neither ABI compatibility nor intent. A
 typed direct call should take its signature from the selected declaration.
 An explicitly supplied indirect call type requires its own evidence.
@@ -81,9 +81,9 @@ use rules too. The local enum is smaller than the LLVM specification.
 
 Pin the rules to a target revision. For example a dedicated tail-call
 operation can consume the ordinary writer and constrain the remaining
-suffix. [Release](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Verifier.cpp#L4207-L4218)
+suffix. [Release · `Verifier::verifyMustTailCall`](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Verifier.cpp)
 allows an intervening bitcast under conditions.
-[Current main](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/lib/IR/Verifier.cpp#L4691-L4701)
+[Current main · `Verifier::verifyMustTailCall`](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/lib/IR/Verifier.cpp)
 requires the return immediately. A public promise derived from one
 revision must be reviewed when tracking the other. Upstream comparisons
 are source readings. The controls above ran against LLVMKit.

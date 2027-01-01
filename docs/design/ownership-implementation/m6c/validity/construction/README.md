@@ -107,3 +107,10 @@ compilers for the failing design and the stronger alternative.
 [Application-owned results](client.md) compare a concrete backend and
 a symbolic one with a per-step loan. Run `python3 trial.py client` with
 and without `stable`. The arithmetic trait stays outside LLVMKit.
+
+## Source navigation
+
+Run `python3 lookups.py` here with the repository's `ra` rust-analyzer
+helper on PATH. It finds each call from its enclosing method and expression.
+The inventory uses file and symbol names, including separate dispatch
+and test implementations. See [publication sites](sites.md).
