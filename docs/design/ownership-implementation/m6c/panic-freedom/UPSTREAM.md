@@ -1,0 +1,20 @@
+# Provenance for the panic-freedom study
+
+The baseline is 23ae5804. See [the publication registry](../publication/UPSTREAM.md)
+for inherited LLVM 22.1.4 inputs, LLVM IRBuilder and verifier sources,
+use multiplicity, constant uniquing and the release operand bound.
+The following are LLVMKit-specific external controls with no C++
+equivalent. No production tests or test registry entries are added.
+
+* [Rust 1.96.0 B-tree entry](https://github.com/rust-lang/rust/blob/1.96.0/library/alloc/src/collections/btree/map/entry.rs#L411)
+  and [B-tree node](https://github.com/rust-lang/rust/blob/1.96.0/library/alloc/src/collections/btree/node.rs#L1058)
+  for `origins.py`. Use the matching installed rust-src. The assertions
+  belong to the dependency, with the LLVMKit experiment as caller.
+* [Rust panic runtime](https://github.com/rust-lang/rust/blob/1.96.0/library/core/src/panicking.rs)
+  and [destructors](https://doc.rust-lang.org/1.96.0/reference/destructors.html)
+  govern the cleanup analysis. The inspection adds no unsafe code or
+  alternate panic strategy.
+* [Identity admission](../../../../../crates/llvmkit-ir/src/module.rs)
+  and [value IDs](../../../../../crates/llvmkit-ir/src/value_id.rs)
+  motivate the Rust-only LSP and cross-owner controls. See also removal
+  of the panicking methods in commit 95d73178.

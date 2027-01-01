@@ -22,3 +22,21 @@ production, published doctrine, CI configuration or M7 changes.
 Do not count allocation policy, consumer failures, malformed IR, compiler
 diagnostics and library panics as a single failure mode. Record what
 was actually demonstrated, including failed controls.
+
+## Production navigation and four origins
+
+Run `python3 navigation.py` from this directory with rust-analyzer
+1.96.0 and the workspace dependencies available. All ten stdio requests
+completed on the baseline, despite workspace watcher and cyclic
+development-dependency warnings. The two `resolve` methods had 99
+(module view) and 3,203 (owner) references. The corresponding
+`try_view` counts were 13 and 22. These include tests. The checked
+definition led to value_id.rs, with 45 `ViewIn` implementations and
+12 references to the local live-data gate. Registration led to
+instruction.rs and reverse-list insertion to use_list.rs. The dynamic
+constructor's hover showed a real `ModuleIdExhausted` error.
+
+Run `python3 origins.py` for the [exact trace](origins.md).
+[Provenance](UPSTREAM.md). The four direct references reproduced
+with and without line tables. None is evidence of a demonstrated
+client-triggerable panic. Transitive and debug obligations remain.
