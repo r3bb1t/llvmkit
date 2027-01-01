@@ -24,6 +24,12 @@ and private reuse of evidence. Structural authority stays with the graph.
 See [multiple active functions](functions/decision.md) for the approved direction
 and [open production findings](production-findings.md) for regression obligations.
 
+**After f7ede016.** Independent scheduling, simultaneous local construction,
+optional per-function SSA and exclusive internal publication are approved.
+The [retained-position study](positions/decision.md) tests their composition
+with simplification. See the [subsequent architectural review](positions/review.md)
+for the remaining boundaries on mixed PHIs and direct-return methods.
+
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
 · [Consumer API](#future-consumer-experience)
 · [Decision audit](#decision-audit) · [Composition review](#composition-review)

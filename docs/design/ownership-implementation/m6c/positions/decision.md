@@ -2,6 +2,7 @@
 
 [Experiment, counters and reproduction](README.md) · [Consumer](client.rs)
 · [Provenance](UPSTREAM.md) · [Architecture](../architecture.md)
+· [Remaining blockers](review.md)
 
 **Recommendation for review.** Retain the right to append at this
 particular open block end. Keep the identity of a read separate from

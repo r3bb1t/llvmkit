@@ -2,7 +2,8 @@
 
 After f7ede016 · [Retained positions and automatic SSA](positions/README.md)
 · [Which facts survive each operation](positions/decision.md)
-· [Observation purity](doctrine-drafts.md#observation-purity).
+· [Observation purity](doctrine-drafts.md#observation-purity)
+· [Architectural review and remaining blockers](positions/review.md).
 
 After 8d8d7715 · [Multiple active functions](functions/README.md)
 · [Recommendation for review](functions/decision.md)
