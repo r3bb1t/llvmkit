@@ -23,11 +23,30 @@ def layout(emit):
     execute("ordinary", first, [(1, 2), (2, 3)])
 
 
+def fork(emit):
+    from original import reject_wrong_source
+    prices = [(1, 5), (2, 9), (3, 12), (4, 15)]
+    for mode in ("small-first", "large-first"):
+        ir, log = emit("fork", mode)
+        assert ir.count(b"phi i32") == 1
+        assert b"%small ]" in ir and b"%large ]" in ir
+        assert "forward\nreuse\nhops 1" in log
+        assert "refused open" in log and "refused other-root" in log
+        execute("fork " + mode, ir, prices)
+    ir, log = emit("manual", "valid")
+    assert "attach" not in log and "pred-match" not in log
+    execute("typed block arguments", ir, prices)
+    bad, log = emit("manual", "wrong-source")
+    assert "UseBeforeDef" in log
+    reject_wrong_source(bad)
+
+
 def study(lab, env):
     clients(lab)
     def emit(name, *args):
         return run(name, *args, cwd=lab, env=env)
     layout(emit)
+    fork(emit)
 
 
 if __name__ == "__main__":

@@ -96,3 +96,56 @@ collections of sessions. A single uniform owner type simplifies such
 storage at the cost of the empty slot and one box per active state.
 The experiments measure a single function. They do not prove a
 multi-function registry or a zero-cost strategy for moving many sessions.
+
+## Forks belong to the application
+
+[Worker and queue](examples/fork.rs) · [Typed manual merge](examples/manual.rs)
+· [Unmodified backend control](original.py)
+
+```text
+          quote captures n and n + 1
+              /             \
+        small               large
+     set x = n + 2       set x = 2(n + 1)
+        add saved n         add saved n
+             \               /
+              bill reads x
+                 + 1
+```
+
+One driver holds a movable construction owner. The application clones
+its quote and modifies each path's fee list independently. It can queue
+and reorder both jobs. The first job writes its own block's binding and
+admits the earlier operand there. A real spawned worker takes ownership
+of the driver, closes quote, resolves the saved operand after its PHI
+disappears, and emits the first incoming branch. The caller resumes
+the driver on the original thread. The join emits a real add and return
+before the other job supplies the other incoming edge. Only one writer
+operates at a time. An unrelated driver remains live.
+
+Replaying a completed job fails on the filled body. The second job
+cannot use the first job's branch-local definition, nor its evidence
+for another destination. The merge cannot consume that first operand
+directly while open. A peer rejects both handles. These controls check
+the unchanged prefix after the rejected operations. A saved SSA operand
+can cross a visit even when its original PHI retires. Its replacement
+is consulted explicitly. The saved operand still denotes n after
+the application assigns a different value to x.
+
+An explicit typed merge works too. Each `br_call` supplies the value
+from its own source. A typed destination ID can be saved before
+consuming its body and resolved to supply the late edge. In the actual
+backend a wrong same-type operand from the opposite branch passes
+`br_call` and is refused at module verification with `UseBeforeDef`.
+LLVM 22.1.4 independently refuses the emitted text. Keep this as an
+open production admission gap. No invalid graph is executed. A future
+typed edge needs availability at its own source in addition to argument
+shape. Preparing a target's argument tuple alone cannot prove this.
+
+Run `python3 original.py` on the unmodified crate and `python3 study.py`
+for both schedules at the commit adding fork.rs. With n = argc, the
+small path applies at 1 and returns 2n + 3. Large returns 3n + 3.
+Both schedules and the explicit merge returned 5, 9, 12, 15 for 1
+through 4 before and after O2. The separate unmodified run checks the
+first three inputs. Construction order can affect names and incoming
+order. It must preserve the pairing between a source and its value.

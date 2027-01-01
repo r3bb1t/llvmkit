@@ -30,3 +30,18 @@ tests or goldens. Follow the [preceding controls](../UPSTREAM.md).
   and CreateRet. The consumer returns argc + 1. No upstream expectation
   about Rust layout or branch checking cost. All comparisons use the
   preceding LLVM execution harness and unmodified operand registration.
+
+## Path schedules and incoming sources
+
+* examples/fork.rs, study.py and the optional construction component
+  exercise the Mergen and bin_lift patterns linked above. These are
+  LLVMKit-specific ordinary Rust queue, ownership transfer, scoped
+  reentry and schedule controls. Compare ../examples/receipt.rs and
+  crates/llvmkit-ir/tests/ssa_builder.rs for incomplete PHIs and
+  late predecessor insertion. The application formulas specify results.
+* examples/manual.rs and original.py follow
+  crates/llvmkit-ir/tests/block_call_typed.rs, llvmorg-22.1.4
+  docs/LangRef.rst for PHI and br, lib/IR/Dominators.cpp and
+  lib/IR/Verifier.cpp verifyDominatesUse. The wrong-source case mutates
+  only the selected binding. Both verifiers reject it independently.
+  No upstream golden or assumption about diagnostic wording is imported.
