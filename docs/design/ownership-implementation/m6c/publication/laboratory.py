@@ -125,6 +125,20 @@ def enhance(src):
             let used=self.state.preds.get(&block).map_or(0, |p| p.len());
             crate::instr_types::HungOffOperands::Phi.require_room(used,0)?;
         }""")
+    lab.replace(src / "instr_types.rs", 'crate::module::active_lab("early")',
+                '(crate::module::active_lab("early") || crate::module::active_lab("closure"))')
+    mark = 'fn terminate_prepared(&mut self,'
+    lab.replace(ssa, mark, (HERE/"demand.rs").read_text() + "\n    " + mark)
+    probe = '        if crate::module::active_lab("early") {'
+    entry = probe + '\n            let mut deltas'
+    lab.replace(ssa, entry, """        if crate::module::active_lab("closure") {
+            self.check_demand(Some((self.current_block_id()?, &targets)), None)?;
+        }
+""" + entry)
+    lab.replace(ssa, anchor, anchor + """
+        if crate::module::active_lab("closure") {
+            self.check_demand(None, Some((block, var)))?;
+        }""")
     with (src / "experiment.rs").open("a") as out:
         out.write("""
 impl Session {
@@ -149,9 +163,16 @@ def build(tmp):
 
 def probes(tmp):
     exe = build(tmp)
+    env = dict(os.environ, PAIR_CUT="")
+    env.pop("INDIRECT", None)
+    indirect = sp.check_output([exe], env=dict(env, FAULT="early", INDIRECT="1"), timeout=20)
+    lab.execute("transitive", indirect, [(x, x+10) for x in (1, 2, 9, 17)])
+    for order, delta in [("edge", 10), ("read", 20)]:
+        out = sp.check_output([exe], env=dict(env, FAULT="closure", ORDER=order), timeout=20)
+        lab.execute("transitive " + order, out, [(x, x+delta) for x in (1, 2, 9, 17)])
     for phase in ("normal", "phi", "early", "forget", "claim", "revision", "names", "slot", "use", "uses", "link",
                   "name", "completed", "constant-use", "constant-key", "leaf"):
-        result = sp.run([exe], env=dict(os.environ, FAULT=phase, PAIR_CUT=""),
+        result = sp.run([exe], env=dict(env, FAULT=phase),
                         capture_output=True, timeout=20)
         assert not result.returncode, (phase, result.stderr.decode()[-1500:])
         if phase == "early":

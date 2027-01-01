@@ -16,7 +16,14 @@ fn main() -> IrResult<()> {
     if phase == "phi" {
         return edges();
     }
+    if phase == "closure" {
+        return indirect(true, Some(std::env::var("ORDER").unwrap()));
+    }
     if phase == "early" {
+        if std::env::var_os("INDIRECT").is_some() {
+            indirect(false, None)?;
+            return indirect(true, None);
+        }
         return early();
     }
     let mut s = Session::new()?;
@@ -135,6 +142,95 @@ fn main() -> IrResult<()> {
         }
     );
     print!("{ir}");
+    Ok(())
+}
+
+// A pending read two blocks away from the destination that is too wide.
+fn indirect(preflight: bool, order: Option<String>) -> IrResult<()> {
+    let mut t = Session::new()?;
+    t.inject("early");
+    let entry = t.plain("entry")?;
+    let left = t.plain("left")?;
+    let right = t.plain("right")?;
+    let wide = t.plain("wide")?;
+    let exit = t.plain("exit")?;
+    let v = t.variable("fee")?;
+    t.at(entry, |mut b| {
+        let z = b.int_add(b.argument(), -1)?;
+        b.if_zero(z, left, right)
+    })?;
+    t.at(left, |mut b| {
+        let n = b.argument();
+        b.assign(v, n)?;
+        b.if_zero(n, wide, wide)
+    })?;
+    t.at(right, |mut b| {
+        let y = b.int_add(b.argument(), 1)?;
+        b.assign(v, y)?;
+        b.br(wide)
+    })?;
+    if order.as_deref() == Some("read") {
+        t.at(wide, |b| b.br(exit))?;
+        t.at(exit, |mut b| {
+            let prefix = b.snapshot()?;
+            assert!(matches!(
+                b.use_var(v),
+                Err(IrError::TooManyInstructionOperands { .. })
+            ));
+            assert_eq!(prefix, b.snapshot()?);
+            let z = b.int_add(b.argument(), 20)?;
+            b.ret(z)
+        })?;
+        t.seal(wide)?;
+        t.seal(exit)?;
+        print!("{}", t.verified()?);
+        return Ok(());
+    }
+    t.at(exit, |mut b| {
+        let v = b.use_var(v)?;
+        b.ret(v)
+    })?;
+    if order.as_deref() == Some("edge") {
+        let prefix = t.at(wide, |b| {
+            let prefix = b.snapshot()?;
+            assert!(matches!(
+                b.br(exit),
+                Err(IrError::TooManyInstructionOperands { .. })
+            ));
+            Ok(prefix)
+        })?;
+        assert_eq!(prefix, t.snapshot()?);
+    }
+    t.at(wide, |mut b| {
+        if preflight && order.is_none() {
+            // Stand-in for propagating the exit's demand before the edge.
+            let prefix = b.snapshot()?;
+            assert!(matches!(
+                b.use_var(v),
+                Err(IrError::TooManyInstructionOperands { .. })
+            ));
+            assert_eq!(prefix, b.snapshot()?);
+        }
+        if preflight {
+            // Independent, explicit consumer decision after the refusal.
+            let y = b.int_add(b.argument(), 10)?;
+            b.assign(v, y)?;
+        }
+        b.br(exit)
+    })?;
+    if preflight {
+        t.seal(wide)?;
+        t.seal(exit)?;
+        print!("{}", t.verified()?);
+    } else {
+        for _ in 0..2 {
+            assert!(matches!(
+                t.seal(exit),
+                Err(IrError::TooManyInstructionOperands { .. })
+            ));
+        }
+        assert!(t.verified().is_err());
+    }
     Ok(())
 }
 

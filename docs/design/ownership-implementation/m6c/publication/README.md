@@ -161,3 +161,55 @@ After 4c6a8028 see [limits and measured alternatives](limits.md).
 `python3 inspect_kernel.py` also runs [roots.rs](roots.rs) near the
 short-tag boundary. The owner experiment, carry tests and real issuer
 extraction are separate from the integrated graph runs.
+
+## Why local PHI checks are insufficient
+
+After 59cc4ab1 run `python3 laboratory.py` again. The same binary retains
+the original late refusal, the local checks, and the prospective
+[dependency walk](demand.rs) in its disposable SSA builder.
+
+```text
+left  == two occurrences ==> wide ───► exit
+right ── one occurrence ──►   |         reads fee
+                             no local fee assignment
+```
+
+With a PHI limit of two, the locally legal edge from wide to exit commits.
+A pending read in exit then needs the outgoing value of fee from wide.
+The current algorithm first goes looking for that value when sealing
+exit. Both seal attempts failed even with the two earlier local checks.
+Manually requesting the source value before branching demonstrated that
+the problem was already knowable. That manual request is a control only.
+
+**Integrated alternative.** Seed a worklist with pending entry definitions
+and the proposed read, if any. Include the proposed outgoing occurrences.
+Follow demand upstream through sources with no fixed outgoing definition.
+The block/variable pair is visited once, even in a cycle. Check incoming
+multiplicity at each required PHI. An earlier pending read remains its
+own obligation after a later assignment. The new walk reads existing
+state, produces no IR and mutates no cache. No SSA protocol is exposed.
+
+* Read first, then propose the final edge. The branch now refuses
+  immediately and the source snapshot matches. The consumer explicitly
+  supplies its own outgoing assignment and retries. Raw and O2 results
+  at argc 1, 2, 9, 17 were 11, 12, 19, 27.
+* Edge first, then propose the read. The read now refuses before installing
+  its PHI. A different explicit computation returned 21, 22, 29, 37.
+  Neither replacement is an implicit repair or a claim of equivalence.
+
+The full walk is a **reference check**, deliberately too broad for normal
+emission. In an attached component, record only the outstanding variable
+demand and incremental propagation frontier. Resolve each new dependency
+when an edge meets an existing demand or vice versa. Check the destination
+delta once per affected group. Fixed local writes cut further propagation,
+without cancelling earlier obligations. Proven simplification can avoid
+a new PHI. An ordinary writer without SSA needs no demand storage.
+
+This tests capacity, not definite assignment or abstract interpretation.
+The control conservatively follows demand for the current PHI-creating
+grammar. It does not prove a minimal PHI set, suppression of every
+redundant check, or the absence of all future seal errors. The earlier
+mixed loops run as regression controls on the same binary without the
+reduced threshold. Production must separately handle empty entry reads,
+strict versus explicit poison declarations, unseeded cycles, name
+effects and equalities established only at closure.
