@@ -1,10 +1,15 @@
 # Instruction emission · research index
 
-**Open the [recommendation](recommendation.md) first**, then the
+**[Open the mobile review](mobile.md)** to see Rust and the emitted IR
+directly on GitHub. [Read the full PDF](llvmkit-emission.pdf) for an
+offline copy with every example expanded.
+
+Read the [recommendation](recommendation.md), then the
 [instruction reference](reference.md). The [mixed caller](lab/examples/signatures.rs)
 and [application](lab/examples/application.rs) show exactly how much
-annotation reaches application code. Download [the offline handout](review.html)
-and open it locally to compare each caller with its actual IR.
+annotation reaches application code. For the interactive HTML version,
+save [the handout](review.html) to a file and open the file locally.
+GitHub's Raw view displays the HTML source.
 
 Baseline at LLVMKit `038fed9e` on `feature-71/m6-in-progress`. The
 [stronger D17 objective](../doctrine-drafts.md#d17-validity-by-construction)
