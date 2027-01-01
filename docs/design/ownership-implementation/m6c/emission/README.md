@@ -77,3 +77,19 @@ The deliberate caught application panic in the driver is expected.
 store sequence with instruction records and compiler failures inside
 the operation layer. The runner includes a caught application failure
 between complete instructions in this example.
+
+## Proposed instruction reference
+
+[Review the public surface](reference.md). For inventory coverage,
+use local LLVM source snapshots for [22.1.4](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/Instruction.def)
+and [main at 37a0e59ee724](https://github.com/llvm/llvm-project/blob/37a0e59ee72492276934be3e9fa1963fff570b6f/llvm/include/llvm/IR/Instruction.def).
+Set `LLVM_RELEASE` and `LLVM_MAIN` to their respective `llvm` directories.
+
+```sh
+python3 catalog.py "$LLVM_RELEASE/include/llvm/IR/Instruction.def" "$LLVM_MAIN/include/llvm/IR/Instruction.def"
+```
+
+Omit the second argument for a release-only check. The check compares
+names against the reference and catches missing release rows. It
+measures documentation coverage, separate from tested constructors
+and semantic validation.
