@@ -20,8 +20,9 @@ parser work, analysis and performance outside this investigation.
 - [x] Compare concrete restricted reborrows and sealed capabilities.
 - [x] Carry runtime exact shapes through shared generic loops.
 - [x] Compose selectors across nested records and arrays of records.
-- [ ] Audit each direct result against actual effects and inspect the
-  external caller through rust-analyzer. Consolidate a recommendation.
+- [x] Audit each direct result against actual effects and inspect the
+  external caller through rust-analyzer.
+- [ ] Exercise real early errors inside scoped entry and consolidate a recommendation.
 
 ## Verification boundary
 
@@ -61,3 +62,7 @@ the research directory.
 ## Memory
 
 [Typed nested projection](records.md) includes [the actual verified IR](records.ll) and isolates two production array restrictions. The LLVM oracle rejects a corrupted GEP in this example.
+
+## Production effects
+
+[Signature by signature](effects.md) with an [actual LLVMKit caller](production.rs) and the existing protected record caller. The runner checks both independently through LLVM.

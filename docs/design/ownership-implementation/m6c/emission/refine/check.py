@@ -42,6 +42,12 @@ def run(version):
     with tempfile.TemporaryDirectory() as tmp:
         exe = str(Path(tmp)/"program")
         rust = ["rustc",tc,"--edition=2024","-Dwarnings","-o",exe]
+        for source, args in [("production.rs", []), ("../../../record-protected.rs", ["2"])]:
+            sp.run([*rust,source,*flags],check=True)
+            ir = sp.check_output([exe,*args], text=True)
+            verify(Path(source).stem,ir)
+            if source == "production.rs":
+                print(ir)
         sp.run([*rust,"weak.rs"],check=True)
         sp.run([exe],check=True)
         count = 0
