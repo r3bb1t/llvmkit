@@ -27,7 +27,7 @@ controls beside the successful experiments.
   edits. Erasure retires an ID. Replacement of uses never silently redirects it.
 - [x] Compare borrowing, moving the owner and scoped construction. Exercise
   ordinary sum, consumption, early return, forgotten handles and panic.
-- [ ] Try multiple live blocks, late edges, PHI completeness, loops,
+- [x] Try multiple live blocks, late edges, PHI completeness, loops,
   persistent definitions, declarations and mutual calls. Probe which
   facts can become permanent at the last instruction.
 - [ ] Test independent owners of the same Rust type inside storage.
@@ -53,3 +53,11 @@ the current branch and is checked against the remote head.
 [Sum and the borrowed-parent counterexample](sum.md) compare a final
 statement with a returned module. Run `python3 trial.py sum` and
 `python3 trial.py sum stable` here. Next test runtime-sized construction.
+
+## Dynamic discovery
+
+[Graph traversal and mutual calls](discover.md) shows how the ordinary
+next-block decision can return a complete view. Run `python3 trial.py discover`
+and `python3 trial.py discover stable`. Open arbitrary input still needs a
+real end signal. The probe checks independent loans interleaved over time.
+Simultaneous disjoint writers and owner identity need separate treatment.

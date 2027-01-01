@@ -39,6 +39,21 @@ def check(source, flags, controls, reader=True):
                 assert result.count("  %v0 = add i64 %x, %y") == 4
                 assert result.count("ret i64 %v0") == 4
                 assert result.count(" = add ") == 4
+            if name == "discover":
+                import re
+                texts = dict(chunk.split("\n", 1) for chunk in result.split("; case ")[1:])
+                assert len(texts) == 8
+                for width in (2, 4, 16, 128):
+                    rows = [texts[f"w{width}_{rev}"] for rev in ("true", "false")]
+                    for ir in rows:
+                        assert "b999" not in ir
+                        assert ir.count("call i64 @Odd") == ir.count("call i64 @Even") == 1
+                        assert ir.count(" = phi i64") == width + 1
+                        assert ir.count("[ %b1_1, %b1 ]") == width + 2
+                        assert "%b2_in = phi i64 [ %b1_1, %b1 ], [ %b1_1, %b1 ]" in ir
+                        assert "i64 0, label %b1" in ir and "i64 1, label %b2" in ir
+                        assert "add i64 %seed, 3" in ir
+                        assert set(map(int, re.findall(r"^b(\d+):", ir, re.M))) == set(range(1, width+2))
             sp.run(compiler("read.rs", exe, *link("llvmkit-asmparser")), check=True)
             sp.run([exe], input=result, text=True, check=True)
         else:
@@ -50,5 +65,7 @@ if name == "sum":
     check("borrow.rs", [], {}, reader=False)
     check("sum.rs", guard(), dict(after="E0382", twice="E0382", width="E0308", foreign="E0716",
                                  previous="E0308", premature="E0599", escape="lifetime"))
+elif name == "discover":
+    check("discover.rs", [], dict(reuse="E0382", block_closed="E0382", ordinary="E0599"))
 else:
     raise SystemExit("Unknown trial")
