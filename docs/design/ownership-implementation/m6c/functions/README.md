@@ -214,3 +214,77 @@ receiver offers arithmetic, call, br and ret. The split point offers
 emit and ret. The borrowed emitter offers arithmetic and call without
 terminators. The split syntax is a feasibility probe, not a requirement
 for ordinary consumers.
+
+## Cost of keeping functions open
+
+Run `cargo +1.96.0 run --locked --example layout` and
+`python3 measure.py`. The latter needs space for a disposable copy and
+a separate build in TMPDIR. Compare [layouts](examples/layout.rs),
+[the same functions four ways](examples/rounds.rs) and [instrumentation](measure.py).
+
+### Representation on x86-64, Rust 1.96.0
+
+| Measured object | Bytes |
+|---|---:|
+| Backend Module / Unit without SSA | 32 / 32 |
+| Unit with opt-in table / empty table header | 56 / 24 |
+| Existing SsaState / one attached row including symbol | 336 / 352 |
+| Symbol alone / with inline optional state / with optional boxed state | 16 / 352 / 24 |
+| Persistent Body / admitted Target | 16 / 16 |
+| Bound / Publisher / LayoutToken / Local | 16 / 8 / 8 / 8 |
+| Point / open adapter Block | 40 / 160 |
+| IntValueId / local Word | 16 / 16 |
+
+The two per-symbol alternatives measure tuples, not changes to production
+FunctionData. In a module with 256 declarations the opt-in table reserves
+zero rows until the first attachment. One or two attachments reserved four
+rows (1,408 bytes), five reserved eight (2,816), 64 reserved 64 (22,528)
+and 256 reserved 256 (90,112). These are backing-array bytes only. They
+exclude allocator costs, nested maps and the graph. The current backend
+still stores its own sealing set. Compare the earlier
+[disposable placement trial](../growth/lineage/paths/README.md#placement).
+This lab deliberately retains its rows until the end. It demonstrates
+zero extra **automatic SSA** storage in the ordinary owner and no slot
+in every declaration. It does not establish a final release policy, a
+zero-cost graph seal or a production layout.
+
+### Work on a fixed program
+
+The native typed control declares a chain and leaves **64 plain bodies**
+open at once. It stores typed block and integer IDs, emits two rounds
+in reverse function order, then links the calls in source order. No
+automatic SSA state participates. LLVM gives 193, 194, 203, 230 for
+argc 1, 2, 11, 38 before and after O2.
+
+The four smaller variants compute the same two-stage chain with 32
+additions each, a typed call and two returns. All four printed exactly
+the same IR, giving 97, 98, 107, 134 on those inputs. The temporary
+instrumented copy also matched the original bytes in all five cases.
+
+| Inside BEGIN … END | Selected sets | SSA function admissions | SSA label admissions | Dynamic positions | Publication starts |
+|---|---:|---:|---:|---:|---:|
+| Plain IDs, reopen every round | 0 | 0 | 0 | 66 | 67 |
+| Direct, one visit per function | 2 | 2 | 2 | 2 | 67 |
+| Two locals, group arithmetic | 1 | 4 | 4 | 4 | 67 |
+| Two locals, alternate each operation | 1 | 69 | 69 | 69 | 67 |
+| 64 plain bodies | 0 | 0 | 0 | 192 | 255 |
+
+A selected set can contain several keys. Each small SSA variant admits
+one target at the adapter. Each publisher open also looks up the
+argument. Grouping takes two arithmetic visits and two final returns.
+Alternating takes two argument reads, 64 adds, a call and two returns.
+Even a pure argument read in this prototype opens the backend. The
+instrumentation counts calls to begin_publication, **not** distinct
+revision increments or total runtime checks. The extra outer checks do
+not buy new evidence on every append. The ordinary direct path is the
+simplest baseline to beat.
+
+The frontend trace covers the whole program including setup and audit.
+The eager ten-visit driver requests 10 target and 10 global admissions,
+including visits that do not use them. The scoped batch requests two
+and one. Both have 28 selection calls, 30 SSA writer admissions, 30
+predecessor comparisons, 24 label admissions and five direct calls.
+The extra worker declaration accounts for 52 versus 51 publication
+starts. This is a deliberately eager stress control. An application can
+request independent operands only when needed. Holding a root saves
+adapter work but leaves production's validation underneath intact.

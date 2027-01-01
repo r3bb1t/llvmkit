@@ -364,3 +364,14 @@ impl<'p, 'm, 'r> Block<'p, 'm, 'r> {
         self.b.ret(x.0)
     }
 }
+
+impl Unit<Active> {
+    /// Instrumentation: initialized rows, reserved rows and stride. Excludes nested heaps.
+    pub fn rows(&self) -> (usize, usize, usize) {
+        (
+            self.extra.0.len(),
+            self.extra.0.capacity(),
+            size_of::<Slot>(),
+        )
+    }
+}

@@ -40,3 +40,12 @@ directory. The matching local sources were consulted.
   original frontend examples following the same LLVM call and arithmetic
   semantics above. The oracle adds both fee series to input plus ten.
   The external tools see complete code only. Refused inputs stay local.
+
+* examples/rounds.rs compares the native typed builder and three ways of
+  using the restricted adapter. Compare tests/ownership_boundaries.rs for
+  position_at_end_dyn, tests/builder_call.rs and the same LLVM call and
+  arithmetic definitions. The number of stages, reversed round order and
+  sum oracle are original. examples/layout.rs measures Rust representations,
+  with no upstream ABI claim. measure.py follows the private copy pattern
+  in [forward.py](../growth/lineage/forward.py) and adds only trace points
+  to temporary sources. Its event counts describe this checkout, not LLVM.
