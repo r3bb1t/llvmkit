@@ -15,7 +15,7 @@ def validate(needle,labels):
         assert not {"use_var","params","state","ret","assign"}&labels
     elif "int_add(a, x)" in needle:
         assert {"br","br_call","switch","int_add","params","ret","resolve","use_var"}<=labels
-        assert not {"seal","terminate_rows","current","row","project","publisher"}&labels
+        assert not {"seal","terminate_prepared","current","group","operands","publisher"}&labels
     else:
         assert {"at","function","target","plain","seal","shortcut"}<=labels
         assert not {"int_add","switch","ret","br_call"}&labels

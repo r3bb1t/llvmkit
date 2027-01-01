@@ -56,6 +56,7 @@ def run(tmp):
         ir,events=emit(exe,schedule,"ordinary")
         assert (ir,events)==emit(exe,schedule,"scoped")
         assert events.count("project")==3 and events.count("registered")==10
+        assert events.count("lower-row")==3
         rows=[l for l in ir.splitlines() if b" = phi i32 " in l]
         assert len(rows)==5
         for i,row in enumerate(rows):

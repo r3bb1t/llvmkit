@@ -11,21 +11,23 @@ type Writer<'s, 'm> = SsaBuilder<'s, 'm, B, ConstantFolder, i32>;
 type Decl = BlockId<i32, B, (i32, i32)>;
 pub type Var = IntVariable<i32, B>;
 
-// All arguments come from the same invariant source point. This row
-// lives only until the single terminator operation commits or refuses.
-#[derive(Clone, Copy)]
-pub(super) struct Row {
-    dst: ValueSlot,
-    operands: [ValueSlot; 2],
-}
-struct Group<'m> {
+// The issuer carries the actual admitted columns with the only way to
+// supply a mixed terminator. Ordinary edges must have no declared inputs.
+pub(super) struct Group<'m> {
     dst: ValueSlot,
     columns: [ParameterPhi<'m>; 2],
     operands: [ValueSlot; 2],
     count: usize,
 }
-pub(super) struct Batch<'m>(Vec<Group<'m>>);
-
+pub(super) struct Prepared<'m> {
+    kind: InstructionKindData,
+    groups: Batch<'m>,
+}
+pub(super) enum Batch<'m> {
+    Plain,
+    One(Group<'m>),
+    Switch(Vec<Group<'m>>),
+}
 fn columns<'m, T: ModuleBrand>(
     m: ModuleRef<'m, T>,
     dst: ValueSlot,
@@ -53,58 +55,42 @@ fn columns<'m, T: ModuleBrand>(
     };
     Ok([next()?, next()?])
 }
-pub(super) fn prepare<'m, T: ModuleBrand>(
-    m: ModuleRef<'m, T>,
-    targets: &[ValueSlot],
-    rows: &[Row],
-) -> IrResult<Batch<'m>> {
-    let mut groups: Vec<Group<'m>> = Vec::new();
-    if rows.is_empty() {
-        for &dst in targets {
-            crate::basic_block::require_no_block_parameters(m, dst)?;
-        }
-        return Ok(Batch(groups));
-    }
-    if targets.len() != rows.len() {
-        return Err(IrError::SsaForeignBlock);
-    }
-    for (&dst, row) in targets.iter().zip(rows) {
-        if row.dst != dst {
-            return Err(IrError::SsaForeignBlock);
-        }
-        if let Some(g) = groups.iter_mut().find(|g| g.dst == dst) {
-            if g.operands != row.operands {
-                return Err(IrError::AmbiguousPhiIncoming {
-                    block: crate::ssa_builder::block_name(m, dst),
-                });
-            }
-            g.count += 1;
-        } else {
-            eprintln!("project");
-            let columns = columns(m, dst)?;
-            groups.push(Group {
-                dst,
-                columns,
-                operands: row.operands,
-                count: 1,
-            });
+impl<'m> Prepared<'m> {
+    pub(super) fn plain(kind: InstructionKindData) -> Self {
+        Self {
+            kind,
+            groups: Batch::Plain,
         }
     }
-    for g in &groups {
-        for col in &g.columns {
+    pub(super) fn unpack(self) -> (InstructionKindData, Batch<'m>) {
+        (self.kind, self.groups)
+    }
+}
+impl Group<'_> {
+    fn reserve(&self) -> IrResult<()> {
+        for col in &self.columns {
             crate::instr_types::HungOffOperands::Phi
-                .require_room(col.payload.incoming.borrow().len(), g.count)?;
+                .require_room(col.payload.incoming.borrow().len(), self.count)?;
+        }
+        Ok(())
+    }
+    fn write(&self, edit: &crate::module::PendingSemanticEdit<'_>, src: ValueSlot) {
+        for _ in 0..self.count {
+            for (col, v) in self.columns.iter().zip(self.operands) {
+                edit.append_checked_phi_incoming(col.payload, col.id, v, src);
+                eprintln!("registered");
+            }
         }
     }
-    Ok(Batch(groups))
 }
 impl Batch<'_> {
     pub(super) fn write(self, edit: &crate::module::PendingSemanticEdit<'_>, src: ValueSlot) {
-        for g in self.0 {
-            for _ in 0..g.count {
-                for (col, v) in g.columns.iter().zip(g.operands) {
-                    edit.append_checked_phi_incoming(col.payload, col.id, v, src);
-                    eprintln!("registered");
+        match self {
+            Self::Plain => {}
+            Self::One(g) => g.write(edit, src),
+            Self::Switch(groups) => {
+                for g in groups {
+                    g.write(edit, src)
                 }
             }
         }
@@ -270,7 +256,7 @@ impl Target {
         Edge { to: self, pair }
     }
 }
-impl<'d> Block<'_, '_, 'd> {
+impl<'m, 'd> Block<'_, 'm, 'd> {
     fn fixed(&self, id: LabInt) -> Word<'d> {
         Word {
             id,
@@ -367,32 +353,40 @@ impl<'d> Block<'_, '_, 'd> {
             .int_cmp::<i32, _, _, _>(IntPredicate::Eq, id, 0i32, "zero")?;
         self.b.cond_br(c, yes.0, no.0)
     }
-    fn row(&mut self, edge: Edge<'d>) -> IrResult<Row> {
+    fn operands(&mut self, edge: Edge<'d>) -> IrResult<[ValueSlot; 2]> {
         eprintln!("lower-row");
-        let dst = self.b.admit_target(&edge.to.label)?;
         let (x, y) = edge.pair;
-        let x = self
-            .current(x)?
-            .erase_shape()
-            .slot_in(self.b.module_ref())?;
-        let y = self
-            .current(y)?
-            .erase_shape()
-            .slot_in(self.b.module_ref())?;
-        Ok(Row {
+        Ok([
+            self.current(x)?
+                .erase_shape()
+                .slot_in(self.b.module_ref())?,
+            self.current(y)?
+                .erase_shape()
+                .slot_in(self.b.module_ref())?,
+        ])
+    }
+    fn group(&mut self, edge: Edge<'d>) -> IrResult<Group<'m>> {
+        let dst = self.b.admit_target(&edge.to.label)?;
+        let operands = self.operands(edge)?;
+        let columns = columns(self.b.module_ref(), dst)?;
+        eprintln!("project");
+        Ok(Group {
             dst,
-            operands: [x, y],
+            operands,
+            columns,
+            count: 1,
         })
     }
     pub fn br_call(mut self, edge: Edge<'d>) -> IrResult<()> {
-        let row = self.row(edge)?;
-        let kind = BranchKind::Unconditional(row.dst);
-        self.b.terminate_rows(
-            InstructionKindData::Br(BranchInstData {
-                kind: PublicationStorage::new(kind),
-            }),
-            &[row],
-        )
+        let g = self.group(edge)?;
+        g.reserve()?;
+        let kind = InstructionKindData::Br(BranchInstData {
+            kind: PublicationStorage::new(BranchKind::Unconditional(g.dst)),
+        });
+        self.b.terminate_prepared(Prepared {
+            kind,
+            groups: Batch::One(g),
+        })
     }
     pub fn switch(self, v: Word<'d>, default: Edge<'d>, cases: &[(i32, Edge<'d>)]) -> IrResult<()> {
         self.switch_impl::<true>(v, default, cases)
@@ -415,49 +409,54 @@ impl<'d> Block<'_, '_, 'd> {
             .current(v)?
             .erase_shape()
             .slot_in(self.b.module_ref())?;
-        let mut rows = vec![self.row(default)?];
+        crate::instr_types::HungOffOperands::Switch.require_room(0, cases.len())?;
+        let mut groups = vec![self.group(default)?];
+        let mut by_label =
+            std::collections::HashMap::from([(default.to.label, (0usize, default.pair))]);
         let mut keys = std::collections::BTreeSet::new();
+        let mut order = Vec::with_capacity(cases.len());
         for &(k, e) in cases {
             if !keys.insert(k) {
                 return Err(IrError::DuplicateSwitchCase);
             }
-            let same = e.to.label == default.to.label
-                && e.pair.0.id == default.pair.0.id
-                && e.pair.1.id == default.pair.1.id;
-            if same && REUSE {
-                rows.push(rows[0]);
+            let idx = if let Some(&(i, prior)) = by_label.get(&e.to.label) {
+                let identical = prior.0.id == e.pair.0.id && prior.1.id == e.pair.1.id;
+                if !(REUSE && identical) && self.operands(e)? != groups[i].operands {
+                    return Err(IrError::AmbiguousPhiIncoming {
+                        block: block_name(self.b.module_ref(), self.b.current_block_id()?),
+                    });
+                }
+                groups[i].count += 1;
+                i
             } else {
-                rows.push(self.row(e)?);
-            }
+                let idx = groups.len();
+                groups.push(self.group(e)?);
+                by_label.insert(e.to.label, (idx, e.pair));
+                idx
+            };
+            order.push((k, idx));
         }
-        crate::instr_types::HungOffOperands::Switch.require_room(0, cases.len())?;
-        let mut payload = SwitchInstData::new(cond, rows[0].dst);
-        // Validate repeated sources before materializing any case constant.
-        for (i, row) in rows.iter().enumerate() {
-            if rows[..i]
-                .iter()
-                .any(|r| r.dst == row.dst && r.operands != row.operands)
-            {
-                return Err(IrError::AmbiguousPhiIncoming {
-                    block: block_name(self.b.module_ref(), self.b.current_block_id()?),
-                });
-            }
+        for g in &groups {
+            g.reserve()?;
         }
-        for ((key, _), row) in cases.iter().zip(&rows[1..]) {
-            let k = self
+        let mut payload = SwitchInstData::new(cond, groups[0].dst);
+        for (k, i) in order {
+            let value = self
                 .b
                 .cursor
                 .module()
                 .i32_type()
-                .const_int(*key)
+                .const_int(k)
                 .slot_trusting_same_module();
             payload
                 .cases
                 .get_mut()
-                .push((PublicationCell::new(k), row.dst));
+                .push((PublicationCell::new(value), groups[i].dst));
         }
-        self.b
-            .terminate_rows(InstructionKindData::Switch(payload), &rows)
+        self.b.terminate_prepared(Prepared {
+            kind: InstructionKindData::Switch(payload),
+            groups: Batch::Switch(groups),
+        })
     }
 }
 pub enum Operand<'d> {

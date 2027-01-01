@@ -58,12 +58,17 @@ def prepare(tmp):
     # Keep one existing linker and one reverse-use registration mechanism.
     replace(ssa,"    fn terminate(&mut self, kind: InstructionKindData) -> IrResult<()> {",
             """    fn terminate(&mut self, kind: InstructionKindData) -> IrResult<()> {
-        self.terminate_rows(kind, &[])
+        self.terminate_prepared(mixed::Prepared::plain(kind))
     }
-    fn terminate_rows(&mut self, kind: InstructionKindData, rows: &[mixed::Row]) -> IrResult<()> {""")
+    fn terminate_prepared(&mut self, prepared: mixed::Prepared<'ctx>) -> IrResult<()> {
+        let (kind,batch)=prepared.unpack();""")
     replace(ssa,"        let targets = crate::cfg::kind_successor_ids(&kind);",
             """        let targets = crate::cfg::kind_successor_ids(&kind);
-        let batch = mixed::prepare(self.module_ref(), &targets, rows)?;""")
+        if matches!(&batch,mixed::Batch::Plain) {
+            for &dst in &targets {
+                crate::basic_block::require_no_block_parameters(self.module_ref(),dst)?;
+            }
+        }""")
     replace(ssa,"        cursor.link_ssa_terminator(&edit, kind);",
             """        batch.write(&edit, src);
         cursor.link_ssa_terminator(&edit, kind);""")

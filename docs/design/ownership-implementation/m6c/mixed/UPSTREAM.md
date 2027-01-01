@@ -62,3 +62,9 @@ and the [prior prefix test](../positions/prefix.rs).
   obligations above. Its Rust-specific control is the time of first
   demand relative to graph closure. The independent computation uses
   twice the first argument plus the second argument and the path fee.
+
+* [suite.py](suite.py) runs the archived join, loop, ordering,
+  simplification and compile checks plus downstream LSP in one clean
+  build. The grouped alternative after 7f656a75 applies the same
+  switch and PHI occurrence law. The structural cost comparison counts
+  adapter events only. No LLVM operation-count expectation is implied.

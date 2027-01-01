@@ -5,6 +5,24 @@ one internal exclusive publisher with short reborrows, and [observation
 purity](../doctrine-drafts.md#observation-purity). Research only. The
 return-type and publication investigation stays separate.
 
+## Reproduce
+
+From `docs/design/ownership-implementation/m6c/mixed` use Rust and
+rust-analyzer 1.96.0, available offline Cargo dependencies, an executable
+TMPDIR with room for an isolated build and LLVM_AS, LLVM_OPT,
+LLVM_USELISTORDER and LLVM_LLI pointing to LLVM 22.1.4's llvm-as,
+opt, verify-uselistorder and lli. The scripts use the existing
+[M6C research environment](../erasure/rules.md#reproduce-this-series).
+
+```sh
+python3 -B navigation.py     # production rust-analyzer
+python3 -B original.py       # unmodified crate
+python3 -B suite.py          # mixed workspace, external callers and LSP
+```
+
+Individual runs below record the evolving experiments. The suite
+shares one temporary build across the current mixed checks.
+
 **Question.** Which identities must a caller keep when an automatic
 read creates, changes or removes a PHI in a parameterized block? Compare
 keeping the declared objects, privately simplifying their uses, and
@@ -38,8 +56,8 @@ warnings mean these counts are navigation aids, not a coverage claim.
   and sealing use that history. Retirement recurses only through tracked
   automatic users. Declared parameters must never enter that set.
 
-Plan to combine the typed constructor with the real automatic reader,
-existing use registration and verifier in a disposable copy. Compare
+The studies below combine the typed constructor with the real automatic
+reader, use registration and verifier in a disposable copy. Compare
 snapshots, registered occurrences, emitted IR and executable answers
 separately. [Provenance](UPSTREAM.md).
 
@@ -48,7 +66,7 @@ separately. [Provenance](UPSTREAM.md).
 [External client](client.rs) · [Temporary adapter](mixed.rs) · [Integration](lab.py)
 · [Differential driver](exercise.py)
 
-Run `python3 -B exercise.py` from this directory. Use the same pinned
+Run `python3 -B exercise.py` at `ff4d3f8e` or later from this directory. Use the same pinned
 environment as the [previous study](../positions/README.md#reproduce-the-results).
 The copy uses production Rust at `9247ef3b`. This is a fixed two-i32
 signature. It uses actual typed block construction, SSA demand, sealing,
@@ -113,8 +131,8 @@ loan experiment, not approval of a per-block macro.
 
 ## Loop with a late switch backedge
 
-Run `python3 -B exercise.py` with the loop additions following
-`ff4d3f8e`. [The worker](client.rs) moves the entire owner and retained
+Run `python3 -B exercise.py` at `53365280` or later.
+[The worker](client.rs) moves the entire owner and retained
 application state after ending the header. No parallel mutation or
 implicit current context is involved.
 
@@ -153,8 +171,8 @@ schedules.
 
 ## Do we need a second identity?
 
-Run [python3 -B alternatives.py](alternatives.py) with the changes
-following `53365280`. The diagnostic parameter key is an attachment,
+Run [python3 -B alternatives.py](alternatives.py) at `c5001893` or later.
+The diagnostic parameter key is an attachment,
 typed target and ordinal. No new global allocator is required. The
 ordinary client can keep the typed label and destructure its parameters.
 
@@ -190,7 +208,7 @@ It proves no general cyclic simplification law.
 
 ## Refused batches and actual source
 
-The same alternatives driver changes one last case on the same live
+At `c5001893` the same alternatives driver changes one last case on the same live
 source. Conflicting arguments for a repeated target, a duplicate key,
 a sealed destination and a foreign destination are each refused. Before
 each attempt capture the hidden state **after** acquiring the source
@@ -216,7 +234,7 @@ lowering and registration. It is not a timing result.
 ## Downstream type controls
 
 Run [python3 -B checks.py](checks.py) and [python3 -B consumer_lsp.py](consumer_lsp.py)
-on the client and adapter at `c5001893`. The client and a scoped
+at `d67a9bc9`. The client and a scoped
 capture compile. Thirteen changes fail with selected diagnostics.
 
 * E0308 for missing or extra arguments, a wrong operand family,
@@ -246,7 +264,7 @@ API inventory. Watcher warnings did not prevent the requests.
 
 ## Two first writers and heterogeneous arguments
 
-Run [python3 -B original.py](original.py) from this directory. It uses
+Run [python3 -B original.py](original.py) at `58c5bef2` or later. It uses
 the existing functions Cargo manifest to select an **unmodified**
 llvmkit-ir artifact at `9247ef3b`. This is independent of the temporary
 mixed adapter.
@@ -282,8 +300,8 @@ mixed lowering for arbitrary signatures.
 
 ## Two destinations with opposite orders
 
-Run `python3 -B exercise.py` with the scatter and reverse schedules
-following `58c5bef2`. One switch sends (x, y) to the first destination
+Run `python3 -B exercise.py` at `7f656a75` or later.
+One switch sends (x, y) to the first destination
 and (y, x) to the second, alternating targets across the default and
 three cases. A different predecessor contributes only to the first.
 Emit it either before or after the switch. The first automatic read
@@ -300,3 +318,38 @@ answers for both visit orders and entry styles. For n = argc, the
 weighted cost is 4n + 11 on the first route, 4n + 12 on the second
 and 4n + 30 on the late route. For n from 1 through 7 the results were
 16, 19, 24, 46, 31, 35, 39 raw and optimized.
+
+## One preparation per destination
+
+The first adapter at `7f656a75` prechecked ambiguous inputs in a
+pairwise scan and checked again when grouping. It reused only the
+default row. The revised [private issuer](mixed.rs) instead owns the
+actual instruction kind and its admitted column groups together. It
+derives the ordinary one-row case directly. The switch uses a temporary
+label index and records each case in order. A repeated target with the
+same input identities reuses the group even if it is not the default.
+Differently named incoming definitions are compared after resolving
+their actual current representatives. Column and capacity admission
+happen before materializing case constants. The mixed batch has no
+public constructor. The existing SSA linker still derives predecessors
+from the actual terminator and registers the explicit inputs inside
+the same publication guard.
+
+Use `python3 -B suite.py` from this directory for the revised adapter.
+The scatter driver checks three lowerings and three projections for
+five edges across two source terminators, with ten registrations.
+The common single-destination branch needs no grouping collection
+in the adapter. The switch prototype allocates temporary collections,
+including both a label index and a case ordering vector. No allocation
+or latency guarantee follows. On the plain path the test adapter
+additionally checks the existing no-parameters rule.
+
+For the upstream negative check use the 22.1.4 source tree and matching tool.
+
+```sh
+"$LLVM_AS" "$LLVM_SOURCE/test/Verifier/AmbiguousPhi.ll" -o /dev/null
+```
+
+Expect rejection for different incoming values from the same block.
+The mixed adapter additionally refuses that batch before recording any
+of its edges. The assembly check alone cannot establish that property.
