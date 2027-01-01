@@ -10,7 +10,7 @@ or [drafts](../doctrine-drafts.md). Keep the
 
 * [Production inventory and access probes](inventory.md) trace public paths and internal dependencies using symbol queries, rustdoc
   and ordinary downstream Rust. Include hidden methods and associated types.
-* Replace the [classified DCE example](../../../classified-instruction-operands.md)
+* [Graph caller and compiler evidence](graph.md) replace the [classified DCE example](../../../classified-instruction-operands.md)
   and the [block argument example](../../../../type-safety-vs-llvm.md).
   Check order, multiplicity, direct global references, reverse users and PHI roles.
 * Try to break a narrow internal issuer at its own privacy level. Compare

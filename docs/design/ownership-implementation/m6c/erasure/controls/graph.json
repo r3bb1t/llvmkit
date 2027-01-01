@@ -1,0 +1,8 @@
+[
+  ["wrong branch type", "head.call((x,))", "head.call((ptr,))", "E0277", "IntoIntValue"],
+  ["missing branch argument", "head.call((x,))", "head.call(())", "E0277", "CallArgs"],
+  ["resolve equality key", "let rhs = uses.next().unwrap();", "let rhs = uses.next().unwrap(); let _ = m.resolve(lhs.operand_key());", "E0277", "ViewIn"],
+  ["project erased endpoint", "let rhs = uses.next().unwrap();", "let rhs = uses.next().unwrap(); let _ = lhs.erased_operand();", "E0599", "erased_operand"],
+  ["mix identity and instruction", "let queue = candidates(select)?;", "let queue: Vec<InstructionId<_>> = dependencies(select)?;", "E0308", "Identity"],
+  ["access private slot", "let rhs = uses.next().unwrap();", "let rhs = uses.next().unwrap(); let _ = lhs.operand_key().raw;", "E0616", "private"]
+]
