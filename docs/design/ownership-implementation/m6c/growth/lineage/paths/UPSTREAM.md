@@ -45,3 +45,20 @@ tests or goldens. Follow the [preceding controls](../UPSTREAM.md).
   lib/IR/Verifier.cpp verifyDominatesUse. The wrong-source case mutates
   only the selected binding. Both verifiers reject it independently.
   No upstream golden or assumption about diagnostic wording is imported.
+
+## Loop, independent paths and finite completion family
+
+* examples/carried.rs adapts the loop control in ../examples/nested.rs
+  to a header, carried sum and a latch. The three schedules change only
+  observation reuse. examples/bypass.rs extends the late predecessor
+  control in ../examples/cascade.rs. Compare llvmorg-22.1.4
+  lib/IR/Dominators.cpp, lib/IR/Verifier.cpp and docs/LangRef.rst for
+  integer addition, conditional branches and the PHI edge use. The
+  application equations are in the [research notes](README.md).
+* examples/enumerate.rs and oracle_paths.py are a Rust-only finite
+  differential check of availability under future extensions, with
+  repeated targets and cycles. Compare LLVM 22.1.4
+  unittests/IR/DominatorTreeTest.cpp and
+  crates/llvmkit-ir/src/ir_builder/position.rs. The independent Python
+  oracle uses only forward reachability. No cyclic arbitrary IR is
+  executed. The count follows from the explicitly enumerated domain.

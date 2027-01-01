@@ -41,12 +41,38 @@ def fork(emit):
     reject_wrong_source(bad)
 
 
+def loops(emit):
+    reference = None
+    for mode, walks, follows in [("local", 1, 1), ("fresh", 8, 8), ("witness", 1, 8)]:
+        ir, log = emit("carried", mode)
+        if reference is None:
+            reference = ir
+        assert ir == reference
+        assert "refused open" in log and "refused other-root" in log
+        counts = Counter(log.split("BEGIN\n")[1].split("END\n")[0].splitlines())
+        print(mode, counts)
+        assert counts["proof walk"] == walks and counts["visit"] == 4 * walks
+        assert counts["edge"] == 5 * walks and counts["hops 0"] == follows
+        assert counts["reuse"] == (7 if mode == "witness" else 0)
+        assert not counts["legacy-cross"]
+        execute(mode, ir, [(n, 3*n+2) for n in range(1, 6)])
+    for mode in ("bypass", "through"):
+        ir, log = emit("bypass", mode)
+        assert "refused open" in log
+        assert (b"phi i32" in ir) == (mode == "bypass")
+        execute(mode, ir, [(1, 3), (2, 41 if mode == "bypass" else 4),
+                           (3, 41 if mode == "bypass" else 6)])
+
+
 def study(lab, env):
     clients(lab)
     def emit(name, *args):
         return run(name, *args, cwd=lab, env=env)
     layout(emit)
     fork(emit)
+    loops(emit)
+    from oracle_paths import check
+    assert check(emit("enumerate")[0].decode())["reachable refusals despite proof"] == 18
 
 
 if __name__ == "__main__":

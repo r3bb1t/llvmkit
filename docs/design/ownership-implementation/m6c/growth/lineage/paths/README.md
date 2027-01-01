@@ -149,3 +149,84 @@ Both schedules and the explicit merge returned 5, 9, 12, 15 for 1
 through 4 before and after O2. The separate unmodified run checks the
 first three inputs. Construction order can affect names and incoming
 order. It must preserve the pairing between a source and its value.
+
+## Cross-block admission under growth
+
+[Admission query](availability.rs) · [Typed adapter](history.rs) ·
+[Loop](examples/carried.rs) · [Late bypass](examples/bypass.rs)
+
+```text
+entry → pre (initial) → header (total) → exit
+                          ↓        ↑
+                        body → latch (next)
+```
+
+Preserve an admitted local through arithmetic. When reopening a saved
+operand, resolve its authorized replacement and use the actual definition
+site. A known constant or argument, a normal entry definition or an
+earlier definition at the same live append end requires no predecessor
+walk in this grammar. Otherwise walk backwards from the proposed use.
+Stop each route when it meets the defining block. A visited open input
+before reaching that block leaves room for a bypass. Reaching entry
+without the definition disproves dominance. Visit each node once and
+require a route to the definition. A cycle by itself supplies no proof.
+An admitted route depends on the closed part only. The defining block
+can still acquire a predecessor.
+
+In the loop the body can use the header's total while the header is
+open. The new value can supply the latch's edge. That value is refused
+as a plain exit operand because entry can reach exit without the body.
+The initial preheader instruction fails at the closed exit while the
+header is open and succeeds once the header is closed. The separate
+bypass example has a real path around the candidate definition. It
+retains a registered SSA use instead of guessing. For argc 1, 2, 3,
+the bypass returned 3, 41, 41 and the other continuation returned
+3, 4, 6 both raw and after O2.
+
+### Reuse cost
+
+Run `python3 study.py` at the commit introducing carried.rs.
+The region between BEGIN and END contains eight identical uses of
+the preheader instruction, measured only after sealing. All schedules
+emitted byte-identical IR and produced 3n + 2 for argc n from 1 to 5
+(5, 8, 11, 14, 17), before and after O2.
+
+| Method | Proof walks | Visited blocks | Incoming occurrences | Representative lookups |
+|---|---:|---:|---:|---:|
+| Eight uses in one visit | 1 | 4 | 5 | 1 |
+| New admission on eight visits | 8 | 32 | 40 | 8 |
+| Saved destination evidence across eight visits | 1 | 4 | 5 | 8 |
+
+The saved relation carries the original capture and destination. It
+confers no authority. Reuse checks the owner and destination and follows
+the capture's current representative. A proof about a source and use
+can survive an intervening replacement. Holding the old raw slot cannot.
+The earlier fork exercises this through a real retirement. The count
+excludes diagnostic assertions, unrelated owner checks and setup.
+No claim about timings, arbitrary operands, editing, unregistered
+changes or exceptional edges follows.
+
+### Independent finite check
+
+[Driver](examples/enumerate.rs) · [Oracle](oracle_paths.py)
+
+Entry has a fixed edge to one of A, B and T and a second edge to a
+pending block. A defines the saved operand. T is the use point. Each
+of A and B returns, branches to one of the three nodes, or has one of
+six destination pairs including duplicates. All eight subsets of A,
+B and T can be closed. The pending block can return or branch to
+any open destination. This gives 3 × 10 × 10 × 8 = 2,400 prefixes and
+6,000 completions. The Rust probe tries admission before the late edge
+and verifies the completed graph with LLVMKit, using an independent
+argument on refusal. Python searches **forward** for an entry-to-T
+path avoiding A, now or through any legal late destination. The
+arbitrary cyclic programs are verification inputs only.
+
+First version at the commit introducing enumerate.rs. Among the 1,632
+currently reachable targets, trusting current dominance would break in
+312 prefixes, including 56 with T already closed. No admitted use had
+a bypass. But the first backward walk missed 18 provably legal reachable
+uses. In the first such case A reaches T and a closed B with no incoming
+edges also targets T. B cannot acquire an incoming edge. Treating every
+empty predecessor list as a second entry needlessly rejects this case.
+The result is a counterexample to that conservative rule.
