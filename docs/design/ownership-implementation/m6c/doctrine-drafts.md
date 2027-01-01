@@ -1,5 +1,9 @@
 # M6C auxiliary doctrine drafts
 
+The [consolidated specification](architecture.md#proposed-doctrine) brings
+these drafts together with D1–D11 and the later decisions. This file retains
+the supporting examples and the discussion history.
+
 These are working formulations from the [construction discussion](README.md).
 The [published doctrines](../../../../README.md#type-safety-doctrine) remain
 authoritative. The headings below record design intent. The examples describe

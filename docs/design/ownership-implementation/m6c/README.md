@@ -1,5 +1,10 @@
 # M6C construction and ownership discussion
 
+**Start at the [consolidated doctrine and architecture proposal](architecture.md).**
+This index and the linked studies preserve the earlier decisions, competing
+designs, executable controls and limitations. The consolidation is the review
+reference. The published doctrines still govern production.
+
 The [typed value boundary](erasure/README.md) and optional equality and
 hash key are approved. Follow the [remaining precision research](erasure/precision.md).
 The [D13 typed result recommendation](erasure/issuer-recommendation.md)
