@@ -193,3 +193,62 @@ where justified. Treat the positive entry as an optional specialization
 for repeated redirected operands. A construction-wide revision is too
 coarse for revoking local operands. Even a function-wide retirement
 count here guards only a cache hit, never the validity of unrelated uses.
+
+## Two positions and one publisher
+
+Run `python3 controls.py` and `python3 consumer_lsp.py` individually in the
+same environment. The [external application](client.rs) binds a pair once
+or receives it in a scoped call. Both run the same ordinary helper and use
+direct methods. The following additional sequence compiled against the
+same library.
+
+```rust
+let n = p.first().argument();
+let mut a = p.first();
+let intermediate = a.int_add(n, 1)?;
+let mut b = p.second();
+let input = b.argument();
+let _ = b.int_add(input, 1)?;
+let mut a = p.first();
+let _ = a.int_add(intermediate, 2)?;
+```
+
+The two fixed local positions remain live. Each short reborrow brings
+the single private publication authority to one of them. The last line
+could use `p.first().int_add(intermediate, 2)?` directly. No explicit
+publisher, TLS, lock, runtime borrow arbitration or second position
+admission is needed. The question marks reflect actual backend errors
+in this adapter. This test makes no new infallibility claim.
+
+* Remove the second `let mut a` and rustc rejects the intervening
+  borrow of b (E0499). Even two tiny writers containing just the same
+  exclusive publisher fail when both captures remain live. Simultaneous
+  exclusive **local** authority does not imply two independent captures
+  of the **module** authority. The compiler result concerns this shared
+  exclusive representation. It is not a general impossibility result for
+  all Rust APIs.
+* Nested `p.first().int_add(p.first().argument(), 1)` borrows the pair
+  twice. Name the operand first. A shared, interior-mutable publisher
+  would need its own proof against overlapping or reentrant publication.
+  Neither this nor a queue is needed to preserve simple arithmetic.
+* [Compiler controls](controls.py) accepted three programs and rejected
+  sixteen. Other negatives cover overlapping work or sealing, private
+  publisher and terminator access, sibling input and return, consumed
+  owners, wrong width, cloning a session, scope escape, a second loan
+  of one owner and mixed independent owners. Invariant origin failures
+  yield lifetime diagnostics, sometimes E0716 at a macro expansion.
+  The messages could explain the different origins better.
+* [LSP probes](consumer_lsp.py) on rust-analyzer 1.96.0 showed
+  `Word<'_>` for both the SSA read and addition, and
+  `Emitter<'_, '_, '_>` for the short loan. Completion offered
+  int_add, use_var, assign, argument, inspect and peek there. The pair
+  exposed the two selectors and consuming ret_first. Only emitter and
+  ret remained as domain methods on `Last<'_, '_>`. Watcher warnings
+  occurred, but the requests succeeded.
+
+Only the owning construction capability may terminate. The probe fixes
+the order of two returns to test consumption. It does not propose
+ret_first, Last or a fixed scheduling order for users. Preserve an
+ordinary owning block's consuming ret and one reusable arithmetic helper
+on a short emitter. Avoid a public type for every permutation of a set
+of unfinished functions.

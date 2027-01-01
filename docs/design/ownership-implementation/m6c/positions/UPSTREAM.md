@@ -41,3 +41,8 @@ Use the sources at f7ede016 and llvmorg-22.1.4.
   resolving only the relevant forwarding chain against the same
   arithmetic oracle. The empty-map test, one-entry memo and layout
   measurements are experimental choices with no upstream ABI claim.
+
+* [controls.py](controls.py) and [consumer_lsp.py](consumer_lsp.py) are
+  original Rust borrow, origin, privacy and editor checks on this same
+  consumer. The LSP transport comes from [editor.py](../emission/editor.py).
+  LLVM's C++ builder does not specify Rust aliasing or completion lists.
