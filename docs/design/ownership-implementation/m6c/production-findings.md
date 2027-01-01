@@ -10,6 +10,14 @@ The experimental wrappers do not close any production finding.
 | [Stale SSA authority](growth/README.md#a-stale-state-can-still-publish-an-edge) | A cloned state can add an edge after simplification. The resulting constant return verifies but computes 42 instead of 43. | Enforce closure through every edge producer before any mutation. Preserve independent path snapshots. Include [switch and separate binding maps](growth/lineage/README.md#where-the-seal-must-live). |
 | [Typed br_call](growth/lineage/paths/examples/manual.rs) | A value from a sibling is accepted as an incoming argument. The **native verifier catches** UseBeforeDef. LLVM rejects it too. | Check availability at the actual source before publishing any branch, PHI input or reverse use. Preserve valid same-source and dominating arguments. |
 
+**Additional SSA authority control after 9247ef3b.**
+[Two independent initial attachments](mixed/README.md#two-first-writers-and-heterogeneous-arguments)
+can both be created before the first block. One state's finish can
+succeed while the other's block is incomplete. The native verifier
+catches MissingTerminator. Include this boundary when fixing stale SSA
+authority. Reject duplicate claims even before any block exists. Do
+not use local success as proof of function completion.
+
 Use the [original owner and cast reproductions](erasure/issuer.md#two-open-production-defects),
 `cd growth && python3 replay.py` and from M6C
 `python3 growth/lineage/paths/original.py`. The latter was rerun for this

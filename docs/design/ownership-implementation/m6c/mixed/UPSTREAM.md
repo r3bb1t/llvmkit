@@ -48,3 +48,12 @@ and the [prior prefix test](../positions/prefix.rs).
   a = fee and second = n the alt result is 3 × fee + 2 × n + n + 1 + cost.
   [consumer_lsp.py](consumer_lsp.py) uses the [stdio client](../emission/editor.py).
   Diagnostics and method visibility have no LLVM counterpart.
+
+* [original.py](original.py) compares [claims.rs](claims.rs) and
+  [exclusive.rs](exclusive.rs) against production. The nearest Rust
+  controls are the [application binding experiment](../growth/lineage/examples/binding.rs)
+  and SsaState::for_function's documented first-block check. LLVM
+  Verifier.cpp requires a terminator. It has no durable Rust SSA claim
+  primitive. [heterogeneous.rs](heterogeneous.rs) adapts
+  block_call_convenience_two_params_verifies in block_call_typed.rs to
+  different integer widths and uses the executable's argc as argument.

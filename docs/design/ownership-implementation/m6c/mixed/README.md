@@ -243,3 +243,39 @@ and the owner offered selection and sealing. Private lowering and
 publication were absent. This lab also exposes diagnostic methods.
 Neither its method count nor its fixed signature represents a public
 API inventory. Watcher warnings did not prevent the requests.
+
+## Two first writers and heterogeneous arguments
+
+Run [python3 -B original.py](original.py) from this directory. It uses
+the existing functions Cargo manifest to select an **unmodified**
+llvmkit-ir artifact at `9247ef3b`. This is independent of the temporary
+mixed adapter.
+
+[claims.rs](claims.rs) requests two SSA states for the same declaration
+before either creates a block. Both succeed with distinct IDs. The first
+creates entry and the second creates unfinished. The first terminates
+entry and completes its own finish. Native verification then reports
+MissingTerminator in unfinished. Completing the second state yields
+valid IR returning 42 at argc 1 and 3, raw and optimized. No invalid
+module was executed. This is a new counterexample to treating local
+success as a body-completion proof. The existing public function
+validates the blocks known to that state. It does not grant verified
+access. This is part of the [SSA authority finding](../production-findings.md).
+
+[exclusive.rs](exclusive.rs) owns a single function and admits one
+attachment before any block. Forget the first visit. A second claim
+is refused with unchanged attachment and IR. Move the owner to another
+worker, resume the original state and build successfully. The claim
+remains occupied after termination. Both executions return 42.
+The experiment deliberately uses optional boxed storage. Its proof
+relies on the wrapper excluding alternate entry to the module and never
+lending the state. A production owner needs the same rule across
+**all** claiming and edge-writing doors. This example does not prove a
+general multi-function claim table, atomic claim issuance or reclamation.
+
+[heterogeneous.rs](heterogeneous.rs) separately uses the real generic
+typed block constructor. Passing argc and 7i64 to an (i32, i64) target
+returned 1, 3, 7 at argc 1, 3, 7 in both modes. Reversing the arguments
+fails with E0277 on Rust 1.96.0. The specialized mixed adapter itself
+tests the harder same-width ordering case. It does not demonstrate
+mixed lowering for arbitrary signatures.
