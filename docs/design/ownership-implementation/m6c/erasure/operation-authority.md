@@ -3,9 +3,11 @@
 [Research index and reproduction](rules.md) · [Earlier issuer decision](issuer-recommendation.md)
 · [Two open production defects](issuer.md#two-open-production-defects)
 
-Operation-driven construction and selective internal generativity are
-approved. This note recommends the remaining boundaries. It changes no
-published doctrine, production source or public interface.
+The hybrid architecture, handwritten public methods, shared operation
+families, selective internal generativity and independent verification
+are approved for the [D13 draft](../doctrine-drafts.md#d13-enforce-invariants-inside-the-implementation).
+See the [remaining folding and dispatch research](trust.md).
+The published doctrines, production source and public interface are unchanged.
 
 ## Ordinary construction stays ordinary
 

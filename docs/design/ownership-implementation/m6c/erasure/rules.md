@@ -2,6 +2,10 @@
 
 **[Consolidated recommendation and proposed D13 wording](operation-authority.md)**
 
+The hybrid architecture was subsequently approved for the
+[D13 working draft](../doctrine-drafts.md#d13-enforce-invariants-inside-the-implementation).
+Continue at [folding and handwritten dispatch](trust.md).
+
 Baseline d812669b. Operation-driven construction and selective internal
 generativity are approved. The [original recommendation](issuer-recommendation.md)
 and [two open production defects](issuer.md#two-open-production-defects)

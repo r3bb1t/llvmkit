@@ -8,7 +8,7 @@ candidates for review and do not assign public API names.
 | Draft | Discussion status | What a reviewer should ask |
 | --- | --- | --- |
 | [D12](#d12-preserve-established-facts) | Working direction | Which premise actually expired? |
-| [D13](#d13-enforce-invariants-inside-the-implementation) | Principle accepted | Can an internal caller express the forbidden combination? |
+| [D13](#d13-enforce-invariants-inside-the-implementation) | Hybrid architecture approved for the draft | Can an internal caller express the forbidden combination? |
 | [D14](#d14-keep-constraints-local) | Proposed | Which operation needs this bound? |
 | [D15](#d15-self-describing-apis) | Accepted as a separate doctrine for review | Can a caller discover the next legal step? |
 | [D16](#d16-identity-ownership-and-authority-are-independent) | Accepted for the working draft | What identifies the object, who owns it and what permits this operation? |
@@ -56,6 +56,27 @@ the operation normally. Custom folders follow this same contract.
 See the [allocation and publication policy](decisions.md#consequence-for-rust-results).
 
 ## D13. Enforce invariants inside the implementation
+
+Derive the instruction, operand eligibility, properties, result projection
+and structural uses from one admitted operation. Keep public builder
+methods handwritten. Bind each to a typed request. Centralize shared rules
+in operation families and use a small closed inventory for mechanical
+wiring. Keep specialized rules and constructor-specific folding routes
+in their LLVM counterparts. Ordinary and scoped writers share this path.
+
+Preserve each exact relationship through folding, publication, persistent
+identity and resolution for as long as its premises hold. Use fresh,
+invariant internal scopes selectively where independent groups or replies
+could be confused. Keep per-instruction identity protocols out of consumer
+code. Admit only missing facts about an independent replacement. Derive
+the returned identity from the chosen replacement or the actual publication.
+
+Verify stored facts independently wherever a shared defect could defeat
+both construction and checking. Keep D5's single structural registrar.
+Exercise the requested computation independently too. Correctly typed,
+well-formed IR can still implement the wrong operation. See the approved
+[hybrid direction](erasure/operation-authority.md) and the
+[folding and dispatch investigation](erasure/trust.md).
 
 Restrict the path from identity to local storage and the inverse path.
 Access local slots only in their admitted domain. Bind local indices to
