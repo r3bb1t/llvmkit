@@ -28,6 +28,41 @@ pub type Matched<'a, P> = (
     Value<P, ExactWidth<'a>>,
     Value<P, ExactWidth<'a>>,
 );
+// The witness is closed over both immutable SSA identities. A saved
+// relation cannot be transferred to a different pair of inputs.
+struct Equal<P> {
+    left: Word,
+    right: Word,
+    bits: u32,
+    point: Exact<P>,
+}
+impl<P> Equal<P> {
+    fn check(x: Value<P, Runtime>, y: Value<P, Runtime>) -> Result<Self, WidthError> {
+        if x.facts != y.facts {
+            return Err(WidthError::Mismatch(x.facts, y.facts));
+        }
+        Ok(Self {
+            left: x.raw,
+            right: y.raw,
+            bits: x.facts,
+            point: PhantomData,
+        })
+    }
+}
+#[cfg(feature = "roots")]
+pub struct WidthPair<B: ModuleBrand = DynBrand> {
+    origin: crate::definitions::LocalHome<B>,
+    left: Word,
+    right: Word,
+    bits: u32,
+}
+#[cfg(feature = "roots")]
+impl<B: ModuleBrand> WidthPair<B> {
+    pub fn bits(&self) -> u32 {
+        self.bits
+    }
+}
+
 impl<P, S: Signature, O, B: ModuleBrand> Block<'_, P, S, O, B> {
     pub fn zext_to(&mut self, x: Int<P>, bits: u32) -> Result<Value<P, Runtime>, WidthError> {
         if !(65..=llvmkit_ir::MAX_INT_BITS).contains(&bits) {
@@ -44,14 +79,38 @@ impl<P, S: Signature, O, B: ModuleBrand> Block<'_, P, S, O, B> {
         x: Value<P, Runtime>,
         y: Value<P, Runtime>,
     ) -> Result<Matched<'_, P>, WidthError> {
-        if x.facts != y.facts {
-            return Err(WidthError::Mismatch(x.facts, y.facts));
-        }
-        Ok((
+        Ok(self.bind_equal(Equal::check(x, y)?))
+    }
+    fn bind_equal(&mut self, pair: Equal<P>) -> Matched<'_, P> {
+        (
             self.emitter(),
-            Value::from_parts(x.raw, x.facts),
-            Value::from_parts(y.raw, y.facts),
-        ))
+            Value::from_parts(pair.left, pair.bits),
+            Value::from_parts(pair.right, pair.bits),
+        )
+    }
+    #[cfg(feature = "roots")]
+    pub fn retain_pair(
+        &self,
+        x: Value<P, Runtime>,
+        y: Value<P, Runtime>,
+    ) -> Result<WidthPair<B>, WidthError> {
+        let p = Equal::check(x, y)?;
+        Ok(WidthPair {
+            origin: self.local_home(),
+            left: p.left,
+            right: p.right,
+            bits: p.bits,
+        })
+    }
+    #[cfg(feature = "roots")]
+    pub fn admit_pair(&mut self, pair: &WidthPair<B>) -> Result<Matched<'_, P>, Admission> {
+        self.admit_home(&pair.origin)?;
+        Ok(self.bind_equal(Equal {
+            left: pair.left,
+            right: pair.right,
+            bits: pair.bits,
+            point: PhantomData,
+        }))
     }
     pub fn with_same_width<R>(
         &mut self,

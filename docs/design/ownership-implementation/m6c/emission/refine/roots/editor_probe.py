@@ -50,6 +50,11 @@ def probes():
         ("hover","let d = a.declare","d"),
         ("hover","let (local, literal)","local"),
     ])
+    inspect("relation",[
+        ("hover","let saved = save","saved"),
+        ("hover","let (mut e, l, r) = b.admit_pair(&saved).unwrap()","l, r"),
+        ("hover","let product = f.visit","product"),
+    ])
     inspect("boundary",[
         ("hover","let summed = peer::batch","batch"),
         ("hover","let summed = peer::batch","summed"),

@@ -3,6 +3,7 @@
 pub use refine::root::{Bound, Module, OwnedFunction};
 pub use refine::{
     Admission, Declaration, DynBrand, Emitter, Error, Id, Int, IntegerOps, ModuleBrand, Value,
+    WidthError, WidthPair,
 };
 
 /// Comparison only. The module-scoped caller never imports this.

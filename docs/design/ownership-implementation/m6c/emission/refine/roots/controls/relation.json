@@ -1,0 +1,7 @@
+{
+    "retag":["E0308","Next"],
+    "substitute":["E0616","private"],
+    "escape":[null,"lifetime may not live long enough"],
+    "overlap":["E0499","mutable"],
+    "mix":["E0499","mutable"]
+}

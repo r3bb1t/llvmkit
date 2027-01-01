@@ -67,8 +67,8 @@ trial. They follow moves. A retained ID keeps its private identity alive
 and cannot alias a later owner at a recycled address. No retained ID
 contains a reference granting graph mutation. The single-block grammar
 justifies availability of a previously emitted local in the same prefix.
-It makes no broader dominance claim. Saved IDs here cover static scalars.
-A dynamic equality lifetime is not a persistent ID type.
+It makes no broader dominance claim. This example saves static scalars. A [separate pair experiment](relation.md)
+retains the actual equality of two identities without keeping its local lifetime.
 
 The production [ModuleBrand](../../../../../../../crates/llvmkit-ir/src/module.rs)
 is a static marker. rust-analyzer resolves DynBrand's implementation to

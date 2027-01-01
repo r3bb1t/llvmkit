@@ -79,3 +79,9 @@ provided by the application.
 [Editor findings](editor.md) explain how the context parameter disappeared
 from ordinary method completion. The check driver has an additional
 `--no-macro` configuration that excludes the lexical guard dependency.
+
+## Retaining established facts
+
+[One width proof, fresh authorization on each visit](relation.md).
+An immutable relation can travel with the actual two identities and
+become local evidence again without another width comparison.

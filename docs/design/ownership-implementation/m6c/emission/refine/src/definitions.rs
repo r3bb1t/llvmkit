@@ -283,10 +283,8 @@ impl<'s, S: Signature, O, B: ModuleBrand> FunctionBuilder<'s, S, O, B> {
 impl<'s, P, S: Signature, O, B: ModuleBrand> Block<'s, P, S, O, B> {
     /// Persist a stable scalar identity, without its visit evidence.
     pub fn id<T: ParameterType>(&self, v: Value<P, T>) -> Id<T, B> {
-        let storage = &self.module.storage;
         Id {
-            owner: Rc::clone(&storage.owner),
-            home: Rc::clone(&storage.current.home),
+            origin: self.local_home(),
             word: v.raw,
             stamp: PhantomData,
         }
@@ -295,14 +293,32 @@ impl<'s, P, S: Signature, O, B: ModuleBrand> Block<'s, P, S, O, B> {
         &self,
         id: &Id<T, B>,
     ) -> Result<Value<P, T>, Admission> {
-        let storage = &self.module.storage;
-        if !Rc::ptr_eq(&id.owner, &storage.owner) {
-            return Err(Admission::ForeignOwner);
-        }
-        if !matches!(id.word, Word::Constant(_)) && !Rc::ptr_eq(&id.home, &storage.current.home) {
-            return Err(Admission::WrongFunction);
+        match id.word {
+            Word::Constant(_) => self.admit_owner(&id.origin)?,
+            _ => self.admit_home(&id.origin)?,
         }
         Ok(Value::new(id.word))
+    }
+    pub(crate) fn local_home(&self) -> LocalHome<B> {
+        let storage = &self.module.storage;
+        LocalHome {
+            owner: Rc::clone(&storage.owner),
+            home: Rc::clone(&storage.current.home),
+            brand: PhantomData,
+        }
+    }
+    fn admit_owner(&self, id: &LocalHome<B>) -> Result<(), Admission> {
+        if !Rc::ptr_eq(&id.owner, &self.module.storage.owner) {
+            return Err(Admission::ForeignOwner);
+        }
+        Ok(())
+    }
+    pub(crate) fn admit_home(&self, id: &LocalHome<B>) -> Result<(), Admission> {
+        self.admit_owner(id)?;
+        if !Rc::ptr_eq(&id.home, &self.module.storage.current.home) {
+            return Err(Admission::WrongFunction);
+        }
+        Ok(())
     }
     pub fn params(&self) -> S::Arguments<P> {
         S::params(self)
@@ -336,8 +352,7 @@ impl<'s, P, S: Signature<Ret = ()>, O, B: ModuleBrand> Block<'s, P, S, O, B> {
 }
 
 pub struct Id<T: ParameterType, B: ModuleBrand = DynBrand> {
-    owner: Rc<()>,
-    home: Rc<()>,
+    origin: LocalHome<B>,
     word: Word,
     stamp: Exact<(T, B)>,
 }
@@ -349,3 +364,9 @@ pub enum Admission {
 
 #[cfg(feature = "roots")]
 pub mod root;
+
+pub(crate) struct LocalHome<B: ModuleBrand> {
+    owner: Rc<()>,
+    home: Rc<()>,
+    brand: Exact<B>,
+}
