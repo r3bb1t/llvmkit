@@ -45,6 +45,8 @@ pub struct Point<'v, R>(Exact<(&'v (), R)>, PhantomData<Rc<()>>);
 pub struct Visit<'root>(Exact<&'root ()>, PhantomData<Rc<()>>);
 pub struct Origin<'root>(Exact<&'root ()>);
 
+mod memory;
+pub use memory::*;
 mod math;
 pub use math::*;
 pub struct Value<P, T: Shape> {
@@ -98,6 +100,7 @@ impl std::fmt::Display for Word {
 }
 enum Row {
     Binary(math::Op, u32, Word, Word),
+    Memory(memory::Memory),
     FNeg(Word),
     Zext(Word, u32),
     Trunc(u32, Word),
@@ -110,6 +113,7 @@ impl Row {
             }
             Self::Zext(x, n) => format!("  %v{i} = zext i64 {x} to i{n}\n"),
             Self::Trunc(n, x) => format!("  %v{i} = trunc i{n} {x} to i64\n"),
+            Self::Memory(m) => m.print(i),
             Self::FNeg(x) => format!("  %v{i} = fneg double {x}\n"),
         }
     }

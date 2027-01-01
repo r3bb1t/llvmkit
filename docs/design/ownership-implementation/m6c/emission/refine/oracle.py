@@ -33,6 +33,15 @@ b:
     print("Rejected mismatched return and non-dominating use")
 
 
+def reject_bad_field(ir):
+    good = "ptr %v2, i32 0, i32 0, i32 1"
+    assert good in ir
+    broken = ir.replace(good, "ptr %v2, i32 0, i32 0, i64 1")
+    bad = sp.run([ASSEMBLER, "-o", "-", "-"], input=broken.encode(), capture_output=True)
+    assert bad.returncode and b"invalid getelementptr indices" in bad.stderr, bad.stderr
+    print("Rejected i64 field ordinal in the actual record output")
+
+
 def verify(name, ir):
     data = sp.check_output([ASSEMBLER, "-o", "-", "-"], input=ir.encode())
     sp.run([OPT, "-passes=verify", "-disable-output", "-"], input=data, check=True)

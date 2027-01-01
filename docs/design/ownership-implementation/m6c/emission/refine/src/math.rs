@@ -1,7 +1,7 @@
 //! Operation-specific contracts. The issuer remains in its parent module.
 use super::*;
 pub use llvmkit_ir::Width;
-mod sealed {
+pub(super) mod sealed {
     pub trait Input {}
     pub trait Integer {}
     pub trait Write {}
@@ -70,12 +70,14 @@ impl<P> Int<P> {
 pub(super) enum Op {
     Add,
     Mul,
+    And,
 }
 impl Op {
     pub(super) fn mnemonic(self) -> &'static str {
         match self {
             Self::Add => "add",
             Self::Mul => "mul",
+            Self::And => "and",
         }
     }
 }
@@ -88,10 +90,18 @@ impl<P> Emitter<'_, P> {
             let n = match op {
                 Op::Add => a.wrapping_add(b),
                 Op::Mul => a.wrapping_mul(b),
+                Op::And => a & b,
             };
             return Value::from_parts(Word::Constant(n), x.facts);
         }
         Value::from_parts(self.push(Row::Binary(op, bits, x.raw, y.raw)), x.facts)
+    }
+    pub fn int_and<T: Integer>(
+        &mut self,
+        x: impl Operand<P, T>,
+        y: impl Operand<P, T>,
+    ) -> Value<P, T> {
+        self.binary(Op::And, x.operand(), y.operand())
     }
     /// Add without implicit widening. A permitted fold preserves the exact shape.
     pub fn int_add<T: Integer>(
@@ -110,6 +120,13 @@ impl<P> Emitter<'_, P> {
     }
 }
 impl<P, S: Signature, O> Block<'_, P, S, O> {
+    pub fn int_and<T: Integer>(
+        &mut self,
+        x: impl Operand<P, T>,
+        y: impl Operand<P, T>,
+    ) -> Value<P, T> {
+        self.emitter().int_and(x, y)
+    }
     pub fn int_add<T: Integer>(
         &mut self,
         x: impl Operand<P, T>,

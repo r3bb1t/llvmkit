@@ -5,6 +5,8 @@ fn numeric<P>(b: &mut impl IntegerOps<P>, x: Int<P>) -> Int<P> {
     b.emitter();
     #[cfg(non_integer)]
     b.fneg(x);
+    #[cfg(memory)]
+    b.store(x, x);
     #[cfg(terminator)]
     b.ret(x);
     b.int_add(x, x)

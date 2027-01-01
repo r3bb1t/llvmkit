@@ -8,7 +8,9 @@ from editor import run, inspect
 
 
 def check(needle, labels):
-    if "intermediate" in needle:
+    if "array_gep" in needle:
+        assert {"field_gep", "array_gep", "load", "store", "alloca"} <= labels
+    elif "intermediate" in needle:
         assert {"int_add", "int_mul", "fneg"} <= labels
         assert not labels.intersection({"ret", "ret_void", "params", "entry"})
     elif "let a = e." in needle:
@@ -29,6 +31,15 @@ def probes():
         ("hover", "let a = concrete", "concrete"),
         ("hover", "let b = arithmetic", "b"),
         ("hover", "let folded = entry.int_add", "int_add"),
+    ], check)
+    inspect("records", [
+        ("completion", "\n    let row = entry.array_gep", "entry."),
+        ("hover", "offset: RecordFields::HEADER.then", "then"),
+        ("hover", "\n    let rows = entry.alloca", "rows"),
+        ("hover", "\n    let row = entry.array_gep", "row"),
+        ("hover", "\n    let offset = entry.field_gep", "offset"),
+        ("hover", "\n    let counters = entry.field_gep", "counters"),
+        ("hover", "\n    let result = entry.load", "result"),
     ], check)
     inspect("width", [
         ("hover", "let wide = entry.zext_to", "wide"),

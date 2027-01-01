@@ -1,0 +1,11 @@
+{
+    "production_array":["E0277","ArrayElementLayout"],
+    "production_handle":["E0277","VecElem"],
+    "mismatched":["E0308","Header"],
+    "non_record":["E0277","StructSchema"],
+    "whole_array":["E0277","StructSchema"],
+    "non_address":["E0308","Address"],
+    "wrong_store":["E0308","i32"],
+    "bad_path":["E0277","Select"],
+    "scalar_index":["E0308","Record"]
+}

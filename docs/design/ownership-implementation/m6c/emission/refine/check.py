@@ -6,7 +6,7 @@ import subprocess as sp
 import sys
 import tempfile
 sys.dont_write_bytecode = True
-from oracle import check_tools, verify
+from oracle import check_tools, verify, reject_bad_field
 
 
 def run(version):
@@ -36,6 +36,9 @@ def run(version):
         for piece in text.split("; case ")[1:]:
             name, ir = piece.split("\n",1)
             verify(name, ir)
+            if name == "records":
+                assert ir.rstrip() == Path("records.ll").read_text().rstrip()
+                reject_bad_field(ir)
     with tempfile.TemporaryDirectory() as tmp:
         exe = str(Path(tmp)/"program")
         rust = ["rustc",tc,"--edition=2024","-Dwarnings","-o",exe]

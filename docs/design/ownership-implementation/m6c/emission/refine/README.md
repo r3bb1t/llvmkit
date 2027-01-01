@@ -19,7 +19,7 @@ parser work, analysis and performance outside this investigation.
   an existing declaration.
 - [x] Compare concrete restricted reborrows and sealed capabilities.
 - [x] Carry runtime exact shapes through shared generic loops.
-- [ ] Compose selectors across nested records and arrays of records.
+- [x] Compose selectors across nested records and arrays of records.
 - [ ] Audit each direct result against actual effects and inspect the
   external caller through rust-analyzer. Consolidate a recommendation.
 
@@ -57,3 +57,7 @@ the research directory.
 ## Exact shapes
 
 [Use a shared loop from static and admitted inputs](exact.md). The current restricted grammar also tests exclusive width binding with no callback.
+
+## Memory
+
+[Typed nested projection](records.md) includes [the actual verified IR](records.ll) and isolates two production array restrictions. The LLVM oracle rejects a corrupted GEP in this example.

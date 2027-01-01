@@ -1,6 +1,7 @@
 {
     "reveal":["E0599","emitter"],
     "non_integer":["E0599","fneg"],
+    "memory":["E0599","store"],
     "terminator":["E0599","ret"],
     "early_ret":["E0599","ret"],
     "reopen":["E0599","entry"],
