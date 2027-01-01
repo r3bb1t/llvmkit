@@ -44,6 +44,13 @@ def run():
         ("hover", "let arg = parameter", "arg"),
         ("hover", "let ret = returns", "ret"),
     ])
+    editor.inspect("casts", [
+        ("hover", "let small = checked_trunc", "small"),
+        ("hover", "let exact = static_trunc", "exact"),
+        ("hover", "let single = to_single", "single"),
+        ("hover", "let _known = b.fp_to_ui", "_known"),
+        ("hover", "let changed = change_space", "changed"),
+    ])
     editor.inspect("frontend", [
         ("hover", "let factors = b.retain_pair", "factors"),
         ("hover", "let old = b.admit", "old"),

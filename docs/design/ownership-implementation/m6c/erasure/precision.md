@@ -19,7 +19,10 @@ rules with consumers.
 3. [Shape dimensions and role eligibility](shapes.md). Two callers, ten
    compiler rejections and a pinned LLVM fixture replay. Run
    `python3 upstream_checks.py /path/to/llvm-project/llvm`.
-4. Pending. Audit result precision across instruction families and record
+4. [Conversions](casts.md). A same-space cast reaches a verified
+   production module but fails in upstream LLVM. Reproduce in check.py.
+   Type-checking and code-generation controls are distinct.
+5. Pending. Audit result precision across instruction families and record
    the remaining evidence needed before implementation.
 
 Continue using the [lab commands](README.md#reproduce) and

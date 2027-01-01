@@ -30,7 +30,7 @@ for row in map(json.loads, report.stdout.splitlines()):
             programs[name] = row["executable"]
 report.check_returncode()
 assert {"graph", "baseline", "arguments", "frontend", "types", "owner", "registers", "bytes",
-        "domain", "identity", "reuse", "shapes", "roles"} <= programs.keys()
+        "domain", "identity", "reuse", "shapes", "roles", "casts"} <= programs.keys()
 for name, program in sorted(programs.items()):
     text = sp.check_output([program], text=True)
     if name == "graph":
@@ -54,6 +54,8 @@ def controls(tmp):
         flags.extend(["--extern", name + "=" + libs[name]])
     for source in sorted(Path("examples").glob("*.rs")):
         sp.run([*rust, *flags, "--emit=metadata", str(source)], check=True)
+    import cast_checks
+    cast_checks.run(Path(tmp), rust, flags)
     import measure
     measure.measure(Path(tmp), rust, flags)
     import internal

@@ -1,0 +1,11 @@
+[
+  ["integer truncate wrong direction","b.trunc(x, m.i32_type(), \"standard\")","b.trunc(x, m.i128_type(), \"standard\")","E0277","WiderThan"],
+  ["integer truncate equal width","b.trunc(x, m.i32_type(), \"standard\")","b.trunc(x, m.i64_type(), \"standard\")","E0277","WiderThan"],
+  ["integer extension wrong direction","b.zext(small, m.i32_type(), \"byte\")","b.zext(x, m.i32_type(), \"byte\")","E0277","WiderThan"],
+  ["float truncate equal width","b.fp_trunc(y, m.f32_type(), \"standard_fp\")","b.fp_trunc(y, m.f64_type(), \"standard_fp\")","E0277","FloatWiderThan"],
+  ["float extension wrong direction","b.fp_ext(standard, m.f64_type(), \"wide\")","b.fp_ext(standard, m.half_type(), \"wide\")","E0277","FloatWiderThan"],
+  ["valid i37 blocked by existing finite trait","static_trunc(&b, exact, m.i32_type())","b.trunc(exact, m.i32_type(), \"standard37\")","E0277","WiderThan"],
+  ["cannot use pointer as integer","b.int_add(low, byte, \"sum\")","b.int_add(low, p, \"sum\")","E0277","Into"],
+  ["FP dynamic known destination already precise","let _known = b.fp_to_ui","let _known: Int<i64> = b.fp_to_ui","E0308","i32"],
+  ["type equality rejects bitcast before codegen","reinterpret(&b, arbitrary, m.f32_type())","reinterpret(&b, arbitrary, m.f64_type())","E0271","Width"]
+]
