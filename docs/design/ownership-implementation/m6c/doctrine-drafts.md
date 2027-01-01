@@ -76,7 +76,9 @@ both construction and checking. Keep D5's single structural registrar.
 Exercise the requested computation independently too. Correctly typed,
 well-formed IR can still implement the wrong operation. See the approved
 [hybrid direction](erasure/operation-authority.md) and the
-[folding and dispatch investigation](erasure/trust.md).
+[folding and dispatch investigation](erasure/trust.md). Its
+[additional wording on semantic responsibility](erasure/trust.md#recommendation-for-discussion)
+remains a proposal for review.
 
 Restrict the path from identity to local storage and the inverse path.
 Access local slots only in their admitted domain. Bind local indices to

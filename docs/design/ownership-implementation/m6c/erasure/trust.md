@@ -5,15 +5,43 @@ now records the approved hybrid architecture. [Existing folder decision](../deci
 · [17-hook audit](fold-coverage.md) · [Earlier fault injection](catalog/README.md)
 · [Open production defects](issuer.md#two-open-production-defects).
 
-## Scope
+## Recommendation for discussion
 
-1. Compare built-ins, validated rules and open custom substitutions. Exercise a
-   legitimate non-operand result and an equally admissible wrong answer.
-2. Protect handwritten opcode selection while retaining definition navigation
-   and independent semantic controls. Preserve ordinary instruction syntax.
+Keep ordinary emission unchanged. Give custom rules a typed request and
+two ways to succeed. They may invoke a library rule that derives the
+answer from the actual IR, or explicitly propose a replacement under
+their own LLVM semantic contract. Both paths enforce the same structural
+requirements. The latter is necessary for new downstream rules.
 
-Only the research examples may change. The two production defects remain
-open. Publication of doctrines, production implementation and M7 remain paused.
+| Boundary | Enforce or establish |
+|---|---|
+| LLVMKit structure | Correct owner, liveness, availability, applicable operation, exact projection, request association where needed, publication authority and actual returned identity. |
+| LLVMKit semantics | Correct public mapping, entry-specific dispatch, built-in recognizers, constant evaluation, side conditions and target-sensitive rules. |
+| Custom rule author | Valid LLVM refinement for every answer selected independently, including constants, indirect definitions and the assumptions used to justify it. |
+
+**Suggested D13 clarification for review.** Require the same structural
+evidence for every replacement. Attach semantic responsibility to the
+code that chooses it. A recognized rewrite derives its answer from
+authoritative operands and checked premises. A custom substitution
+explicitly assumes the remaining obligation to preserve LLVM semantics.
+Test the requested route and the resulting computation independently.
+
+This wording and the private forwarding check are proposals. The hybrid
+architecture itself is already in the draft. The production implementation,
+publication of doctrines and M7 remain paused. The [foreign DemandedBits
+query and same-space addrspacecast](issuer.md#two-open-production-defects)
+remain open.
+
+| Research checkpoint | Evidence |
+|---|---|
+| 43b30bbf | Approved hybrid direction added to draft D13. |
+| 173c7d68 | [Actual custom folder and upstream controls](#a-real-custom-folder-can-change-the-answer). |
+| d12a23ed | [Four trust models and compiler rejections](#who-stands-behind-a-fold). |
+| f4956a0f | [Two wrong calls can cancel](#why-a-semantic-regression-needs-a-dispatch-assertion). |
+| 51560ed8 | [Private forwarding guard and editor checks](#catching-a-handwritten-method-that-picks-the-wrong-operation). |
+
+All experiments use the existing research lab. The full production test
+suite was outside this focused check. See [provenance](UPSTREAM.md).
 
 ## A real custom folder can change the answer
 
