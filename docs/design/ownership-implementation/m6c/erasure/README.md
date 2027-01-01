@@ -15,7 +15,7 @@ or [drafts](../doctrine-drafts.md). Keep the
   Check order, multiplicity, direct global references, reverse users and PHI roles.
 * Try to break a narrow internal issuer at its own privacy level. Compare
   representation and optimized code. Preserve structural registration.
-* Exercise owned heterogeneous state across visits, including exact dynamic
+* [Compiled source frontend and editor findings](state.md) exercise owned heterogeneous state across visits, including exact dynamic
   evidence and a source-language consumer. Identify necessary heterogeneity.
 * Review Type separately. Propose migration and amendments for discussion.
 

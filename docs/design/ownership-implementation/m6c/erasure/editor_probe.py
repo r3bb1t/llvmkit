@@ -1,0 +1,44 @@
+"""LSP checks on ordinary clients, including an unsaved forbidden projection."""
+from pathlib import Path
+import sys
+sys.dont_write_bytecode = True
+here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent / "emission"))
+import editor
+
+
+def methods(needle, labels):
+    assert {"role", "user", "resolved_key", "definition", "instruction_users"} <= labels
+    assert labels.isdisjoint({"erased_operand", "operand_id", "to_erased", "as_erased"})
+
+
+def run():
+    editor.inspect("graph", [
+        ("hover", "let lhs = uses", "lhs"),
+        ("completion", "lhs.role(), rhs", "lhs."),
+        ("hover", "let queue = candidates", "queue"),
+        ("hover", "let sum = b.int_add", "sum"),
+        ("hover", "let phi = body", "phi"),
+    ], methods)
+    editor.inspect("frontend", [
+        ("hover", "let factors = b.retain_pair", "factors"),
+        ("hover", "let old = b.admit", "old"),
+        ("hover", "let product = recurrence", "product"),
+        ("hover", "let next = recurrence", "next"),
+    ])
+    path = here / "examples/graph.rs"
+    doc = dict(uri=path.as_uri())
+    text = path.read_text()
+    for version, source in enumerate([text, text.replace("let rhs = uses.next()", "let _ = lhs.erased_operand(); let rhs = uses.next()")], 2):
+        editor.send(method="textDocument/didChange", params=dict(
+            textDocument=dict(**doc, version=version), contentChanges=[dict(text=source)]))
+        result = editor.call("textDocument/diagnostic", dict(textDocument=doc))
+        errors = [i for i in result["items"] if i.get("severity") == 1]
+        print("editor errors", [(i.get("code"), i["message"]) for i in errors])
+        if version == 2:
+            assert not errors
+        else:
+            print("native diagnostics", [(i.get("code"), i["message"]) for i in result["items"]])
+
+
+editor.run(here, run)

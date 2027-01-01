@@ -49,7 +49,7 @@ def controls(tmp):
     sp.run([*rust, "supertrait.rs", "--extern", f"issuer={tmp}/libissuer.rlib"], check=True)
     sp.run([tmp + "/supertrait"], check=True)
     flags = ["-Ldependency=" + str(p) for p in {Path(lib).parent for lib in libs.values()}]
-    for name in ("precision", "llvmkit_ir", "roots"):
+    for name in ("precision", "llvmkit_ir", "roots", "refine"):
         flags.extend(["--extern", name + "=" + libs[name]])
     for spec in sorted(Path("controls").glob("*.json")):
         source = Path("examples", spec.stem + ".rs").read_text()
@@ -60,8 +60,8 @@ def controls(tmp):
             result = sp.run([*rust, *flags, "--emit=metadata", "--error-format=json", str(path)],
                             capture_output=True, text=True)
             errors = [e for e in map(json.loads, result.stderr.splitlines())
-                      if e["level"] == "error" and e.get("code")]
-            assert result.returncode and any(e["code"]["code"] == code and part in e["rendered"]
+                      if e["level"] == "error"]
+            assert result.returncode and any(((e.get("code") or {}).get("code") == code or (code == "lifetime" and e["message"] == "lifetime may not live long enough")) and part in e["rendered"]
                                               for e in errors), (title, result.stderr[:1800])
             print("rejected", title, code, part)
 

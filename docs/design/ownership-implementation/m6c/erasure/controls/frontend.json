@@ -1,0 +1,7 @@
+[
+  ["mixed homogeneous Vec", "Locals { total, factors }", "{ let _ = vec![total, factors]; Locals { total, factors } }", "E0308", "WidthPair"],
+  ["wrong associated slot", "locals.set(Total, b.id(next));", "locals.set(Factors, b.id(next));", "E0308", "WidthPair"],
+  ["use a persistent ID without admission", "let old = b.admit(locals.get(Total))?;", "let old = locals.get(Total);", "E0308", "Id<i64>"],
+  ["no equality between unbound dynamic integers", "let factors = b.retain_pair(a, c).unwrap();", "let _ = recurrence(b, a, c, 3); let factors = b.retain_pair(a, c).unwrap();", "E0277", "Integer"],
+  ["escape a temporary visit", "let mut jobs = [app, other];", "let _ = other.function.visit(|b| b.params().0); let mut jobs = [app, other];", "lifetime", "lifetime may not live long enough"]
+]

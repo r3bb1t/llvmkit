@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 llvmkit-ir = { path = "../../../../../crates/llvmkit-ir" }
+refine = { path = "../emission/refine", default-features = false, features = ["roots"] }
 roots = { path = "../emission/refine/roots" }
 
 [profile.dev]
