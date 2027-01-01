@@ -129,3 +129,88 @@ It does not move production sealing into the graph. The test-only audit
 invokes the existing finish after explicit sealing and checks unchanged
 printed IR. That assertion cannot detect a change to hidden state. It is
 not the proposed completion contract. No production panic guarantee follows.
+
+## Two simultaneous local loans
+
+[Incremental source compiler](examples/incremental.rs) ·
+[compiler and execution controls](controls.py) · [LSP](consumer_lsp.py)
+
+```sh
+python3 controls.py
+python3 consumer_lsp.py
+```
+
+A shorter excerpt from the working split illustrates the key difference.
+Each selected function keeps a unique borrow of its attachment. The
+publisher is reborrowed for immediate operations.
+
+```rust
+let (p, [left, right]) = root.split([front.body, back.body])?;
+left.at(front.entry, |mut x| {
+    right.at(back.entry, |mut y| {
+        let input = x.emit(p)?.argument();
+        let start = y.emit(p)?.argument();
+        let first = x.emit(p)?.add(input, 1)?;
+        let second = y.emit(p)?.add(start, 2)?;
+        let value = x.emit(p)?.call(target, first)?;
+        x.ret(p, value)?;
+        y.ret(p, second)
+    })
+})?;
+```
+
+Both local values outlive intervening emissions in the sibling. The fixed
+point cannot be retargeted while they exist. A fresh invariant origin is
+introduced by each at callback, independent of the shared root. The
+shorter mutable publisher loan is deliberately absent from Word. The
+ordinary block version can use the exclusive visit lifetime since it
+already excludes another visit at that root. The shared emitter's
+termination methods require the owned form. A temporary emission loan
+cannot consume its parent. Avoid exposing this internal type machinery
+on the common path.
+
+The full version compiles two source plans on separate threads. It
+alternates arithmetic and SSA writes, reads back both assignments and
+**declares another function while both points are live**. It calls that
+new declaration, then grows the binding table and defines it after the
+two loans end. The previously admitted global still works. A module
+declaration can use the publisher alone. Growing a borrowed Vec of states
+must wait for those loans to end. Holding the outer owner hostage for an
+entire function is unnecessary. A scheduler needing arbitrary growth
+should keep typed keys between short visits.
+
+### What the controls establish
+
+* The append-only attachment key identifies an owner and a private
+  never-reused ordinal. Check the owner **before** indexing, then use
+  slice::get_disjoint_mut on the selected set. A prior prototype looked up
+  an index and compared a symbol afterwards. The final gate moves instance
+  admission ahead of the lookup. Removal or compaction requires a different
+  identity policy. Candidate labels confer no operands before successful
+  positioning.
+* Rust 1.96.0 accepts sequential production SsaBuilder loans and rejects
+  two simultaneous loans of the same LayoutToken even with different
+  functions and separate states (E0499). It also refuses double publication,
+  reborrowing the whole unit, growing the borrowed table and carrying an
+  ordinary operand into another writer (E0499).
+* Two sibling substitutions fail with E0521. A peer target and peer
+  publisher fail with E0716. A scoped target cannot escape. A consumed
+  point or local fails with E0382. A borrowed emitter has no ret (E0599).
+  Neither owner nor attachment is cloneable or publicly replaceable.
+  The module is movable but fails the Sync bound (E0277).
+* Duplicate selections, foreign owners including matching ordinals,
+  foreign data, wrong block, wrong variable and reopened terminated blocks
+  are refused. Forgetting the unfinished writer leaves the original
+  prefix unchanged and incomplete. The real client resumes it.
+* With 0, 4 and 30 fees per stage the two execution modes agree with
+  argc + 10 + 5 × fees at inputs 1, 2, 9 and 38. The largest result is
+  198. No worker mutates the shared module.
+
+A DerefMut-based wrapper broke `block.set(vb, block.argument())` with
+E0502. controls.py keeps a minimal two-phase borrow comparison. Direct
+inherent methods on the shared emitter accept it. rust-analyzer hovered
+Target, Word and Local without explicit type arguments. The ordinary
+receiver offers arithmetic, call, br and ret. The split point offers
+emit and ret. The borrowed emitter offers arithmetic and call without
+terminators. The split syntax is a feasibility probe, not a requirement
+for ordinary consumers.

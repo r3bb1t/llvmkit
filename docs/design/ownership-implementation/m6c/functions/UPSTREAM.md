@@ -31,3 +31,12 @@ directory. The matching local sources were consulted.
   and recurrence oracle in replay_frontend.py are original downstream
   hypotheses. Reuse [replay.py](../growth/replay.py) to check LLVM 22.1.4
   output externally. The tools do not define the expected tariff.
+
+* examples/incremental.rs, controls.py and consumer_lsp.py reuse the
+  [previous caller compile harness](../growth/lineage/paths/caller_controls.py)
+  and [editor driver](../emission/editor.py). The split, competing loans,
+  thread traits, method discovery and DerefMut comparison are Rust-only
+  controls. The generated pair of fee stages and later extension are
+  original frontend examples following the same LLVM call and arithmetic
+  semantics above. The oracle adds both fee series to input plus ten.
+  The external tools see complete code only. Refused inputs stay local.

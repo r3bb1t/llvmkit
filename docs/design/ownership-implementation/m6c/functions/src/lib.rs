@@ -21,7 +21,7 @@ pub struct Symbol(Sig);
 #[derive(Copy, Clone)]
 pub struct Body {
     at: usize,
-    symbol: Symbol,
+    owner: llvmkit_ir::ModuleId,
 }
 #[derive(Copy, Clone)]
 pub struct Global(Address);
@@ -53,12 +53,7 @@ impl Unit {
 
 impl<S> Unit<S> {
     pub fn declare(&mut self, name: &str) -> IrResult<Symbol> {
-        Ok(Symbol(
-            self.module
-                .layout_token()
-                .globals()
-                .add_typed_function::<i32, (i32,), _>(name, Linkage::External)?,
-        ))
+        declare(&mut self.module.layout_token(), name)
     }
     pub fn constant(&mut self, name: &str, value: i32) -> IrResult<Global> {
         let mut key = self.module.layout_token();
@@ -111,7 +106,7 @@ impl<S> Unit<S> {
 
 pub struct Bound<'m, 'r> {
     publish: Publisher<'m, 'r>,
-    slots: &'m mut [Slot],
+    slots: &'m mut Vec<Slot>,
 }
 pub struct Publisher<'m, 'r> {
     key: LayoutToken<'m, B>,
@@ -133,14 +128,7 @@ macro_rules! bind_unit {
 }
 impl Unit<Active> {
     pub fn attach(&mut self, symbol: Symbol) -> IrResult<Body> {
-        let f = self.module.resolve(symbol.0)?;
-        if self.extra.0.iter().any(|slot| slot.symbol == symbol) {
-            return Err(IrError::SsaForeignFunction);
-        }
-        let state = SsaState::for_function(&self.module, f.as_function())?;
-        let at = self.extra.0.len();
-        self.extra.0.push(Slot { symbol, state });
-        Ok(Body { at, symbol })
+        attach(&self.module, &mut self.extra.0, symbol)
     }
     fn borrow<'r>(&mut self) -> Bound<'_, 'r> {
         Bound {
@@ -179,18 +167,45 @@ impl Unit<Active> {
     }
 }
 
+fn declare(key: &mut LayoutToken<'_, B>, name: &str) -> IrResult<Symbol> {
+    Ok(Symbol(key.globals().add_typed_function::<i32, (i32,), _>(
+        name,
+        Linkage::External,
+    )?))
+}
+fn attach(m: &Module<B>, slots: &mut Vec<Slot>, symbol: Symbol) -> IrResult<Body> {
+    let f = m.resolve(symbol.0)?;
+    if slots.iter().any(|slot| slot.symbol == symbol) {
+        return Err(IrError::SsaForeignFunction);
+    }
+    let state = SsaState::for_function(m, f.as_function())?;
+    let at = slots.len();
+    slots.push(Slot { symbol, state });
+    Ok(Body { at, owner: m.id() })
+}
+
 fn writer<'p, 'm>(key: &'p mut LayoutToken<'m, B>, slot: &'p mut Slot) -> IrResult<Writer<'p, 'm>> {
     let f = key.module().resolve(slot.symbol.0)?.as_function();
     SsaBuilder::for_function(key, f, &mut slot.state)
 }
 
-fn lookup(slots: &mut [Slot], body: Body) -> IrResult<&mut Slot> {
+// The only producer is attach. Entries are never reordered, removed or reused.
+fn select<const N: usize>(
+    slots: &mut [Slot],
+    owner: llvmkit_ir::ModuleId,
+    bodies: [Body; N],
+) -> IrResult<[&mut Slot; N]> {
+    if bodies.iter().any(|b| b.owner != owner) {
+        return Err(IrError::SsaForeignFunction);
+    }
     slots
-        .get_mut(body.at)
-        .filter(|s| s.symbol == body.symbol)
-        .ok_or(IrError::SsaForeignFunction)
+        .get_disjoint_mut(bodies.map(|b| b.at))
+        .map_err(|_| IrError::SsaForeignFunction)
 }
 impl<'m, 'r> Bound<'m, 'r> {
+    pub fn attach(&mut self, target: Target<'r>) -> IrResult<Body> {
+        attach(self.publish.key.module(), self.slots, Symbol(target.0))
+    }
     pub fn target(&self, symbol: Symbol) -> IrResult<Target<'r>> {
         self.publish.key.module().resolve(symbol.0)?;
         Ok(Target(symbol.0, self.publish.root))
@@ -200,67 +215,141 @@ impl<'m, 'r> Bound<'m, 'r> {
         Ok(Data(g.0, self.publish.root))
     }
     pub fn label(&mut self, body: Body, name: &str) -> IrResult<Label> {
-        Ok(writer(&mut self.publish.key, lookup(self.slots, body)?)?.create_block(name)?)
+        let [slot] = select(self.slots, self.publish.key.module().id(), [body])?;
+        Ok(writer(&mut self.publish.key, slot)?.create_block(name)?)
     }
     pub fn variable(&mut self, body: Body, name: &str) -> IrResult<Var> {
-        Ok(writer(&mut self.publish.key, lookup(self.slots, body)?)?.declare_int_var(name))
+        let [slot] = select(self.slots, self.publish.key.module().id(), [body])?;
+        Ok(writer(&mut self.publish.key, slot)?.declare_int_var(name))
     }
     pub fn seal(&mut self, body: Body, at: Label) -> IrResult<()> {
-        writer(&mut self.publish.key, lookup(self.slots, body)?)?.seal_block(at)
+        let [slot] = select(self.slots, self.publish.key.module().id(), [body])?;
+        writer(&mut self.publish.key, slot)?.seal_block(at)
     }
     pub fn block(&mut self, body: Body, at: Label) -> IrResult<Block<'_, 'm, 'r>> {
-        self.publish.open(lookup(self.slots, body)?, at)
-    }
-}
-
-impl<'m, 'r> Publisher<'m, 'r> {
-    fn open<'p>(&'p mut self, slot: &'p mut Slot, at: Label) -> IrResult<Block<'p, 'm, 'r>> {
-        let arg = self.key.module().resolve(slot.symbol.0)?.params().0.id();
-        let mut b = writer(&mut self.key, slot)?;
-        b.switch_to_block(at)?;
-        Ok(Block {
+        let root = self.publish.root;
+        let [slot] = select(self.slots, self.publish.key.module().id(), [body])?;
+        let (b, arg) = self.publish.open(slot, at)?;
+        Ok(Emit {
             b,
             arg,
-            root: self.root,
+            root,
+            origin: PhantomData,
+            _authority: End(()),
         })
     }
 }
 
-pub struct Block<'p, 'm, 'r> {
+// Short publications, long local authority. No mutable state escapes its slot.
+pub struct Local<'s, 'r>(&'s mut Slot, Stamp<'r>);
+pub struct Point<'s, 'r, 'd> {
+    local: Local<'s, 'r>,
+    at: Label,
+    origin: Stamp<'d>,
+}
+
+impl<'m, 'r> Bound<'m, 'r> {
+    pub fn split<const N: usize>(
+        &mut self,
+        bodies: [Body; N],
+    ) -> IrResult<(&mut Publisher<'m, 'r>, [Local<'_, 'r>; N])> {
+        let slots = select(self.slots, self.publish.key.module().id(), bodies)?;
+        let stamp = self.publish.root;
+        Ok((&mut self.publish, slots.map(|slot| Local(slot, stamp))))
+    }
+}
+
+impl<'s, 'r> Local<'s, 'r> {
+    // Selecting a candidate grants no operand. First emission must open it.
+    pub fn at<T>(
+        self,
+        at: Label,
+        f: impl for<'d> FnOnce(Point<'s, 'r, 'd>) -> IrResult<T>,
+    ) -> IrResult<T> {
+        f(Point {
+            local: self,
+            at,
+            origin: PhantomData,
+        })
+    }
+}
+
+impl<'r, 'd> Point<'_, 'r, 'd> {
+    pub fn emit<'p, 'm>(
+        &'p mut self,
+        publisher: &'p mut Publisher<'m, 'r>,
+    ) -> IrResult<Emit<'p, 'm, 'r, 'd>> {
+        let (b, arg) = publisher.open(self.local.0, self.at)?;
+        Ok(Emit {
+            b,
+            arg,
+            root: self.local.1,
+            origin: self.origin,
+            _authority: Loan(()),
+        })
+    }
+    pub fn ret(mut self, publisher: &mut Publisher<'_, 'r>, x: Word<'d, 'r>) -> IrResult<()> {
+        self.emit(publisher)?.b.ret(x.0)
+    }
+}
+
+impl<'m, 'r> Publisher<'m, 'r> {
+    pub fn declare(&mut self, name: &str) -> IrResult<Target<'r>> {
+        Ok(Target(declare(&mut self.key, name)?.0, self.root))
+    }
+    fn open<'p>(&'p mut self, slot: &'p mut Slot, at: Label) -> IrResult<(Writer<'p, 'm>, Id)> {
+        let arg = self.key.module().resolve(slot.symbol.0)?.params().0.id();
+        let mut b = writer(&mut self.key, slot)?;
+        b.switch_to_block(at)?;
+        Ok((b, arg))
+    }
+}
+pub struct Loan(());
+pub struct End(());
+pub type Block<'p, 'm, 'r> = Emit<'p, 'm, 'r, 'p, End>;
+pub struct Emit<'p, 'm, 'r, 'd, Mode = Loan> {
+    _authority: Mode,
     b: Writer<'p, 'm>,
     arg: Id,
     root: Stamp<'r>,
+    origin: Stamp<'d>,
 }
 #[derive(Copy, Clone)]
-pub struct Word<'p, 'r>(Id, Stamp<'p>, Stamp<'r>);
-impl<'p, 'm, 'r> Block<'p, 'm, 'r> {
-    fn local(&self, id: Id) -> Word<'p, 'r> {
-        Word(id, PhantomData, self.root)
+pub struct Word<'d, 'r>(Id, Stamp<'d>, Stamp<'r>);
+impl<'p, 'm, 'r, 'd, M> Emit<'p, 'm, 'r, 'd, M> {
+    fn local(&self, id: Id) -> Word<'d, 'r> {
+        Word(id, self.origin, self.root)
     }
-    pub fn argument(&self) -> Word<'p, 'r> {
+    pub fn argument(&self) -> Word<'d, 'r> {
         self.local(self.arg)
     }
-    pub fn load(&mut self, g: Data<'r>) -> IrResult<Word<'p, 'r>> {
+    pub fn load(&mut self, g: Data<'r>) -> IrResult<Word<'d, 'r>> {
         let id = self.b.ins()?.int_load::<i32, _, _>(g.0, "base")?;
         Ok(self.local(id))
     }
-    pub fn call(&mut self, f: Target<'r>, x: Word<'p, 'r>) -> IrResult<Word<'p, 'r>> {
+    pub fn call(&mut self, f: Target<'r>, x: Word<'d, 'r>) -> IrResult<Word<'d, 'r>> {
         let b = self.b.ins()?;
         let call = b.call(f.0, (x.0,), "recur")?;
         let id = b.resolve(call)?.result().id();
         Ok(self.local(id))
     }
-    pub fn add(&mut self, x: Word<'p, 'r>, n: i32) -> IrResult<Word<'p, 'r>> {
+    pub fn add(&mut self, x: Word<'d, 'r>, n: i32) -> IrResult<Word<'d, 'r>> {
         let id = self.b.ins()?.int_add(x.0, n, "sum")?;
         Ok(self.local(id))
     }
-    pub fn set(&mut self, var: Var, x: Word<'p, 'r>) -> IrResult<()> {
+    pub fn plus(&mut self, x: Word<'d, 'r>, y: Word<'d, 'r>) -> IrResult<Word<'d, 'r>> {
+        let id = self.b.ins()?.int_add(x.0, y.0, "total")?;
+        Ok(self.local(id))
+    }
+    pub fn set(&mut self, var: Var, x: Word<'d, 'r>) -> IrResult<()> {
         self.b.def_int_var(var, x.0)
     }
-    pub fn read(&mut self, var: Var) -> IrResult<Word<'p, 'r>> {
+    pub fn read(&mut self, var: Var) -> IrResult<Word<'d, 'r>> {
         let x = self.b.use_int_var(var)?.id();
         Ok(self.local(x))
     }
+}
+impl<'p, 'm, 'r> Block<'p, 'm, 'r> {
     pub fn br(mut self, to: Label) -> IrResult<()> {
         self.b.br(to)
     }
