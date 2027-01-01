@@ -1,0 +1,49 @@
+# D17 construction research index
+
+Work on `feature-71/m6-in-progress`, starting at `e9b0f0af`. Research
+and isolated compiler experiments only. M7 stays paused. Production
+changes and adoption of [doctrine drafts](../../doctrine-drafts.md)
+require a separate decision.
+
+**Question.** Can the caller end an ordinary function with `entry.ret(sum);`
+and immediately have a valid module? Can Rust enforce the same guarantee
+for an unknown number of unfinished blocks? Keep immediate folding, one
+graph, stable typed identities and both exclusive and scoped writers.
+An application owns its state. It should never inventory the builder's
+missing pieces. Keep unverified parsing available separately.
+
+## Resume here
+
+Start with [the decision log](../../decisions.md), [review](../../review.md),
+[previous prototypes](../../experiments/README.md), [rule map](../rules.md),
+[graph](../graph.md), [functions](../functions.md) and [availability](../availability.md).
+Consult repository AGENTS.md. Use Rust 1.96.0 and current stable. Compare
+LLVM 22.1.4 with pinned main, Mergen and other frontends. Keep negative
+controls beside the successful experiments.
+
+## Investigation checklist
+
+- [x] Narrow D17 to builder output. Keep exact saved identities through
+  edits. Erasure retires an ID. Replacement of uses never silently redirects it.
+- [ ] Compare borrowing, moving the owner and scoped construction. Exercise
+  ordinary sum, consumption, early return, forgotten handles and panic.
+- [ ] Try multiple live blocks, late edges, PHI completeness, loops,
+  persistent definitions, declarations and mutual calls. Probe which
+  facts can become permanent at the last instruction.
+- [ ] Test independent owners of the same Rust type inside storage.
+  Preserve direct helpers, imported type equality and normal folding.
+- [ ] Trace interrupted publication, write authority, edit target freshness
+  and invalidation of analyses. Audit ordinary, scoped and alternative writes.
+- [ ] Classify which verifier predicates can be discharged constructively.
+  Keep independent verification under D8 until the full route is justified.
+- [ ] Compare costs, no-panic obligations, public examples and alternatives.
+  Consolidate decisions, open risks, doctrine language and implementation order.
+
+## Reproduction
+
+From the repository root, `cd docs/design/ownership-implementation/m6c/validity`.
+At the baseline run `python3 check.py`, `python3 graph.py`,
+`python3 functions.py`, `python3 availability.py`, `python3 switch.py`
+and `python3 roots.py`. Append `stable` for the second compiler.
+For later checkpoints use the commands linked below. Each push uses
+the current branch and is checked against the remote head.

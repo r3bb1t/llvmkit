@@ -170,8 +170,12 @@ and the need for an additional doctrine remain open.
 
 ## D17. Validity by construction
 
-**Draft for review.** Every supported route to a finished module must
-establish the same structural guarantees. Make incompatible operations
+**Draft for review.** Every completed module produced by the IR builder
+must be structurally valid for the supported LLVM revision. Each accepted
+operation must preserve established facts and record unfinished work.
+Aim for ordinary construction with no separate finish call and an
+infallible transition wherever completion follows from the representation.
+Make incompatible operations
 unrepresentable wherever practical, including inside the implementation.
 When a fact depends on discovered input, establish it at the boundary
 where the required evidence becomes available and preserve it.
@@ -190,20 +194,17 @@ Eliminating a redundant final walk is an engineering objective. The
 [rule review](validity/README.md) shows why the published D8 remains
 necessary today. An implementation needs evidence for the entire route,
 including late metadata, alternative writers and publication failure.
-This proposal makes no claim that every draft has a possible completion.
+Never gain infallibility by panicking, discarding work, inventing a
+terminator, or renaming a final check. Both exclusive and scoped
+construction must obey the same rule. See the [investigation](validity/construction/README.md).
 
 ## Related question for D8
 
-The published D8 describes verification transitions. A stronger possible
-contract would keep unfinished functions in construction state and expose
-completed IR only after its outstanding obligations are discharged. Parsing
-could likewise return a usable module only after validation. A caller may
-drop or abandon unfinished work in safe Rust. A consuming terminator alone
-cannot prove that a whole function is complete.
-
-The [working module boundary](decisions.md#module-admission) reserves
-ordinary modules for verified IR. The proposal still needs review,
-including interrupted publication and the interaction with D10.
+External IR can parse into an unverified module for inspection. Verification
+establishes the prerequisites of verified-only operations. The earlier
+[module naming proposal](decisions.md#module-admission) remains open.
+A caller may drop or forget a writer in safe Rust. A consuming terminator
+alone cannot prove that a whole function is complete.
 Structural validity also leaves separate questions about LLVM semantics
 such as poison, target restrictions and runtime behavior. The stronger
 contract has not been established by the isolated models.

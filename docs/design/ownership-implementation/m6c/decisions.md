@@ -18,7 +18,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Starting a function body](#starting-a-function-body) | The first attached block starts a definition. Before that, a callable declaration is enough where LLVM permits one. |
 | [Function completion](#function-completion) | Check outstanding work through a shared borrow. On success consume the writer. On refusal return it unchanged. |
 | [Availability while adding paths](#availability-while-adding-paths) | Prove a value reaches its actual use through future appends. A current dominator tree alone is insufficient. |
-| [Module admission](#module-admission) | Expose ordinary modules only after verification. Keep construction, diagnostic input and arbitrary editing distinct. |
+| [Module admission](#module-admission) | Successful construction guarantees structural validity. Preserve unverified import and explicit verification. Public naming remains open. |
 | [Same-brand writers](#same-brand-writers) | Keep owned state independent of loans. Use distinct proof identities for simultaneous owners, including when both use the same Rust brand. |
 | [Identity after a writer ends](#identity-after-a-writer-ends) | Preserve static distinctions on saved IDs. A reusable type label alone cannot justify skipping an owner check. |
 | [Unique and reusable brands](#unique-and-reusable-brands) | Allow one caller macro at ordinary module creation. Keep scoped entry macro-free. Preserve the role on saved IDs. |
@@ -553,6 +553,11 @@ explain why this matters. Even a verifier cannot choose between the start
 of a computation and its updated value for the application.
 
 ## Module admission
+
+**Updated scope.** [D17](doctrine-drafts.md#d17-validity-by-construction)
+governs builder output. The naming proposal below is provisional. Keep
+unverified parsing available independently. Test eliminating the explicit
+completion call before settling the public signatures.
 
 Reserve the convenient public type `Module<B>` for a verified graph.
 Keep the proof inside the implementation and make each transition

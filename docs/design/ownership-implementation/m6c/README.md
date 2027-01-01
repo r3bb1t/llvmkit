@@ -1,5 +1,9 @@
 # M6C construction and ownership discussion
 
+Continue at the [construction research index](validity/construction/README.md).
+It records the revised D17 objective and supersedes earlier proposals
+where they require verification just to parse external IR.
+
 Start with the [design review](review.md) for the decisions, open
 choices and verification results. The [decision log](decisions.md)
 contains the research and the limits of the isolated experiments.
