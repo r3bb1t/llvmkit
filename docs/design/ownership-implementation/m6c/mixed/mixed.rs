@@ -13,6 +13,7 @@ pub type Var = IntVariable<i32, B>;
 
 // All arguments come from the same invariant source point. This row
 // lives only until the single terminator operation commits or refuses.
+#[derive(Clone, Copy)]
 pub(super) struct Row {
     dst: ValueSlot,
     operands: [ValueSlot; 2],
@@ -367,6 +368,7 @@ impl<'d> Block<'_, '_, 'd> {
         self.b.cond_br(c, yes.0, no.0)
     }
     fn row(&mut self, edge: Edge<'d>) -> IrResult<Row> {
+        eprintln!("lower-row");
         let dst = self.b.admit_target(&edge.to.label)?;
         let (x, y) = edge.pair;
         let x = self
@@ -392,7 +394,18 @@ impl<'d> Block<'_, '_, 'd> {
             &[row],
         )
     }
-    pub fn switch(
+    pub fn switch(self, v: Word<'d>, default: Edge<'d>, cases: &[(i32, Edge<'d>)]) -> IrResult<()> {
+        self.switch_impl::<true>(v, default, cases)
+    }
+    pub fn conservative_switch(
+        self,
+        v: Word<'d>,
+        default: Edge<'d>,
+        cases: &[(i32, Edge<'d>)],
+    ) -> IrResult<()> {
+        self.switch_impl::<false>(v, default, cases)
+    }
+    fn switch_impl<const REUSE: bool>(
         mut self,
         v: Word<'d>,
         default: Edge<'d>,
@@ -408,7 +421,14 @@ impl<'d> Block<'_, '_, 'd> {
             if !keys.insert(k) {
                 return Err(IrError::DuplicateSwitchCase);
             }
-            rows.push(self.row(e)?);
+            let same = e.to.label == default.to.label
+                && e.pair.0.id == default.pair.0.id
+                && e.pair.1.id == default.pair.1.id;
+            if same && REUSE {
+                rows.push(rows[0]);
+            } else {
+                rows.push(self.row(e)?);
+            }
         }
         crate::instr_types::HungOffOperands::Switch.require_room(0, cases.len())?;
         let mut payload = SwitchInstData::new(cond, rows[0].dst);
@@ -465,42 +485,45 @@ pub struct State {
     pub closed: bool,
     pub predecessors: usize,
 }
-impl Session {
-    pub fn snapshot(&self) -> IrResult<String> {
-        self.module.core_ref().require_coherent()?;
-        let m = self.module.capability_ref();
-        let mut state = format!(
-            "{:?} {:?} {}",
-            self.module.core_ref().mixed_clock(),
-            self.state,
-            self.module
+fn snapshot(module: &Module<B>, ssa: &SsaState<B>) -> IrResult<String> {
+    module.core_ref().require_coherent()?;
+    let m = module.capability_ref();
+    let mut state = format!("{:?} {:?} {}", module.core_ref().mixed_clock(), ssa, module);
+    for &id in &ssa.block_order {
+        let data = block_data(m, id);
+        state += &format!(
+            "{:?} {:?} {:?}",
+            data.incoming_closed.get(),
+            data.typed_parameter_count(),
+            m.module()
+                .context()
+                .use_list_of(id)
+                .borrow()
+                .iter()
+                .collect::<Vec<_>>()
         );
-        for &id in &self.state.block_order {
-            let data = block_data(m, id);
+        for inst in data.instructions.borrow().iter() {
             state += &format!(
-                "{:?} {:?} {:?}",
-                data.incoming_closed.get(),
-                data.typed_parameter_count(),
+                "{:?}",
                 m.module()
                     .context()
-                    .use_list_of(id)
+                    .use_list_of(inst)
                     .borrow()
                     .iter()
                     .collect::<Vec<_>>()
             );
-            for inst in data.instructions.borrow().iter() {
-                state += &format!(
-                    "{:?}",
-                    m.module()
-                        .context()
-                        .use_list_of(inst)
-                        .borrow()
-                        .iter()
-                        .collect::<Vec<_>>()
-                );
-            }
         }
-        Ok(state)
+    }
+    Ok(state)
+}
+impl Block<'_, '_, '_> {
+    pub fn snapshot(&self) -> IrResult<String> {
+        snapshot(self.b.cursor.module(), self.b.state)
+    }
+}
+impl Session {
+    pub fn snapshot(&self) -> IrResult<String> {
+        snapshot(&self.module, &self.state)
     }
     pub fn retired(&self, s: Saved) -> IrResult<bool> {
         self.module.core_ref().require_coherent()?;
@@ -602,4 +625,133 @@ impl Session {
             predecessors: preds.len(),
         })
     }
+}
+
+// Compare simplifying a use with retiring the physical parameter.
+// Column ordinals need no fresh global identity while the signature is fixed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parameter {
+    owner: SsaBuilderId,
+    block: Decl,
+    ordinal: usize,
+}
+impl Target {
+    pub fn keys(self) -> (Parameter, Parameter) {
+        let key = |ordinal| Parameter {
+            owner: self.label.owner,
+            block: self.typed,
+            ordinal,
+        };
+        (key(0), key(1))
+    }
+}
+impl Session {
+    pub fn shortcut(&self, p: Parameter) -> IrResult<Option<Saved>> {
+        self.module.core_ref().require_coherent()?;
+        if self.state.id != p.owner {
+            return Err(IrError::SsaForeignBlock);
+        }
+        self.module.resolve(p.block)?;
+        let m = self.module.capability_ref();
+        let dst = p.block.slot_in(m)?;
+        if !block_data(m, dst).incoming_closed.get() {
+            return Ok(None);
+        }
+        let columns = columns(m, dst)?;
+        let col = &columns[p.ordinal];
+        let mut candidate = None;
+        for (v, _) in col.payload.incoming.borrow().iter() {
+            let v = v.get();
+            if v == col.id {
+                continue;
+            }
+            if candidate.is_some_and(|prev| prev != v) {
+                return Ok(None);
+            }
+            candidate = Some(v);
+        }
+        let Some(start) = candidate else {
+            return Ok(None);
+        };
+        let d = m.live_value_data(start)?;
+        let original = IntValue::<'_, i32, _>::try_from(Value::from_parts(start, m, d.ty))?.id();
+        // This is a candidate for explicit resolution. It does not confer availability.
+        Ok(Some(Saved {
+            term: LabTerm {
+                owner: self.state.id,
+                start,
+            },
+            original,
+        }))
+    }
+
+    // Destructive comparison only after ending the entire fixed grammar.
+    // No open writer survives. Only a known function argument can win here.
+    pub fn retire_for_comparison(mut self, t: Target) -> IrResult<Closed> {
+        let (first, second) = t.keys();
+        if self.shortcut(first)?.is_none_or(|v| v.original != self.arg)
+            || !self.state.incomplete_phis.is_empty()
+            || self
+                .state
+                .block_order
+                .iter()
+                .any(|id| !self.state.filled.contains(id))
+        {
+            return Err(crate::BuilderError::OperandUnavailable.into());
+        }
+        self.module.verify_borrowed()?;
+        let key = self.module.layout_token();
+        let m = key.module().capability_ref();
+        let old = t.params[0].erase_shape().slot_in(m)?;
+        let winner = self.arg.erase_shape().slot_in(m)?;
+        let inst = Instruction::<Attached, B>::from_parts(old, m);
+        inst.as_view()
+            .require_debug_record_destination(t.typed.slot_in(m)?)?;
+        let edit = key.publication_authority().begin_semantic_edit()?;
+        inst.replace_and_erase_in(&edit, winner);
+        edit.complete();
+        assert!(matches!(
+            self.module.resolve(t.params[0]),
+            Err(IrError::ErasedValueId)
+        ));
+        assert!(matches!(
+            self.module.resolve(t.typed),
+            Err(IrError::RetiredBlockParameters)
+        ));
+        self.module.resolve(t.typed.erase_params())?;
+        self.module.resolve(t.params[1])?;
+        self.module.verify_borrowed()?;
+        Ok(Closed {
+            module: self.module,
+            columns: [(first, self.arg), (second, t.params[1])],
+        })
+    }
+}
+// This alternative pays for logical correspondence. No incoming values
+// are duplicated. The research readout exposes only existence checks.
+pub struct Closed {
+    module: Module<B>,
+    columns: [(Parameter, LabInt); 2],
+}
+impl Closed {
+    pub fn check(&self, p: Parameter) -> IrResult<()> {
+        let (known, id) = self.columns[p.ordinal];
+        if p != known {
+            return Err(IrError::SsaForeignBlock);
+        }
+        self.module.resolve(id)?;
+        Ok(())
+    }
+    pub fn verified(&self) -> IrResult<String> {
+        self.module.verify_borrowed()?;
+        Ok(self.module.to_string())
+    }
+}
+pub fn sizes() -> [usize; 4] {
+    [
+        size_of::<Decl>(),
+        size_of::<LabInt>(),
+        size_of::<Parameter>(),
+        size_of::<[(Parameter, LabInt); 2]>(),
+    ]
 }

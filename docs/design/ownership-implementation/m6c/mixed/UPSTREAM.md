@@ -33,3 +33,12 @@ and the [prior prefix test](../positions/prefix.rs).
   The two roles, scheduling order and transfer of a Rust owner between
   threads are LLVMKit-specific. A separate integer loop in exercise.py
   supplies the oracle.
+
+* [alternatives.py](alternatives.py) uses the same source expression
+  with the three representation policies. Compare the earlier
+  [prefix fixture](../positions/prefix.rs) and LLVM's
+  [Value.cpp](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Value.cpp)
+  replacement behavior. The final-case refusals adapt AmbiguousPhi.ll,
+  the [sibling control](../growth/lineage/paths/examples/manual.rs)
+  and the graph-closure cases. LLVM has no owner, snapshot or reborrow
+  equivalent. These are explicit Rust-specific controls.

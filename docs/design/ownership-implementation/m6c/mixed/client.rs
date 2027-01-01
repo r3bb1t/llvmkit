@@ -1,7 +1,7 @@
 //! Ordinary and scoped external consumer of the disposable laboratory.
 #![forbid(unsafe_code)]
 use bodies::*;
-use llvmkit_ir::IrResult;
+use llvmkit_ir::{IrError, IrResult};
 
 macro_rules! open {
     ($b:ident = $s:ident,$label:expr) => {
@@ -67,7 +67,7 @@ fn observe(
     eprintln!("{state:?}");
     Ok(())
 }
-fn join_case(unequal: bool, scoped: bool) -> IrResult<String> {
+fn join_case(unequal: bool, scoped: bool, policy: &str) -> IrResult<String> {
     let mut s = Session::new()?;
     let entry = s.plain("entry")?;
     let early = s.plain("early")?;
@@ -108,9 +108,15 @@ fn join_case(unequal: bool, scoped: bool) -> IrResult<String> {
         let cost = b.int_add(fee, 2)?;
         b.assign(z, cost)?;
         let edge = join.call((inherited, fee));
-        b.switch(n, edge, &[(1, edge), (3, edge)])?;
+        if policy == "conservative" {
+            b.conservative_switch(n, edge, &[(1, edge), (3, edge)])?;
+        } else {
+            b.switch(n, edge, &[(1, edge), (3, edge)])?;
+        }
     }
     observe(&s, join, 3, &[], 0, false, 0)?;
+    let (a_key, fee_key) = join.keys();
+    assert!(s.shortcut(a_key)?.is_none());
     let saved = if scoped {
         s.at(join, |b| start_join(b, work))?
     } else {
@@ -129,6 +135,7 @@ fn join_case(unequal: bool, scoped: bool) -> IrResult<String> {
     observe(&s, join, 4, &[0, 0], 2, false, 0)?;
     s.seal(join)?;
     observe(&s, join, 4, &[4, 4], 0, true, 0)?;
+    assert!(s.shortcut(a_key)?.is_none());
     s.at(late, |mut b| {
         let n = b.argument();
         let value = if unequal { b.int_add(n, 1)? } else { n };
@@ -142,6 +149,11 @@ fn join_case(unequal: bool, scoped: bool) -> IrResult<String> {
         observe(&s, join, 4, &[4], 0, true, 2)?;
     }
     assert_eq!(s.retired(m)?, !unequal);
+    let before = s.snapshot()?;
+    let alternative = s.shortcut(a_key)?;
+    assert_eq!(alternative.is_some(), !unequal);
+    assert!(s.shortcut(fee_key)?.is_none());
+    assert_eq!(before, s.snapshot()?);
     assert_eq!(s.retired(saved.x)?, !unequal);
     for v in [saved.z, saved.pre, saved.first] {
         assert!(!s.retired(v)?);
@@ -154,22 +166,141 @@ fn join_case(unequal: bool, scoped: bool) -> IrResult<String> {
         let old = b.resolve(saved.x)?;
         let cost = b.resolve(saved.z)?;
         b.assign(x, fee)?;
-        let weighted = b.mul(a, 2)?;
+        let weighted = if policy == "shortcut" {
+            let v = b.resolve(alternative.expect("equal inputs"))?;
+            b.mul(v, 2)?
+        } else {
+            b.mul(a, 2)?
+        };
         let mut total = b.int_add(weighted, first)?;
         for addend in [pre, old, cost] {
             total = b.int_add(total, addend)?;
         }
         b.ret(total)
     })?;
+    if policy == "erase" {
+        let closed = moved.retire_for_comparison(join)?;
+        closed.check(a_key)?;
+        closed.check(fee_key)?;
+        return closed.verified();
+    }
     moved.verified()
+}
+
+fn refusals() -> IrResult<String> {
+    let mut s = Session::new()?;
+    let entry = s.plain("entry")?;
+    let left = s.plain("left")?;
+    let right = s.plain("right")?;
+    let a = s.target("closed")?;
+    let t = s.target("open")?;
+    let z = s.variable("z")?;
+    let mut other = Session::new()?;
+    let _ = other.plain("entry")?;
+    let foreign = other.target("open")?;
+    let snap = s.snapshot()?;
+    assert!(matches!(s.inspect(foreign), Err(IrError::SsaForeignBlock)));
+    assert!(matches!(
+        s.shortcut(foreign.keys().0),
+        Err(IrError::SsaForeignBlock)
+    ));
+    assert_eq!(snap, s.snapshot()?);
+    s.at(entry, |mut b| {
+        let cmp = b.int_add(b.argument(), -1)?;
+        b.if_zero(cmp, left, right)
+    })?;
+    s.seal(left)?;
+    s.seal(right)?;
+    let sibling = s.at(left, |mut b| {
+        let n = b.argument();
+        let value = b.int_add(n, 11)?;
+        let saved = b.retain(value)?;
+        b.br_call(a.call((value, n)))?;
+        Ok(saved)
+    })?;
+    s.seal(a)?;
+    s.at(a, |mut b| {
+        let (x, y) = b.params(a)?;
+        let total = b.int_add(x, y)?;
+        b.ret(total)
+    })?;
+    // The automatic read is pending even while the ordinary body is already closed.
+    s.at(t, |mut b| {
+        let (x, _) = b.params(t)?;
+        let r = b.use_var(z)?;
+        let sum = b.int_add(x, r)?;
+        b.ret(sum)
+    })?;
+    observe(&s, t, 0, &[0], 1, false, 0)?;
+    let other_path = s.shortcut(a.keys().0)?.expect("closed singleton");
+    let (price, before) = s.at(right, |mut b| {
+        let n = b.argument();
+        let price = b.int_add(n, 9)?;
+        let saved = b.retain(price)?;
+        b.assign(z, n)?;
+        let before = b.snapshot()?;
+        for wrong in [sibling, other_path] {
+            assert!(matches!(
+                b.resolve(wrong),
+                Err(IrError::Builder(
+                    llvmkit_ir::BuilderError::OperandUnavailable
+                ))
+            ));
+        }
+        assert!(matches!(b.params(t), Err(IrError::SsaForeignBlock)));
+        assert_eq!(before, b.snapshot()?);
+        Ok((saved, before))
+    })?;
+    assert_eq!(before, s.snapshot()?);
+    for failure in 0..4 {
+        let (before, result) = s.at(right, |mut b| {
+            let n = b.argument();
+            let x = b.resolve(price)?;
+            let valid = t.call((x, n));
+            let (last, k) = match failure {
+                0 => (t.call((n, x)), 7),
+                1 => (valid, 3),
+                2 => (a.call((x, n)), 7),
+                _ => (foreign.call((x, n)), 7),
+            };
+            let before = b.snapshot()?;
+            Ok((before, b.switch(n, valid, &[(3, valid), (k, last)])))
+        })?;
+        match failure {
+            0 => assert!(matches!(result, Err(IrError::AmbiguousPhiIncoming { .. }))),
+            1 => assert!(matches!(result, Err(IrError::DuplicateSwitchCase))),
+            2 => assert!(matches!(
+                result,
+                Err(IrError::SsaBranchToSealedBlock { .. })
+            )),
+            _ => assert!(matches!(result, Err(IrError::SsaForeignBlock))),
+        }
+        assert_eq!(before, s.snapshot()?);
+        observe(&s, t, 0, &[0], 1, false, 0)?;
+    }
+    s.at(right, |mut b| {
+        let n = b.argument();
+        let x = b.resolve(price)?;
+        let e = t.call((x, n));
+        b.switch(n, e, &[(3, e), (7, e)])
+    })?;
+    s.seal(t)?;
+    observe(&s, t, 3, &[], 0, true, 1)?;
+    s.verified()
 }
 
 fn main() -> IrResult<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let scoped = args[1] == "scoped";
+    eprintln!("sizes {:?}", sizes());
     let ir = match args[0].as_str() {
+        "refuse" => refusals()?,
         "early" | "later" => loop_case(scoped, args[0] == "early")?,
-        "equal" | "unequal" => join_case(args[0] == "unequal", scoped)?,
+        "equal" | "unequal" => join_case(
+            args[0] == "unequal",
+            scoped,
+            args.get(2).map_or("keep", String::as_str),
+        )?,
         _ => panic!("unknown fixture"),
     };
     println!("{ir}");
@@ -228,6 +359,8 @@ fn loop_case(scoped: bool, early_exit: bool) -> IrResult<String> {
         header(b, head, total, tag)?
     };
     observe(&s, head, 1, &[0, 0], 2, false, 0)?;
+    let (index, bias) = head.keys();
+    assert!(s.shortcut(index)?.is_none() && s.shortcut(bias)?.is_none());
     // End emission at the header before adding the backedge.
     s.at(head, |mut b| {
         let i = b.resolve(c.index)?;
@@ -256,13 +389,15 @@ fn loop_case(scoped: bool, early_exit: bool) -> IrResult<String> {
     .expect("consumer worker")?;
     observe(&moved, head, 4, &[0, 0], 2, false, 0)?;
     moved.seal(head)?;
+    assert!(moved.shortcut(index)?.is_none());
+    let simpler = moved.shortcut(bias)?.expect("one external seed");
     observe(&moved, head, 4, &[4], 0, true, 1)?;
     assert!(moved.retired(c.tag)?);
     for v in [c.index, c.bias, c.total, c.pre] {
         assert!(!moved.retired(v)?);
     }
     if !early_exit {
-        moved.at(exit, |b| exit_block(b, c))?;
+        moved.at(exit, |b| exit_block(b, Carry { bias: simpler, ..c }))?;
     }
     moved.verified()
 }

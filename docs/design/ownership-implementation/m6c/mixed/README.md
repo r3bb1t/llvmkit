@@ -150,3 +150,65 @@ plus bias, 1 and tag. Each schedule produced 11, 16, 22, 56, 92, 172
 before and after O2. Ordinary and scoped entry gave identical bytes
 within each schedule. Order-dependent local names may vary across
 schedules.
+
+## Do we need a second identity?
+
+Run [python3 -B alternatives.py](alternatives.py) with the changes
+following `53365280`. The diagnostic parameter key is an attachment,
+typed target and ordinal. No new global allocator is required. The
+ordinary client can keep the typed label and destructure its parameters.
+
+| Policy | Physical join PHIs | Result of the old typed label | What changes |
+|---|---:|---|---|
+| Keep | 3 | resolves | Both uses still read the original declared first parameter. |
+| Simplify one new use | 3 | resolves | Multiply the admitted equal argument directly. The old add still uses the parameter. |
+| Physically retire after construction | 2 | retired | RAUW rewrites both uses. The old exact value is erased. The unparameterized block and second exact parameter live. |
+
+The third policy is a deliberately destructive **comparison after the
+consumer has finished**. It consumes the owner of the closed fixture,
+requires the common value to be the original function argument and
+reverifies. It cannot represent the approved open construction API.
+A separate closed readout maps each original logical key to a live
+value even though the typed label now fails. No LLVM operands were
+copied into a second graph. It cannot reconstruct erased incoming
+occurrences or provide an exact ID for a missing object.
+
+Raw and O2 answers for the equal join were 30, 58, 44, 51, 72, 149 for
+each policy. On this x86-64 build a typed block ID and integer ID are
+each 16 bytes. The diagnostic key is 40 bytes. A deliberately explicit
+pair of key-to-ID records is 112 bytes. These are size_of measurements
+of the experiment. Shared ownership of the attachment and target would
+allow a much smaller table. Neither a per-column alias table nor the
+diagnostic size is inherent in retaining the original PHIs.
+
+The shortcut query refuses before graph closure, even when the only
+observed incoming is a single repeated value. It requires a unique
+non-self candidate and still checks availability on resolution. For
+the loop it distinguishes the varying index from bias with three self
+references and a real entry seed. The later exit uses that seed.
+It proves no general cyclic simplification law.
+
+## Refused batches and actual source
+
+The same alternatives driver changes one last case on the same live
+source. Conflicting arguments for a repeated target, a duplicate key,
+a sealed destination and a foreign destination are each refused. Before
+each attempt capture the hidden state **after** acquiring the source
+writer. After refusal compare the owner's state with that snapshot.
+Reopen the same source. The target still has no rows and one pending
+automatic PHI. A final legal switch supplies three rows. The automatic
+read simplifies at closure. argc 1, 2, 3, 4, 7 returned 13, 13, 15, 17,
+23 both before and after O2.
+
+A prior sibling definition and even the equal-input candidate from
+that sibling's successor are unavailable at this source. Both checks
+refuse. Foreign inspection and parameter lookup also leave snapshots
+unchanged. This is a bounded refusal check, not a proof of atomicity
+for every failure or alternative writer.
+
+Comparing conservative and reused rows on the join reduces calls to
+the adapter's row lowering from four to two. Both register eight public
+occurrences. A copied default tuple can reuse its admission when the
+destination and both original operands agree under the same invariant
+source. This count excludes projections, capacity checks, instruction
+lowering and registration. It is not a timing result.
