@@ -1,5 +1,7 @@
 //! Fixture grammar. See ownership.md for the limits of this model.
 use super::*;
+mod flow;
+pub use flow::*;
 use std::{marker::PhantomData, mem};
 type Exact<T> = PhantomData<fn(T) -> T>;
 pub struct Origin<'id>(Exact<&'id ()>);
@@ -27,6 +29,7 @@ pub(crate) struct Body {
 enum End {
     Return(Raw),
     Branch(Raw),
+    Flow(flow::Suffix),
 }
 
 /// Exclusive access to a completed sequence of definitions.
@@ -114,6 +117,7 @@ impl Body {
             out.push_str(&format!("  {op}\n"));
         }
         match self.end {
+            Some(End::Flow(ref exit)) => exit.render(out),
             Some(End::Return(v)) => out.push_str(&format!("  ret i64 {v}\n")),
             Some(End::Branch(v)) => out.push_str(&format!("  br i1 {v}, label %yes, label %no\n")),
             None => (),

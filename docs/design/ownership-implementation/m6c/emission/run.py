@@ -68,7 +68,7 @@ def run():
                 errors = [m for m in map(json.loads,result.stderr.splitlines()) if m.get("code")]
                 assert result.returncode and any(m["code"]["code"] == code and
                     subject in m["rendered"] for m in errors), (name, [e['rendered'][:600] for e in errors])
-                print(name,code,errors[0]["message"])
+                print(name,code,next(e["message"] for e in errors if e["code"]["code"]==code))
                 count += 1
         print("Rejected",count)
         texts = []

@@ -1,0 +1,10 @@
+{
+    "bad_argument":["E0308","bool"],
+    "arity":["E0308","tuple"],
+    "after_tail":["E0382","moved"],
+    "wrong_signature":["E0308","Callee"],
+    "wrong_role":["E0308","Join"],
+    "no_input":["E0599","parameter"],
+    "foreign_label":["E0716","foreign"],
+    "bad_edge":["E0308","bool"]
+}

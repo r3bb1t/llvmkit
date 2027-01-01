@@ -5,6 +5,7 @@ pub(crate) enum Raw {
     X,
     Y,
     Condition,
+    Incoming,
     Number(i64),
     Double(f64),
     Poison,
@@ -17,6 +18,7 @@ impl fmt::Display for Raw {
             Self::X => write!(f, "%x"),
             Self::Y => write!(f, "%y"),
             Self::Condition => write!(f, "%cond"),
+            Self::Incoming => write!(f, "%input"),
             Self::Double(n) => write!(f, "0x{:016X}", n.to_bits()),
             Self::Poison => write!(f, "poison"),
             Self::Named(label, p, n) => {

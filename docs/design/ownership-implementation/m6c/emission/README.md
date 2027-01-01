@@ -16,7 +16,7 @@ M7 remains paused.
   precise literals. Separate an existing value from an inserted operation.
 - [x] Exercise memory, nested schemas, aggregates, explicit pointer
   interpretation, atomics and independently retained identities.
-- [ ] Exercise PHIs, branches, switches, calls and required suffixes.
+- [x] Exercise PHIs, branches, switches, calls and required suffixes.
 - [ ] Inspect completion, inference, hover and diagnostics in an external
   consumer with rust-analyzer.
 - [ ] Consolidate the reference, consumer examples, actual limits and
@@ -51,3 +51,9 @@ The lab runner invokes the negative programs and independent reader.
 interpretation, dynamic selection, aggregates and atomic results. The
 runner checks the actual production Record program and the rejected
 array-of-records trait bound separately from the prototype.
+
+## Branch, switch, PHI and calls
+
+[Control flow](flow.md) compares an ordinary branch arm with a scoped
+visit, duplicate switch admission, a late incoming value and a restricted
+tail call. Run the same lab driver. Keep M7 separate.
