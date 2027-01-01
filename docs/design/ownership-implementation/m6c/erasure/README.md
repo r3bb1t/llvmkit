@@ -1,11 +1,12 @@
 # Can LLVMKit remove public universal values?
 
 **[Recommendation and discussion](recommendation.md)** ·
-[Proposed amendments](doctrine.md) · [Migration matrix](migration.md)
+[Approved direction](doctrine.md) · [Migration matrix](migration.md)
 
 Research against [d16a033b](https://github.com/r3bb1t/llvmkit/commit/d16a033b6a2f0891bc454e73ac1a397d1e29fa25).
-No change to production, the [published rules](../../../../../README.md#type-safety-doctrine)
-or [drafts](../doctrine-drafts.md). Keep the
+[Follow-up evidence and open questions](precision.md). The approved direction
+has been incorporated in the published rules and separate draft text.
+No production changes. Keep the
 [independent roots](../emission/refine/roots/recommendation.md),
 [emitter](../emission/refine/recommendation.md) and D17 objective.
 

@@ -1,7 +1,8 @@
 # M6C construction and ownership discussion
 
-The [universal value investigation](erasure/README.md) tests a possible
-strengthening of the doctrine. It leaves the following work intact.
+The [typed value boundary](erasure/README.md) and optional equality and
+hash key are approved. Follow the [remaining precision research](erasure/precision.md).
+The API migration and production work remain pending.
 
 Continue at [independent root identity](emission/refine/roots/recommendation.md)
 and [the verification record](emission/refine/roots/README.md).

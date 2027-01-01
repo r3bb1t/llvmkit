@@ -1,6 +1,11 @@
 # Classified instruction operands
 
-**Accepted and implemented in M6.** This decision records the public API at
+**Migration under D3.** The classification boundary stands. The former
+permission to erase after classification is withdrawn. The DCE and editor
+examples below describe the prior API. See the [compiled replacement](ownership-implementation/m6c/erasure/graph.md)
+for typed scheduling and comparison-only traversal.
+
+**Historical implementation in M6.** This decision records the public API at
 [`7c7a0da0`](https://github.com/r3bb1t/llvmkit/commit/7c7a0da05d3364f3bec4dc0103c4baba757e9c2b).
 It applies to verified and unverified IR. The wider rollout of typed opcode
 handles is tracked in the [M6 checkpoints](m6-in-progress.md).
@@ -144,8 +149,11 @@ wrappers, extension traits, conversions from erased values, re-exports,
 and reverse-use traversal must never provide an unrestricted instruction
 operand getter, index iterator, or positional editor. Lists within a
 classified role, such as call arguments and PHI incomings, may expose
-role-local ordinals. Explicit operand erasure is available after semantic
-access, and a retained ID grants no indexing or editing authority.
+role-local ordinals. Expose named operands, bound relationships or
+occurrence-specific observations. Preserve order, multiplicity, PHI
+predecessor and ordinal, reverse uses and global-reference resolution.
+No route grants a universal value or resolvable universal ID. A comparison
+key has no inverse. Historical occurrences grant no edit authority.
 
 - [`unclassified_instruction_has_no_operand_route`](https://github.com/r3bb1t/llvmkit/blob/7c7a0da0/crates/llvmkit-ir/tests/compile_fail/unclassified_instruction_has_no_operand_route.rs)
   checks the removed exports and the unclassified, erased, reverse-use,

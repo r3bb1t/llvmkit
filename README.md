@@ -171,14 +171,28 @@ locks.
   operational state, those states are distinct types.
 - **D2. Linear-typed handles for irreversible operations.** Irreversible
   actions consume `self` on non-`Copy` handles.
-- **D3. Erased forms are explicitly opt-in.** Typed handles default to the
-  strongest static shape available; runtime-erased `Dyn` forms are explicit.
-- **D4. Result types reflect operand types.** Builder return types preserve the
-  operand category and width/kind information whenever the call site knows it.
+- **D3. Keep values in their semantic family.** Public APIs must not expose
+  a reusable arbitrary LLVM value or universally resolvable value ID, even
+  by combining traits, conversions, projections or classified access.
+  Allow explicit omission of a static dimension within a family or projection
+  to a particular role. Preserve the identity, exact runtime type and
+  applicable relationships on the typed path. Optional owner-aware keys
+  support equality and hashing only. They grant no resolution, narrowing,
+  operand or editing authority.
+- **D4. Preserve established operand and result relationships.** Reject
+  statically incompatible inputs at compile time wherever Rust can express
+  the constraint. Check missing premises at their first boundary. A common
+  dynamic marker alone proves no equality. Carry established facts through
+  helpers, folding, insertion, observation and typed IDs. Never require
+  narrowing to recover an operation's known result. Distinguish the result
+  from insertion and give effect-only operations no invented SSA result.
 - **D5. Operand registration is structural.** Use-list and operand traversal
   updates live in one exhaustive place per construction / mutation primitive.
-- **D6. Aggregate types preserve element shape.** Aggregate typing is modeled
-  directly rather than flattened into weak runtime predicates.
+- **D6. Preserve shape components independently.** Keep known elements,
+  counts, fixed or scalable form, field paths, address spaces, nominal
+  identities and signature relationships even when another dimension is
+  dynamic. Preserve order and corresponding arguments in heterogeneous
+  schemas. An opaque pointer supplies no implicit pointee.
 - **D7. Cross-module mixing is rejected.** Every handle, id, and builder carries
   the owning module's brand — a `'static` *type* parameter `B`. Two modules with
   **distinct** brand types cannot exchange operands: that is a type error, caught
@@ -200,6 +214,10 @@ locks.
   across named brands is a compile error, and within one brand it is
   `IrError::ForeignMetadataId`. `IrError::UnknownMetadataSlot` now reports only
   a *native* id whose slot is out of range.
+  Apply admission before local lookup throughout the implementation,
+  including function-local queries. Moving an owner preserves identity.
+  A distinct cloned object gets a fresh identity. Erasure and slot reuse
+  must never redirect an old ID or comparison key to another object.
 - **D8. Verified guarantees are explicit.** Verification consumes an
   unverified token and produces `Module<B, Verified>`. A pass pipeline's
   output typestate is *derived* from its members' capability rungs: an
@@ -226,6 +244,13 @@ locks.
   line there — so the debt can be paid down but never grown. A line in that
   file means missing *provenance*, never "no upstream counterpart". The fixture
   and runtime paths do not depend on `orig_cpp`.
+
+**Migration status.** D3, D4, D6 and the internal scope of D7 are design
+requirements. The current API still exposes universal values and has
+[documented gaps](docs/design/ownership-implementation/m6c/erasure/README.md).
+[Working drafts D12–D17](docs/design/ownership-implementation/m6c/doctrine-drafts.md)
+remain separate. LLVMKit supplies general IR contracts. Frontend policies,
+machine semantics and application state layouts belong to consumers.
 
 ## References
 

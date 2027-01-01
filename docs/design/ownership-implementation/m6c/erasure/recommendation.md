@@ -6,7 +6,7 @@ relations, and generic access to the graph through narrowly defined
 questions. Preserve an inert owner-tagged key for equality and hashing.
 Keep general Type observation with a separate contract for use.
 
-[Proposed text](doctrine.md) · [Migration matrix](migration.md) ·
+[Accepted direction](doctrine.md) · [Migration matrix](migration.md) ·
 [Symbol inventory](surface.md) · [Reproduction](README.md)
 
 ## The distinction that matters
@@ -200,10 +200,9 @@ of what the public type is called.
    together. Regenerate the signature inventory and rerun the compiler,
    upstream, D5 and D17 checks before claiming coverage.
 
-## Decision for discussion
+## Decision A approved
 
-Should heterogeneous equality and hashing be available as a public,
-non-resolvable key? I recommend **yes**. This lets an ordinary
+Allow a public, non-resolvable equality and hashing key. This lets an ordinary
 HashMap or HashSet work across families with no special collection API.
 If even that projection is disallowed, owner-managed maps can keep the
 key private, but arbitrary downstream graph algorithms then need extra

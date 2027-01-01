@@ -11,6 +11,11 @@ mutation-heavy passes, and late verification. `llvmkit` has a different advantag
 its API can use Rust ownership, typestate, sealed traits, and per-module brand
 types to make many invalid states unspellable.
 
+The examples below document the existing API. The [strengthened doctrines](../README.md#type-safety-doctrine)
+supersede examples using public universal values, including erased
+block arguments and operand projections. See the [migration matrix](design/ownership-implementation/m6c/erasure/migration.md)
+for their replacements and remaining checks.
+
 ## The short version
 
 The Doctrine column references the D1-D11 rules in the README. This page focuses

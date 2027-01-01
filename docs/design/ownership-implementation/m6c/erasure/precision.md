@@ -1,0 +1,23 @@
+# Precision follow-up
+
+Baseline f7c163d7, branch feature-71/m6-in-progress. Research only.
+[Approved direction](doctrine.md) and [current migration gaps](migration.md).
+A permits an optional cross-family key with equality and hashing only.
+Normal register files, frontend locals and typed worklists can keep typed
+IDs directly. The [Mergen experiment](mergen.md) motivates keeping domain
+rules with consumers.
+
+## Checkpoints
+
+1. Updated published D3, D4, D6 and the internal reach of D7. Strengthened
+   the separate D12–D16 drafts, superseded the classified-erasure exception
+   and preserved the historical examples. D5, D8, D11 and D17 still apply.
+2. Pending. Exercise moves, copying, cloning, erasure, reissue and reuse.
+   Prevent the DemandedBits lookup mistake inside a bound query.
+3. Pending. Exercise independent shape dimensions, conversion rejection
+   and operation-specific Type eligibility.
+4. Pending. Audit result precision across instruction families and record
+   the remaining evidence needed before implementation.
+
+Continue using the [lab commands](README.md#reproduce) and
+[provenance](UPSTREAM.md). No production migration or M7 authorization.

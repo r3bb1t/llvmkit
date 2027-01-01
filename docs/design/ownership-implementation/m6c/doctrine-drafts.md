@@ -16,6 +16,12 @@ candidates for review and do not assign public API names.
 
 ## D12. Preserve established facts
 
+Preserve dimensions independently and bind a relationship to the exact
+objects it describes. An unknown lane count cannot erase a known i32
+element. A dynamic source cannot erase a known cast destination. Store
+immutable evidence with persistent identities. Reacquire only premises
+that are missing or could have changed.
+
 Carry the strongest useful facts through construction, observation, helpers,
 storage and folding for as long as their premises hold. Make any weakening
 explicit. Ask for new evidence only at a boundary where a premise is missing
@@ -51,6 +57,14 @@ See the [allocation and publication policy](decisions.md#consequence-for-rust-re
 
 ## D13. Enforce invariants inside the implementation
 
+Restrict the path from identity to local storage and the inverse path.
+Access local slots only in their admitted domain. Bind local indices to
+the owning collection. Preserve operand roles and the link to D5's single
+authoritative registration. A raw slot plus a caller-selected marker
+cannot establish a semantic type. Test substitutions from inside the
+representation as well as from clients. Identify and test the remaining
+trusted primitive even when it is private.
+
 Apply the type discipline at internal boundaries too. Express prerequisites
 in the inputs of the operation that relies on them. Give internal
 constructors the narrowest authority they need. Share the trusted core
@@ -75,6 +89,12 @@ fields. See the [internal swap counterexample](decisions.md#internal-acceptance-
 
 ## D14. Keep constraints local
 
+Supply the smallest general LLVM capability needed by an operation.
+Observation of a type descriptor grants no blanket eligibility to use it.
+Keep source-language policy, machine semantics and application-specific
+layouts in consumers. Share the same semantic core across exclusive and
+scoped callers.
+
 Make a builder or operation carry the relationships it needs. Keep
 unrelated type parameters out of helper signatures. Preserve meaningful
 relationships across builders by construction.
@@ -92,6 +112,11 @@ signature. Separate builders should make it impossible to accidentally
 choose a new signature or change the current block.
 
 ## D15. Self-describing APIs
+
+Name the projected role and retained facts. Check inferred locals, method
+discovery, associated projections, conversions, re-exports and reachable
+hidden methods from outside the crate. Pair each compiler rejection with
+a nearby successful call. Use editor feedback alongside compiler evidence.
 
 Public signatures and inferred types should tell callers what has been
 established and which operations are available next. Use ordinary Rust
@@ -118,6 +143,13 @@ messages. The meaningful test is whether the error identifies the relevant
 requirement and avoids misleading advice.
 
 ## D16. Identity, ownership and authority are independent
+
+An optional owner-aware key supports comparison for equality and hashing
+across families. It has no general inverse, operand interpretation or
+authority. A typed ID can reobserve only its specified family through
+its proper owner. A copy of a handle keeps its referent. A distinct cloned
+object receives its own identity. A stale ID must never name a replacement.
+Placement, availability, verification and mutation require separate premises.
 
 Represent object identity, ownership, mutation authority and established
 semantic facts independently whenever their lifetimes or validity conditions

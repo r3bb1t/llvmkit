@@ -1,11 +1,14 @@
-# Proposed amendments for discussion
+# Accepted architectural direction
 
-These are candidate changes to [published D1–D11](../../../../../README.md#type-safety-doctrine)
-and [working drafts D12–D17](../doctrine-drafts.md). The existing rules
-and [classified-operand decision](../../../classified-instruction-operands.md)
-remain in force until amended. No additional doctrine number is needed.
+The [published rules](../../../../../README.md#type-safety-doctrine)
+now incorporate the D3, D4, D6 and D7 requirements. D12–D17 remain
+[working drafts](../doctrine-drafts.md). Option A permits an optional
+owner-aware equality and hash key. No ordering promise is required.
+The [classified-operand rule](../../../classified-instruction-operands.md)
+now excludes the old post-classification escape. Exact spellings and
+production migration remain open.
 
-## Published rules to strengthen
+## Rationale for the published changes
 
 **D3 — Bound what can be forgotten.** Public IR APIs shall provide no
 freely transportable handle for an arbitrary LLVM value, including a
@@ -69,8 +72,7 @@ named imports. Pair compiler refusals with working neighbours. Treat
 LSP diagnostics as feedback, with rustc as the compiler evidence.
 
 **D16 — Separate comparison from resolution.** An optional owner-tagged
-identity projection may support comparison, hashing and deterministic
-ordering. It cannot be resolved, narrowed, treated as an operand, used
+identity projection may support equality and hashing. It cannot be resolved, narrowed, treated as an operand, used
 to issue a graph operation, or exchanged for another authority. A typed
 ID can reobserve only its specified family in the proper owner. Typed
 IDs preserve established static and immutable runtime facts, including
@@ -79,7 +81,7 @@ and mutation rights require their own premises.
 
 ## Replace the explicit post-classification exception
 
-Proposed replacement for the last permission in “Constraint and evidence”:
+Replacement for the last permission in “Constraint and evidence”:
 
 > After classification, expose a named operand, a bound relationship or
 > a projection of a particular occurrence. Generic traversal preserves

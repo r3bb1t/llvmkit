@@ -287,10 +287,10 @@ Eleven rules govern every API in `llvmkit`. They are NOT optional and are NOT gr
 
 1. **D1.** State machines are typestates (no `is_attached()` predicates).
 2. **D2.** Linear-typed handles for irreversible operations (`!Copy` + consume `self`).
-3. **D3.** Erased forms are explicitly opt-in (`Dyn` companion only on request).
-4. **D4.** Result types reflect operand types (`int_add::<i32, _, _, _>` yields an `IntValueId<i32, B>`).
+3. **D3.** Preserve typed families. No public arbitrary-value carrier or universally resolvable ID, including indirect access. Explicit family projections retain the actual object. Optional owner-aware equality and hash keys have no inverse.
+4. **D4.** Reject known incompatibilities statically where expressible. Preserve established operand, result and role relationships through folding and reuse without requiring narrowing.
 5. **D5.** Operand registration is structural (one place per primitive; exhaustive `match`).
-6. **D6.** Aggregate types parameterise over element shape (`VectorType<E, L, B>`, etc.).
+6. **D6.** Preserve each known shape dimension, nominal identity and schema relationship independently, including partly dynamic vectors.
 7. **D7.** Cross-module mixing is rejected. Every handle and id carries the owning module's brand — a `'static` *type* `B` — so two modules with **distinct** brand types cannot exchange operands: a type error, no runtime check. Where two modules deliberately **share** a brand (every `Module::dynamic` is `DynBrand`; a named brand is re-issued after the previous module drops), the compile-time half cannot apply and the `ModuleId` tag on every id is the backstop — `IrError::ForeignValueId`, `None` from `try_view`, or a deterministic `view` panic. **Metadata is in scope too**, as of the 0.0.4 freeze: the public currency is `MetadataId<B>` (`{ tag: ModuleId, slot: MetadataSlot }`), so a mix-up across named brands is a type error and within one brand it is `IrError::ForeignMetadataId`, raised at a single arena choke point (`MetadataId::into_stored` / `ModuleCore::metadata_slot_of`). `IrError::UnknownMetadataSlot` now reports only a *native* id whose slot is out of range. The remaining carve-out is the same-brand one above: two `DynBrand` modules are separated by the tag, not by the type.
 8. **D8.** Verified guarantees flow through typestate: verified-only analyses require `Module<B, Verified>`, and a pass pipeline's output module is Verified iff every member ran at the read-only (`Inspect`) rung — any mutating pass derives `Module<B, Unverified>` until `verify()` runs again. The output typestate is derived from the passes' capability rungs, never hand-declared.
 9. **D9.** Iteration safety is structural (`BlockCursor`'s consume-on-step).
@@ -299,6 +299,8 @@ Eleven rules govern every API in `llvmkit`. They are NOT optional and are NOT gr
 
 Violating any of these is a defect, not a stylistic gap. New code that introduces a new state machine, a new operand-bearing instruction, or a new aggregate type **MUST** check itself against the relevant doctrine bullet before landing.
 
+
+D7 also applies to internal lookups. Admit the correct owner, function where relevant and live incarnation before local indexing. Cloning or reusing a slot cannot redirect an existing ID. See the [migration record](docs/design/ownership-implementation/m6c/erasure/README.md) for outstanding gaps. Application-specific conventions stay in consumers.
 
 ## Rust Idioms & Translation Patterns
 
