@@ -7,7 +7,7 @@ from cases import HERE, check_tools, run, execute
 from forward import copy_workspace
 
 
-def experiment(tmp):
+def prepare(tmp):
     lab = copy_workspace(tmp)
     src = tmp / "crates/llvmkit-ir/src"
 
@@ -69,6 +69,11 @@ pub(super) fn admit_lab_edge<'ctx, B: ModuleBrand>(
     with (src / "ssa_builder.rs").open("a") as out:
         out.write("\n" + (HERE / "probe.rs").read_text())
     shutil.copy(HERE / "direct.rs", lab / "src/history.rs")
+    return lab
+
+
+def experiment(tmp):
+    lab = prepare(tmp)
     env = dict(os.environ, CARGO_TARGET_DIR=str(tmp / "target"), CARGO_INCREMENTAL="0")
     for kind in ("stale", "plain", "case"):
         ir, _ = run("authority", kind)
