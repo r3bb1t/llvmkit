@@ -76,3 +76,9 @@ write guards, edit matches, analysis reuse and recovery. Reproduce with
 `python3 gates.py` and `python3 trial.py publication` on both compilers
 as documented. Keep M5 protection. Next determine where a smaller
 construction grammar can discharge real verifier predicates.
+
+## Repeated functions
+
+[Returning the same mutable borrow is insufficient](sum.md#a-runtime-number-of-functions).
+Run `python3 trial.py sum` or add `stable`. Fresh-function entry allows
+one module type across a runtime loop. A raw loan can mix function locals.

@@ -38,9 +38,9 @@ def check(source, flags, controls, reader=True):
             if name == "split":
                 assert result.split("; case direct\n")[1].split("; case scoped\n")[0] == result.split("; case scoped\n")[1]
             if name == "sum":
-                assert result.count("  %v0 = add i64 %x, %y") == 4
-                assert result.count("ret i64 %v0") == 4
-                assert result.count(" = add ") == 4
+                assert result.count("  %v0 = add i64 %x, %y") == 68
+                assert result.count("ret i64 %v0") == 68
+                assert result.count(" = add ") == 68
             if name == "discover":
                 import re
                 texts = dict(chunk.split("\n", 1) for chunk in result.split("; case ")[1:])
@@ -64,8 +64,9 @@ def check(source, flags, controls, reader=True):
 
 sp.run(["rustc", TOOLCHAIN, "-V"], check=True)
 if name == "sum":
+    check("loans.rs", [], dict(reborrow="E0499"), reader=False)
     check("borrow.rs", [], {}, reader=False)
-    check("sum.rs", guard(), dict(after="E0382", twice="E0382", width="E0308", foreign="E0716",
+    check("sum.rs", guard(), dict(after="E0382", twice="E0382", width="E0308", foreign="E0716", direct_item="not general enough", stale="E0716",scoped_stale="E0521",
                                  previous="E0308", premature="E0599", escape="lifetime"))
 elif name == "discover":
     check("discover.rs", [], dict(reuse="E0382", block_closed="E0382", ordinary="E0599"))

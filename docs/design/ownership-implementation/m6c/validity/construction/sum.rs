@@ -8,6 +8,19 @@ mod ir {
     type Exact<T> = PhantomData<fn(T) -> T>;
     pub struct First;
     pub struct Next<F>(PhantomData<F>);
+    pub struct Fresh<'f, F>(Exact<(&'f (), F)>);
+    pub trait Step {
+        type After;
+    }
+    impl Step for First {
+        type After = Next<First>;
+    }
+    impl<F> Step for Next<F> {
+        type After = Next<Next<F>>;
+    }
+    impl<F> Step for Fresh<'_, F> {
+        type After = F;
+    }
     pub struct Value<'id, F, T> {
         operand: Operand,
         owner: Exact<(&'id (), F, T)>,
@@ -97,6 +110,24 @@ mod ir {
             self.0.graph.active.name = unique;
             Function(self.0)
         }
+        pub fn fresh<'f>(self, _key: generativity::Guard<'f>) -> Ready<'a, 'id, Fresh<'f, F>> {
+            Ready(Cursor {
+                graph: self.0.graph,
+                owner: PhantomData,
+            })
+        }
+
+        pub fn define(
+            self,
+            name: &str,
+            body: impl for<'f> FnOnce(Function<'a, 'id, Fresh<'f, F>>) -> Self,
+        ) -> Self {
+            let start = Ready(Cursor {
+                graph: self.0.graph,
+                owner: PhantomData,
+            });
+            body(start.add_function::<i64, (i64, i64)>(name))
+        }
         pub fn emit(&self, case: &str) {
             println!("; case {case}");
             for def in &self.0.graph.done {
@@ -149,7 +180,10 @@ mod ir {
         pub fn with<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> R {
             run(self)
         }
-        pub fn ret(self, operand: I<'id, F>) -> Ready<'a, 'id, Next<F>> {
+        pub fn ret(self, operand: I<'id, F>) -> Ready<'a, 'id, F::After>
+        where
+            F: Step,
+        {
             let graph = self.0.graph;
             graph.done.reserve(1);
             let prefix = mem::take(&mut graph.active);
@@ -205,6 +239,12 @@ fn abandon(module: Ready<'_, '_, First>, forget: bool) {
         mem::forget(entry)
     }
 }
+fn body<'a, 'm, F: Step>(function: Function<'a, 'm, F>) -> Ready<'a, 'm, F::After> {
+    let (x, y) = function.params();
+    let mut b = function.append_block("entry");
+    let z = helper(&mut b, x, y);
+    b.ret(z)
+}
 fn main() {
     let mut archive = Archive::new();
     generativity::make_guard!(a);
@@ -225,6 +265,39 @@ fn main() {
     }
     for item in &archive[2..] {
         assert_eq!(item.inspect(), (0, "kept", 1));
+    }
+    generativity::make_guard!(key);
+    let mut batch = ordinary(&mut archive, key);
+    for _ in 0..32 {
+        generativity::make_guard!(fresh);
+        batch = body(batch.fresh(fresh).add_function::<i64, (i64, i64)>("f"));
+        #[cfg(direct_item)]
+        let next = batch.define("g", body);
+        #[cfg(not(direct_item))]
+        let next = batch.define("g", |f| body(f));
+        batch = next;
+    }
+    batch.emit("repeated");
+    #[cfg(stale)]
+    {
+        generativity::make_guard!(one);
+        let f = batch.fresh(one).add_function::<i64, (i64, i64)>("before");
+        let x = f.params().0;
+        let next = f.append_block("entry").ret(x);
+        generativity::make_guard!(two);
+        next.fresh(two)
+            .add_function::<i64, (i64, i64)>("after")
+            .append_block("entry")
+            .ret(x);
+    }
+    #[cfg(scoped_stale)]
+    {
+        let mut saved = None;
+        let m = batch.define("first", |f| {
+            saved = Some(f.params().0);
+            body(f)
+        });
+        m.define("last", |f| f.append_block("entry").ret(saved.unwrap()));
     }
     #[cfg(escape)]
     let _v = scope(&mut archive, |m| {
