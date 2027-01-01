@@ -42,3 +42,9 @@ and the [prior prefix test](../positions/prefix.rs).
   the [sibling control](../growth/lineage/paths/examples/manual.rs)
   and the graph-closure cases. LLVM has no owner, snapshot or reborrow
   equivalent. These are explicit Rust-specific controls.
+
+* [checks.py](checks.py) reuses the [compiler harness](../positions/controls.py)
+  for Rust-only type errors and the deliberately legal i32 swap. With
+  a = fee and second = n the alt result is 3 × fee + 2 × n + n + 1 + cost.
+  [consumer_lsp.py](consumer_lsp.py) uses the [stdio client](../emission/editor.py).
+  Diagnostics and method visibility have no LLVM counterpart.

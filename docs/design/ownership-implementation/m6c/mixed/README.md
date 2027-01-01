@@ -212,3 +212,34 @@ occurrences. A copied default tuple can reuse its admission when the
 destination and both original operands agree under the same invariant
 source. This count excludes projections, capacity checks, instruction
 lowering and registration. It is not a timing result.
+
+## Downstream type controls
+
+Run [python3 -B checks.py](checks.py) and [python3 -B consumer_lsp.py](consumer_lsp.py)
+on the client and adapter at `c5001893`. The client and a scoped
+capture compile. Thirteen changes fail with selected diagnostics.
+
+* E0308 for missing or extra arguments, a wrong operand family,
+  direct use of a saved read or ordinal, and a plain branch to a
+  parameterized destination.
+* E0599 for a call on an ordinary label or cloning the session,
+  E0616 for private SSA state, E0382 for a second use of the consumed
+  block, E0499 for overlapping publisher loans.
+* Lifetime failures for two unrelated source domains or a row escaping
+  scoped construction. These diagnostics could name the source mismatch
+  more clearly.
+
+Rust accepts the deliberate swap of two i32 operands on alt. Native and
+LLVM verification also accept it. At argc 2 the answer changes from
+58 to 98 in the original and optimized module. The other sampled routes
+return 30, 49 and 77 at argc 1, 3 and 7. A tuple proves its types and
+order of transport. It cannot infer the frontend's intended use of two
+interchangeable values. Name roles in downstream types if desired.
+
+rust-analyzer 1.96.0 inferred Target, Edge<'_> and Word<'_>. The
+declared target offered call and keys, the active block offered
+arithmetic, use_var, assignment, resolution and consuming branches,
+and the owner offered selection and sealing. Private lowering and
+publication were absent. This lab also exposes diagnostic methods.
+Neither its method count nor its fixed signature represents a public
+API inventory. Watcher warnings did not prevent the requests.
