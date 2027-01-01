@@ -25,3 +25,13 @@ equivalent. No production tests or test registry entries are added.
   checked independently with the pinned LLVM tools. Reused cases
   retain their [billing](../erasure/UPSTREAM.md) and
   [reentry](../publication/UPSTREAM.md) provenance.
+
+* `trial.py`, `closed.rs`, `owned_links.rs`, `exercise.rs` and
+  `sample.rs` test a Rust-only storage hypothesis and its compiler,
+  teardown and performance controls. No upstream representation
+  counterpart. [LLVM 22.1.4 add](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst#add-instruction)
+  defines the wrapping result. Compare the prior [publication
+  kernel](../publication/kernel.rs). The fixture's external output is
+  twice (argc + 42), executed by LLVM. See Rust 1.96.0
+  [OnceCell::set](https://github.com/rust-lang/rust/blob/1.96.0/library/core/src/cell/once.rs#L92)
+  and [Box::write](https://doc.rust-lang.org/1.96.0/std/boxed/struct.Box.html#method.write).

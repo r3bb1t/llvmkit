@@ -49,3 +49,9 @@ Cargo dependencies for ../functions and the LLVM 22.1.4 tool paths
 described in the [publication setup](../publication/README.md).
 Use a separate CARGO_TARGET_DIR for these profiles. Keep Python
 assertions enabled. `debug` and `release` can also be selected individually.
+
+## Closed publication prototype
+
+Run `python3 trial.py` in the same environment. See the [design,
+measurements and limitations](design.md). The real library and this
+experiment are different artifacts. The latter is a feasibility test.
