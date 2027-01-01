@@ -1,5 +1,10 @@
 # Writing instructions after the API refinement
 
+> **Follow-up.** The instruction experience is approved. For construction
+> identity use the [independent-owner recommendation](roots/recommendation.md).
+> The thread-local acquisition described in this earlier proposal is
+> preserved as a comparison only.
+
 **Use one reusable context for ordinary construction. Give a block the
 exclusive right to emit. Keep the function signature on the block, and
 keep only the current point and exact shape on an operand.**

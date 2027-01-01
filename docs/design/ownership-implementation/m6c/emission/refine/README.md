@@ -1,12 +1,16 @@
 # Focused instruction API refinement
 
+**[Current root identity recommendation](roots/recommendation.md)** ·
+[New controls and evidence](roots/README.md). The emission experience
+below is approved. The later root investigation replaces the proposed
+mandatory thread claim with independent owners.
+
 **[Read the recommended API](recommendation.md)** · [Consumer examples](examples)
 · [Emitted LLVM](records.ll) · [Effects](effects.md) · [Evidence](#verification-record)
 
 The direction at [e36aadf8](https://github.com/r3bb1t/llvmkit/commit/e36aadf89638a0abb955433e7a40d1735794da20)
 is approved. Base checkout `6003c745` adds only the mobile handout.
-This is an isolated experiment. No public spelling or production change
-has been approved.
+This remains an isolated experiment. Production changes are pending.
 
 Reuse the [emission findings](../recommendation.md), [identity comparison](../ownership.md),
 [earlier context probe](../../experiments/context-probe/README.md),
@@ -141,6 +145,6 @@ python3 ../editor.py
 | `e43b277e` | Named schema conflict and first-use allocation |
 | `ff45d891` | Simultaneous ordinary roots and saved IDs |
 
-The remaining policy choice and implementation order are in the
-[recommendation](recommendation.md#one-policy-choice). Production
+The former policy choice is addressed by the
+[follow-up root study](roots/recommendation.md). Production
 implementation, public API approval and M7 remain separate.

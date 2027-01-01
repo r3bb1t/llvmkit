@@ -1,9 +1,9 @@
 # M6C construction and ownership discussion
 
-Continue at [the refined instruction API](emission/refine/recommendation.md)
-and [the experiment index](emission/refine/README.md). The stronger
-D17 objective and the direction of the [first emission trial](emission/README.md)
-are approved. The actual public API remains under review.
+Continue at [independent root identity](emission/refine/roots/recommendation.md)
+and [the verification record](emission/refine/roots/README.md).
+The stronger D17 objective and [instruction-emission experience](emission/refine/recommendation.md)
+are approved. The precise root API and production work remain under review.
 
 Start with the [D17 recommendation](validity/construction/recommendation.md)
 and [construction research index](validity/construction/README.md).

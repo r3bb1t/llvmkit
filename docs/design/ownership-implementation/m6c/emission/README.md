@@ -1,5 +1,9 @@
 # Instruction emission · research index
 
+**[Independent construction without TLS](refine/roots/recommendation.md)**
+supersedes the acquisition policy in the instruction trial below.
+[Root evidence and callers](refine/roots/README.md).
+
 **[Current API refinement](refine/recommendation.md)** · [Compiling callers](refine/examples)
 · [Evidence and reproduction](refine/README.md). The direction at
 `e36aadf8` is approved. The following handouts describe the earlier
