@@ -33,8 +33,15 @@ for the remaining boundaries on mixed PHIs and direct-return methods.
 **Approved after 9247ef3b.** Preserve established evidence across
 compatible construction, reborrow the internal publisher briefly and
 require observation purity. See the [mixed PHI study](mixed/README.md).
-Its [proposed contract](mixed/decision.md) and [structural review](mixed/decision.md#reassessment-before-the-publication-investigation)
+Its [construction contract](mixed/decision.md) and [structural review](mixed/decision.md#reassessment-before-the-publication-investigation)
 separate remaining production obligations from the direct-return question.
+
+**Approved after bc72da1c.** Preserve declared parameter PHIs throughout
+construction. Simplify automatic PHIs and eligible uses independently.
+The graph grants at most one SSA attachment per function, including
+before the first block exists. A forgotten visit cannot release this
+claim. [Publication research](publication/README.md) examines which
+operations on that owner can genuinely return directly.
 
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
 · [Consumer API](#future-consumer-experience)
@@ -540,7 +547,7 @@ decision. A backedge can extend the inputs to a PHI in an already terminated
 block without reopening its ordinary instruction stream.
 
 **Required for mixed construction.** The declared argument signature stays
-fixed while automatic PHIs come and go. **Proposed representation.**
+fixed while automatic PHIs come and go. **Construction representation.**
 Preserve the exact declared PHIs as an ordered prefix. Restrict automatic
 simplification to its own definitions. It may still rewrite incoming uses
 in declared PHIs. Simplify a use of a declared parameter only on a stable

@@ -1,5 +1,8 @@
 # M6C construction and ownership discussion
 
+After bc72da1c · [Infallible publication investigation](publication/README.md)
+· [Approved mixed PHI contract](mixed/decision.md).
+
 After 9247ef3b · [Declared arguments and automatic SSA](mixed/README.md).
 See the [recommended contract](mixed/decision.md), [competing initial claims](mixed/README.md#two-first-writers-and-heterogeneous-arguments)
 and [structural reassessment](mixed/decision.md#reassessment-before-the-publication-investigation).
