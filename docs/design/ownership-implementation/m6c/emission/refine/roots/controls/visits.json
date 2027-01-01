@@ -1,0 +1,11 @@
+{
+  "escape":[null,"lifetime may not live long enough"],
+  "escape_error":[null,"lifetime may not live long enough"],
+  "keep_writer":[null,"lifetime may not live long enough"],
+  "cross_visit":["E0521","escapes"],
+  "terminate":["E0507","move out"],
+  "reentrant":["E0499","first"],
+  "nested":["E0521","escapes"],
+  "raw":["E0277","Id<i64>"],
+  "brand":["E0308","Id<i64"]
+}

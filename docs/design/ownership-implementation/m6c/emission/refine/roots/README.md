@@ -12,7 +12,7 @@ No production changes or M7.
   local evidence just by borrowing, pinning or checking an ID once.
 - [x] Try an outer generative scope with ordinary construction inside.
 - [x] Test fresh lexical binding once per root, including repeated sites.
-- [ ] Hide the context and compare temporary visit scopes with ordinary
+- [x] Hide the context and compare temporary visit scopes with ordinary
   writers. Keep typed IDs in movable application state.
 - [ ] Locate the exact dynamic checks needed by independent owners.
 - [ ] Exercise nested and simultaneous libraries, abandonment, repeated
@@ -62,3 +62,8 @@ downstream compilation, feature checks and the LLVM oracle.
 
 [One binding for many imperative calls](lexical.md) uses the same
 view as the scoped form and requires no ambient state.
+
+## Returning a session from a factory
+
+[Movable ownership and short visits](visits.md) includes nonterminating
+loans, error recovery, retained IDs and a consuming entry.

@@ -1,6 +1,6 @@
 //! Consumer surface for the no-TLS tests. No duplicate emitter.
 #![forbid(unsafe_code)]
-pub use refine::root::{Bound, Module};
+pub use refine::root::{Bound, Module, OwnedFunction};
 pub use refine::{
     Admission, Declaration, DynBrand, Emitter, Error, Id, Int, IntegerOps, ModuleBrand, Value,
 };

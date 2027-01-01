@@ -132,3 +132,79 @@ pub mod expansion {
         }
     }
 }
+
+/// A movable single-body session. Its type remembers the admitted signature.
+/// The only mutation path before termination is a temporary visit.
+pub struct OwnedFunction<S: Signature, B: ModuleBrand = DynBrand> {
+    owner: Module<B>,
+    signature: Exact<S>,
+}
+pub struct During<'v, B: ModuleBrand = DynBrand>(Exact<(&'v (), B)>);
+
+impl<S: Signature, B: ModuleBrand> OwnedFunction<S, B> {
+    pub fn new(name: &str) -> Result<Self, Error> {
+        let mut owner = Module::<B>::branded();
+        owner.add_function::<S>(name)?;
+        Ok(Self {
+            owner,
+            signature: PhantomData,
+        })
+    }
+
+    fn borrow_open(&mut self) -> FunctionBuilder<'_, S, (), B> {
+        FunctionBuilder {
+            m: ModuleBuilder {
+                storage: &mut self.owner.storage,
+                origin: PhantomData,
+            },
+            sig: PhantomData,
+        }
+    }
+
+    pub fn visit<T>(
+        &mut self,
+        run: impl for<'v> FnOnce(&mut Block<'v, During<'v, B>, S, (), B>) -> T,
+    ) -> T {
+        self.borrow_open().visit(run)
+    }
+    pub fn with_entry(
+        mut self,
+        run: impl for<'m, 'v> FnOnce(
+            Block<'m, Visit<'v, B>, S, Origin<'v>, B>,
+        ) -> ModuleBuilder<'m, Origin<'v>, B>,
+    ) -> Module<B> {
+        self.borrow_open().with_entry(run);
+        self.owner
+    }
+    /// A closure may return an error even after a successful ret. Return the
+    /// actual owner on failure. Do not claim to know it is still open.
+    pub fn try_with_entry<E>(
+        mut self,
+        run: impl for<'m, 'v> FnOnce(
+            Block<'m, Visit<'v, B>, S, Origin<'v>, B>,
+        ) -> Result<ModuleBuilder<'m, Origin<'v>, B>, E>,
+    ) -> Result<Module<B>, (E, Box<Module<B>>)> {
+        match self.borrow_open().try_with_entry(run) {
+            Ok(_) => Ok(self.owner),
+            Err(e) => Err((e, Box::new(self.owner))),
+        }
+    }
+}
+impl<S: Signature, O, B: ModuleBrand> FunctionBuilder<'_, S, O, B> {
+    /// A non-terminating visit borrows this exact function. The borrow is
+    /// private to the callback and the caller keeps the original builder.
+    pub fn visit<T>(
+        &mut self,
+        run: impl for<'v> FnOnce(&mut Block<'v, During<'v, B>, S, (), B>) -> T,
+    ) -> T {
+        let mut entry = Block {
+            module: ModuleBuilder {
+                storage: self.m.storage,
+                origin: PhantomData,
+            },
+            stamp: PhantomData,
+            confinement: PhantomData,
+        };
+        run(&mut entry)
+    }
+}
