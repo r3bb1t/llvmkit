@@ -5,6 +5,10 @@ use super::lang_standards::{Language, StandardFeature};
 include!(concat!(env!("OUT_DIR"), "/language_features.rs"));
 
 /// Resolved lexical options for a C-family source buffer.
+///
+/// Build these with [`Self::new`] or use [`Default`] for GNU C++17. Set
+/// feature overrides before lexing. A stream snapshots its options,
+/// so later overrides do not affect that stream or how it cooks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LanguageOptions {
     standard: u32,
@@ -87,6 +91,10 @@ impl LanguageOptions {
     }
 
     /// Overrides an independent Clang language option.
+    ///
+    /// Does not change the selected [`Language`] or its standard. Disabling
+    /// a feature does not suppress tokens enabled independently by the
+    /// language or standard.
     pub fn set_feature(&mut self, feature: LanguageFeature, enabled: bool) {
         if enabled {
             self.features |= feature.mask();

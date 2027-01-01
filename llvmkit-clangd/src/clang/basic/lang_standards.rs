@@ -2,18 +2,32 @@
 
 include!(concat!(env!("OUT_DIR"), "/lang_standards.rs"));
 
-/// The source language and a standard belonging to that language family.
+/// Selects the source language and a standard belonging to that language family.
+///
+/// Pass this to [`crate::LanguageOptions::new`]. An `Unspecified` standard
+/// selects clangd's default for the language, not the compiler driver's
+/// options for the host machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Language {
+    /// C-family lexical rules for preprocessed assembly. Defaults to GNU C17.
     Assembly(CStandard),
+    /// C source. Defaults to GNU C17.
     C(CStandard),
+    /// Objective-C source. Defaults to GNU C11.
     ObjectiveC(CStandard),
+    /// C++ source. Defaults to GNU C++17.
     Cpp(CppStandard),
+    /// Objective-C++ source. Defaults to GNU C++17.
     ObjectiveCpp(CppStandard),
+    /// CUDA source. Defaults to GNU C++17.
     Cuda(CppStandard),
+    /// HIP source. Defaults to GNU C++17.
     Hip(CppStandard),
+    /// OpenCL C source. Defaults to OpenCL 1.2.
     OpenCl(OpenClStandard),
+    /// C++ for OpenCL source. Defaults to C++ for OpenCL 1.0.
     OpenClCpp(OpenClCppStandard),
+    /// HLSL source. Defaults to HLSL 202x.
     Hlsl(HlslStandard),
 }
 

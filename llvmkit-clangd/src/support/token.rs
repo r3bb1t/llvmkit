@@ -36,10 +36,16 @@ impl Default for LanguageOptions {
     }
 }
 
-/// The stage before clangd's identifier lookup, cleaning and token splitting.
+/// Unclassified tokens with their original source spellings.
+///
+/// Produced by [`crate::lex`], [`crate::lex_owned`] and [`crate::lex_reader`].
+/// Pass a raw stream to [`crate::cook`] to classify and clean it.
 pub enum Raw {}
 
-/// The stage after clangd's identifier lookup, cleaning and token splitting.
+/// Tokens after clangd's identifier lookup, cleaning and token splitting.
+///
+/// Produced by [`crate::cook`]. Comments remain unless removed with
+/// [`crate::strip_comments`].
 pub enum Cooked {}
 
 pub(super) const STARTS_PREPROCESSOR_LINE: u8 = 0x01;
@@ -189,7 +195,19 @@ impl StoredToken {
     }
 }
 
-/// A finalized raw or cooked clangd token stream with its spelling storage.
+/// A token sequence with the source bytes and their lexical provenance.
+///
+/// A [`Raw`] stream exposes source spellings. A [`Cooked`] stream exposes
+/// classified kinds and cleaned spellings without modifying the input.
+/// [`Self::source`] returns the original bytes at either stage.
+///
+/// Iterate over `&stream` or use [`Self::tokens`], [`Self::token`] and
+/// [`Self::range`] to access tokens without including EOF sentinels. An EOF
+/// is reachable through token navigation, or through [`Self::front`] when
+/// the stream is empty.
+///
+/// `Display` prints an escaped debug table. Use [`Self::print`] for a
+/// whitespace-normalized token listing, not a byte-for-byte source rewrite.
 pub struct TokenStream<'source, Stage> {
     pub(super) source: Source<'source>,
     pub(super) cleaned: Option<Arc<Vec<u8>>>,
@@ -272,7 +290,10 @@ impl<Stage> TokenStream<'_, Stage> {
         }
     }
 
-    /// Resolves an ordinal in this stream, excluding EOF.
+    /// Returns the token at a zero-based ordinal in this stream, excluding EOF.
+    ///
+    /// Returns `None` if `index >= self.len()`. This is a token ordinal, not
+    /// a source byte offset or a [`Token::original_index`].
     pub fn token(&self, index: usize) -> Option<Token<'_>> {
         (index < self.len()).then(|| Token {
             view: self.view(),
@@ -306,9 +327,18 @@ impl<Stage> TokenStream<'_, Stage> {
 
     /// Writes current spelling bytes with normalized inter-token whitespace.
     ///
-    /// Does not reproduce the original layout. A nonempty stream ends with
-    /// an LF; an empty stream writes nothing. On an I/O failure, the writer
-    /// may contain partial output.
+    /// Writes a space between nonadjacent spellings on the same recorded line.
+    /// On a line change, writes one LF followed by the next token's stored
+    /// indent. It omits the first token's leading indent and ends a nonempty
+    /// stream with an LF. An empty stream writes nothing.
+    ///
+    /// This does not reproduce the original whitespace or guarantee a C
+    /// source round-trip. To make a source-preserving edit, patch the byte
+    /// ranges returned by [`Token::span`] in a mutable buffer instead.
+    ///
+    /// # Errors
+    ///
+    /// Propagates write failures. The writer may contain partial output.
     pub fn print<Writer: Write>(&self, output: &mut Writer) -> io::Result<()> {
         const SPACES: &[u8; 255] = &[b' '; 255];
         let mut previous: Option<StoredToken> = None;
@@ -334,7 +364,10 @@ impl<Stage> TokenStream<'_, Stage> {
     }
 }
 
-/// A borrowing, double-ended iterator over a stream or a range within it.
+/// A borrowing, double-ended iterator over real tokens in a stream or range.
+///
+/// Use `.rev()` to inspect tokens in reverse. The iterator retains the full
+/// stream context, so a yielded token can navigate beyond the range.
 #[derive(Clone)]
 pub struct Tokens<'stream> {
     view: View<'stream>,
@@ -391,16 +424,22 @@ impl<'stream, Stage> IntoIterator for &'stream TokenStream<'_, Stage> {
     }
 }
 
-/// A half-open token range. Tokens retain their full-stream neighbors.
+/// A half-open view of token ordinals within a stream.
+///
+/// Create one with [`TokenStream::range`] and iterate over it by value.
+/// Its tokens keep their stream ordinals and can navigate past the range
+/// boundaries. `Display` formats the bounds as `[start,end)`.
 pub struct TokenRange<'stream> {
     tokens: Tokens<'stream>,
 }
 
 impl TokenRange<'_> {
+    /// Returns the number of tokens in the range.
     pub fn len(&self) -> usize {
         self.tokens.len()
     }
 
+    /// Returns whether the start and end bounds are equal.
     pub fn is_empty(&self) -> bool {
         self.tokens.positions.is_empty()
     }
@@ -422,7 +461,12 @@ impl fmt::Display for TokenRange<'_> {
     }
 }
 
-/// A copyable view of a token or sentinel in a finalized stream.
+/// A copyable view of a token or EOF sentinel, borrowed from its stream.
+///
+/// Use [`Self::kind`] and [`Self::text`] for the current classified kind and
+/// spelling. Use [`Self::span`] to find the original bytes in
+/// [`TokenStream::source`], even if the spelling changed during cooking.
+/// `Display` prints the kind, line, indent, escaped spelling and any flags.
 #[derive(Clone, Copy)]
 pub struct Token<'stream> {
     view: View<'stream>,
@@ -440,11 +484,17 @@ impl<'stream> Token<'stream> {
     }
 
     /// The current spelling bytes, which may not be valid UTF-8.
+    ///
+    /// This is borrowed from the stream and can differ from the bytes covered
+    /// by [`Self::span`]. An EOF sentinel has empty text.
     pub fn text(self) -> &'stream [u8] {
         self.stored().spelling.text(self.view)
     }
 
-    /// The original physical byte span, even after cleaning or splitting.
+    /// The original half-open byte range into [`TokenStream::source`].
+    ///
+    /// The range survives cleaning, filtering and splitting. The two cooked
+    /// halves of `>>` share a span, so they are not independent edit ranges.
     /// Returns `None` for an EOF sentinel.
     pub fn span(self) -> Option<Span> {
         self.stored().origin.map(|origin| origin.span)
@@ -472,13 +522,17 @@ impl<'stream> Token<'stream> {
         self.stored().flags & NEEDS_CLEANING != 0
     }
 
-    /// The raw stream ordinal, kept when the current stream is transformed.
+    /// The zero-based raw stream ordinal, or `None` for a sentinel.
+    ///
+    /// It is unchanged when a stream is filtered. Split parts share it.
     pub fn original_index(self) -> Option<u32> {
         self.stored().origin.map(|origin| origin.index)
     }
 
-    /// The current ordinal, or `None` for the start EOF sentinel.
-    /// The end EOF sentinel has ordinal `stream.len()`.
+    /// The zero-based ordinal in the current stream.
+    ///
+    /// The start EOF sentinel has no ordinal. The end EOF sentinel returns
+    /// `Some(stream.len())`, even though normal indexing cannot retrieve it.
     pub fn index(self) -> Option<usize> {
         self.position.checked_sub(1)
     }

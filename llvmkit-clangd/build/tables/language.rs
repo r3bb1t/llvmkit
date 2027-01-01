@@ -29,35 +29,148 @@ const STANDARD_FEATURES: &[(&str, Option<&str>)] = &[
     ("HLSL", None),
 ];
 
-const OPTION_FEATURES: &[(&str, &str)] = &[
-    ("LineComment", "LineComments"),
-    ("TraditionalCPP", "TraditionalPreprocessor"),
-    ("Trigraphs", "Trigraphs"),
-    ("Digraphs", "Digraphs"),
-    ("DollarIdents", "DollarIdentifiers"),
-    ("RawStringLiterals", "RawStringLiterals"),
-    ("AllowLiteralDigitSeparator", "LiteralDigitSeparators"),
-    ("Reflection", "Reflection"),
-    ("MicrosoftExt", "MicrosoftExtensions"),
-    ("MSVCCompat", "MicrosoftCompatibility"),
-    ("GNUKeywords", "GnuKeywords"),
-    ("CXXOperatorNames", "CppOperatorNames"),
-    ("Coroutines", "Coroutines"),
-    ("DeclSpecKeyword", "DeclspecKeyword"),
-    ("WChar", "WideCharacter"),
-    ("Char8", "Char8"),
-    ("Bool", "Bool"),
-    ("Half", "Half"),
-    ("AltiVec", "AltiVec"),
-    ("ZVector", "ZVector"),
-    ("Borland", "Borland"),
-    ("SYCLIsHost", "SyclHost"),
-    ("SYCLIsDevice", "SyclDevice"),
-    ("ZOSExt", "ZosExtensions"),
-    ("FixedPoint", "FixedPoint"),
-    ("DeferTS", "DeferTechnicalSpecification"),
-    ("ParseUnknownAnytype", "ParseUnknownAnytype"),
-    ("IEEE128", "Ieee128"),
+// Describe the lexical effect, not the full frontend option's meaning.
+const OPTION_FEATURES: &[(&str, &str, &str)] = &[
+    (
+        "LineComment",
+        "LineComments",
+        "Start with `//` comments enabled. The scanner can still recognize line comments when this starts disabled.",
+    ),
+    (
+        "TraditionalCPP",
+        "TraditionalPreprocessor",
+        "Use traditional preprocessing's `//` disambiguation outside C++. This does not run a preprocessor.",
+    ),
+    (
+        "Trigraphs",
+        "Trigraphs",
+        "Recognize trigraphs, for example `??=` as `#`; cooking converts flagged spellings.",
+    ),
+    (
+        "Digraphs",
+        "Digraphs",
+        "Recognize alternate punctuator spellings such as `<:` for `[` and `%:` for `#`.",
+    ),
+    (
+        "DollarIdents",
+        "DollarIdentifiers",
+        "Allow `$` at the start of and within identifiers.",
+    ),
+    (
+        "RawStringLiterals",
+        "RawStringLiterals",
+        "Recognize raw string literals such as `R\"(text)\"`, subject to prefix rules for the dialect.",
+    ),
+    (
+        "AllowLiteralDigitSeparator",
+        "LiteralDigitSeparators",
+        "Allow apostrophe separators in preprocessing numbers, such as `1'000`.",
+    ),
+    (
+        "Reflection",
+        "Reflection",
+        "Recognize `^^` as a single reflection token. This takes precedence over the reserved-operator error in OpenCL.",
+    ),
+    (
+        "MicrosoftExt",
+        "MicrosoftExtensions",
+        "Use Microsoft extension token rules, including `#@` and treating Ctrl-Z as EOF, and recognize Microsoft extension keywords when cooking.",
+    ),
+    (
+        "MSVCCompat",
+        "MicrosoftCompatibility",
+        "Apply Microsoft compatibility rules to keyword registration, including the configured MSVC version.",
+    ),
+    (
+        "GNUKeywords",
+        "GnuKeywords",
+        "Recognize keywords gated on GNU extensions when cooking.",
+    ),
+    (
+        "CXXOperatorNames",
+        "CppOperatorNames",
+        "Cook alternative C++ operator names, such as `and`, to their corresponding punctuator kinds.",
+    ),
+    (
+        "Coroutines",
+        "Coroutines",
+        "Enable the coroutine keyword registrations when cooking.",
+    ),
+    (
+        "DeclSpecKeyword",
+        "DeclspecKeyword",
+        "Cook `__declspec` as a keyword.",
+    ),
+    (
+        "WChar",
+        "WideCharacter",
+        "Enable the `wchar_t` keyword registrations when cooking.",
+    ),
+    (
+        "Char8",
+        "Char8",
+        "Enable the `char8_t` keyword registrations when cooking.",
+    ),
+    (
+        "Bool",
+        "Bool",
+        "Enable the `bool`, `true`, and `false` keyword registrations. A standard can also enable them independently.",
+    ),
+    (
+        "Half",
+        "Half",
+        "Enable the `half` keyword registrations when cooking.",
+    ),
+    (
+        "AltiVec",
+        "AltiVec",
+        "Enable keywords gated on AltiVec when cooking.",
+    ),
+    (
+        "ZVector",
+        "ZVector",
+        "Enable keywords gated on the System z vector extension when cooking.",
+    ),
+    (
+        "Borland",
+        "Borland",
+        "Enable keywords gated on Borland extensions when cooking.",
+    ),
+    (
+        "SYCLIsHost",
+        "SyclHost",
+        "Enable SYCL keyword registrations for host code. Either SYCL switch enables these registrations.",
+    ),
+    (
+        "SYCLIsDevice",
+        "SyclDevice",
+        "Enable SYCL keyword registrations for device code. Either SYCL switch enables these registrations.",
+    ),
+    (
+        "ZOSExt",
+        "ZosExtensions",
+        "Enable keywords gated on z/OS extensions when cooking.",
+    ),
+    (
+        "FixedPoint",
+        "FixedPoint",
+        "Enable keywords gated on fixed-point types when cooking.",
+    ),
+    (
+        "DeferTS",
+        "DeferTechnicalSpecification",
+        "Enable the C `_Defer` technical specification keyword when cooking.",
+    ),
+    (
+        "ParseUnknownAnytype",
+        "ParseUnknownAnytype",
+        "Cook `__unknown_anytype` as a keyword; this does not enable parsing.",
+    ),
+    (
+        "IEEE128",
+        "Ieee128",
+        "Register `__ieee128` as an alternate spelling of `__float128` when cooking.",
+    ),
 ];
 
 fn invalid(path: &str, construct: &str) -> io::Error {
@@ -227,7 +340,12 @@ fn standards(tables: &Tables) -> io::Result<()> {
                         mask |= bit(index)?;
                     }
                 }
-                groups.entry(group).or_default().push((rust, mask));
+                groups.entry(group).or_default().push((
+                    rust,
+                    mask,
+                    spelling.trim_matches('"'),
+                    description.trim_matches('"'),
+                ));
             }
             ("LANGSTANDARD_ALIAS" | "LANGSTANDARD_ALIAS_DEPR", [id, spelling])
                 if identifiers.contains(id) && quote(spelling) && spellings.insert(*spelling) => {}
@@ -247,21 +365,35 @@ fn standards(tables: &Tables) -> io::Result<()> {
         STANDARD_FEATURES
             .iter()
             .enumerate()
-            .filter_map(|(index, &(_, variant))| variant.map(|variant| (index, variant))),
+            .filter_map(|(index, &(_, variant))| variant.map(|variant| (index, variant, None))),
     )?;
     for (group, variants) in groups {
+        let family = match group {
+            "CStandard" => "C",
+            "CppStandard" => "C++",
+            "OpenClStandard" => "OpenCL C",
+            "OpenClCppStandard" => "C++ for OpenCL",
+            "HlslStandard" => "HLSL",
+            _ => return Err(invalid(STANDARDS, group)),
+        };
         writeln!(
             output,
-            "#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]\npub enum {group} {{\n    #[default]\n    Unspecified,"
+            "/// {family} standard modes for lexical analysis.\n\
+             #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]\n\
+             pub enum {group} {{\n\
+             \x20   /// Use the default for the selected language.\n\
+             \x20   #[default]\n\
+             \x20   Unspecified,"
         )?;
-        for (variant, _) in &variants {
-            writeln!(output, "    {variant},")?;
+        for (variant, _, spelling, description) in &variants {
+            let documentation = format!("{description} (Clang mode `{spelling}`).");
+            writeln!(output, "    #[doc = {documentation:?}]\n    {variant},")?;
         }
         writeln!(
             output,
             "}}\nimpl {group} {{\n    pub(super) const fn features(self, default: Self) -> u32 {{\n        match (self, default) {{"
         )?;
-        for (variant, flags) in &variants {
+        for (variant, flags, _, _) in &variants {
             writeln!(
                 output,
                 "            (Self::{variant}, _) | (Self::Unspecified, Self::{variant}) => {flags},"
@@ -275,7 +407,10 @@ fn standards(tables: &Tables) -> io::Result<()> {
     tables.write("lang_standards.rs", output)
 }
 
-fn emit_features<'name, Features: Iterator<Item = (usize, &'name str)> + Clone>(
+fn emit_features<
+    'name,
+    Features: Iterator<Item = (usize, &'name str, Option<&'name str>)> + Clone,
+>(
     output: &mut Vec<u8>,
     visibility: &str,
     name: &str,
@@ -285,14 +420,17 @@ fn emit_features<'name, Features: Iterator<Item = (usize, &'name str)> + Clone>(
         output,
         "#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]\n{visibility} enum {name} {{"
     )?;
-    for (_, rust) in features.clone() {
+    for (_, rust, documentation) in features.clone() {
+        if let Some(documentation) = documentation {
+            writeln!(output, "    #[doc = {documentation:?}]")?;
+        }
         writeln!(output, "    {rust},")?;
     }
     writeln!(
         output,
         "}}\nimpl {name} {{\n    pub(super) const fn mask(self) -> u32 {{\n        match self {{"
     )?;
-    for (index, rust) in features {
+    for (index, rust, _) in features {
         writeln!(output, "            Self::{rust} => {},", bit(index)?)?;
     }
     writeln!(output, "        }}\n    }}\n}}")?;
@@ -333,7 +471,7 @@ fn options(tables: &Tables) -> io::Result<()> {
         }
     }
     let mut flags = 0;
-    for (index, &(cpp, _)) in OPTION_FEATURES.iter().enumerate() {
+    for (index, &(cpp, _, _)) in OPTION_FEATURES.iter().enumerate() {
         match defaults.get(cpp).copied() {
             Some("0") => {}
             Some("1") => flags |= bit(index)?,
@@ -345,6 +483,12 @@ fn options(tables: &Tables) -> io::Result<()> {
         .and_then(|value| value.parse::<u32>().ok())
         .ok_or_else(|| invalid(OPTIONS, "MSCompatibilityVersion"))?;
     let mut output = Vec::new();
+    writeln!(
+        output,
+        "/// A lexical option that can be overridden after selecting a language standard.\n///\n\
+         /// Enable or disable it with [`LanguageOptions::set_feature`]. Options that affect\n\
+         /// keyword registration take effect during cooking."
+    )?;
     emit_features(
         &mut output,
         "pub",
@@ -352,7 +496,7 @@ fn options(tables: &Tables) -> io::Result<()> {
         OPTION_FEATURES
             .iter()
             .enumerate()
-            .map(|(index, &(_, variant))| (index, variant)),
+            .map(|(index, &(_, variant, documentation))| (index, variant, Some(documentation))),
     )?;
     writeln!(
         output,

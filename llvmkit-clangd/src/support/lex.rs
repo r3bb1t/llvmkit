@@ -14,16 +14,26 @@ use std::sync::Arc;
 /// Errors from buffering a reader or lexing its contents.
 #[derive(Debug, thiserror::Error)]
 pub enum ReadLexError {
+    /// The reader failed or the input buffer could not be allocated.
     #[error(transparent)]
     Io(#[from] io::Error),
+    /// The source exceeded the size limit or the lexer rejected a construct.
     #[error(transparent)]
     Lex(#[from] LexError),
 }
 
 /// Lexes a borrowed byte buffer without copying its source spelling.
 ///
-/// The result borrows `source` but not `options`. See [`LexError`] for input
-/// failures.
+/// The result borrows `source` but takes a snapshot of `options`. Comments
+/// are retained, whitespace between tokens is not emitted, and words are
+/// unclassified [`TokenKind::RawIdentifier`] tokens. Invalid UTF-8 bytes
+/// can be inspected without decoding the input as a string.
+///
+/// # Errors
+///
+/// Returns [`LexError::SourceTooLarge`] for input larger than `i32::MAX`
+/// bytes, or [`LexError::OpenClLogicalExclusiveOr`] for reserved `^^`.
+/// Malformed source can instead yield [`TokenKind::Unknown`].
 pub fn lex<'source, SourceBuffer: AsRef<[u8]> + ?Sized>(
     source: &'source SourceBuffer,
     options: &LanguageOptions,
@@ -33,8 +43,12 @@ pub fn lex<'source, SourceBuffer: AsRef<[u8]> + ?Sized>(
 
 /// Lexes owned bytes. An input `Vec<u8>` or `String` moves its buffer into the stream.
 ///
-/// The result is independent of the caller's source and options. See
-/// [`LexError`] for input failures.
+/// Use this instead of [`lex`] when the stream should outlive the caller's
+/// buffer. The stream takes a snapshot of `options`.
+///
+/// # Errors
+///
+/// Returns the same [`LexError`] variants as [`lex`].
 pub fn lex_owned<SourceBuffer: Into<Vec<u8>>>(
     source: SourceBuffer,
     options: &LanguageOptions,
@@ -42,10 +56,33 @@ pub fn lex_owned<SourceBuffer: Into<Vec<u8>>>(
     lex_buffer(Source::Owned(Arc::new(source.into())), options)
 }
 
-/// Buffers a reader before lexing. A read failure never produces a partial stream.
+/// Buffers a reader and lexes the owned source.
 ///
-/// Accepts a [`Read`], not a path. See [`ReadLexError`] to distinguish read
-/// failures from lexer failures.
+/// This is not incremental lexing. Accepts a [`Read`], not a path. The
+/// returned stream may outlive the reader.
+///
+/// # Errors
+///
+/// Returns [`ReadLexError::Io`] for read or input allocation failures and
+/// [`ReadLexError::Lex`] for the input failures described by [`lex`]. A read
+/// failure after partial input does not return a partial token stream.
+///
+/// # Example
+///
+/// Open a `.c` file and dump its cooked tokens:
+///
+/// ```no_run
+/// use llvmkit_clangd::{CStandard, Language, LanguageOptions, cook, lex_reader};
+/// use std::fs::File;
+///
+/// # fn main() -> Result<(), llvmkit_clangd::ReadLexError> {
+/// let options = LanguageOptions::new(Language::C(CStandard::C17));
+/// let raw = lex_reader(File::open("counter.c")?, &options)?;
+/// let tokens = cook(&raw);
+/// print!("{tokens}");
+/// # Ok(())
+/// # }
+/// ```
 pub fn lex_reader<Reader: Read>(
     reader: Reader,
     options: &LanguageOptions,
@@ -153,11 +190,19 @@ fn lex_buffer<'source>(
     Ok(output.finish(storage, None, *options))
 }
 
-/// Cleans raw spellings, classifies identifiers, and splits `>>` as clangd does.
+/// Converts a raw token stream to clangd's cooked form.
 ///
-/// Uses the options saved by the original lex. A split token's parts share
-/// its original source span and raw index. Comments remain in the result.
+/// Uses the options saved by the original lex. Removes escaped newlines and
+/// converts trigraphs in marked spellings, decodes universal character names
+/// in identifiers, and classifies keywords and operator aliases. It does not
+/// unescape or evaluate literals, expand macros, or remove comments.
+///
+/// `>>` splits into two `>` tokens even in C mode; `<<` and `>>=` do not split.
+/// The two parts share the original source span and raw index. Use the raw
+/// stream if you need `>>` to remain a single token.
+///
 /// The result shares source storage and does not borrow the input stream.
+/// A cooked stream cannot be passed to `cook` again.
 pub fn cook<'source>(input: &TokenStream<'source, Raw>) -> TokenStream<'source, Cooked> {
     let options = input.options;
     let mut cleaned = CleanedSpellings::default();
@@ -203,8 +248,10 @@ pub fn cook<'source>(input: &TokenStream<'source, Raw>) -> TokenStream<'source, 
 
 /// Returns the same stage without comment tokens, sharing spelling storage.
 ///
-/// Kept tokens receive indices in the new stream; their original indices
-/// and spans are unchanged.
+/// Kept tokens receive indices in the new stream; their original indices,
+/// spans and line flags are unchanged. The result shares source and
+/// spelling storage and does not borrow the input stream. This does not
+/// remove the original comment bytes from [`TokenStream::source`].
 pub fn strip_comments<'source, Stage>(
     input: &TokenStream<'source, Stage>,
 ) -> TokenStream<'source, Stage> {

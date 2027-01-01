@@ -130,7 +130,36 @@ fn main() -> Result<(), ReadLexError> {
 }
 ```
 
-`print` writes the stream's current spelling bytes with normalized inter-token whitespace and a final LF for nonempty streams. It does not preserve original formatting and is not a source round-trip. For a minimal source edit, apply token spans to a mutable copy of `source()`, or edit the original buffer after dropping the borrowed stream and its token views. Open paths yourself and pass the resulting `File` to `lex_reader` when reading from disk.
+`print` writes the stream's current spelling bytes with normalized inter-token whitespace and a final LF for nonempty streams. It is not a source round-trip. Open paths yourself and pass the resulting `File` to `lex_reader` when reading from disk.
+
+## Edit C without reformatting it
+
+The crate does not generate C from an AST or from LLVM IR. Write new C as
+text, or use token spans to edit an existing source buffer. For example,
+replace the first identifier spelled `count` while preserving the original
+comment, spaces and line ending:
+
+```rust
+use llvmkit_clangd::{CStandard, Language, LanguageOptions, TokenKind, lex};
+
+let options = LanguageOptions::new(Language::C(CStandard::C17));
+let mut source = b"int  /* keep */ count;\r\n".to_vec();
+let span = {
+    let raw = lex(&source, &options).unwrap();
+    raw.tokens()
+        .find(|token| token.kind() == TokenKind::RawIdentifier && token.text() == b"count")
+        .and_then(|token| token.span())
+        .unwrap()
+};
+
+source.splice(span.as_range(), b"total".iter().copied());
+assert_eq!(source, b"int  /* keep */ total;\r\n");
+```
+
+For multiple edits, collect nonoverlapping spans before mutating the buffer
+and apply them from highest to lowest offset. This is a spelling edit, not a
+semantic rename: the lexer does not know which declaration a name refers to.
+Use `std::fs::write` to save the edited bytes.
 
 ## Handle errors
 

@@ -1466,15 +1466,46 @@ impl Vocabulary {
     fn render_tokens(&self) -> Result<String, fmt::Error> {
         let mut output = String::from(
             "/// A C-family token kind from Clang's token database.\n\
+             ///\n\
+             /// Raw words are `RawIdentifier`. Cooking classifies them into keywords,\n\
+             /// operator names, or `Identifier`. The enum also includes Clang vocabulary\n\
+             /// used in phases outside this lexer, such as preprocessing and parsing.\n\
              #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]\n\
              pub enum TokenKind {\n",
         );
         for token in &self.tokens {
-            writeln!(output, "    {},", token.variant)?;
+            let documentation = match &token.form {
+                TokenForm::Keyword => format!("Keyword with canonical spelling `{}`.", token.name),
+                TokenForm::Punctuator(spelling) => {
+                    format!("Punctuator with canonical spelling `{spelling}`.")
+                }
+                TokenForm::Ordinary => match token.name.as_str() {
+                    "unknown" => "A byte or sequence that did not form a recognized token.".to_owned(),
+                    "eof" => "An end-of-file sentinel; excluded from normal stream iteration.".to_owned(),
+                    "eod" => "Clang's end-of-directive marker; not emitted by this lexer.".to_owned(),
+                    "code_completion" => "Clang's code-completion marker; not emitted by this lexer.".to_owned(),
+                    "comment" => "A retained line or block comment.".to_owned(),
+                    "identifier" => "An identifier that did not resolve to a keyword or operator name when cooked.".to_owned(),
+                    "raw_identifier" => "An unclassified word in a raw token stream.".to_owned(),
+                    "numeric_constant" => "A preprocessing number. Its value and validity are not checked.".to_owned(),
+                    "binary_data" => "Data produced by Clang's `#embed`; not emitted by this lexer.".to_owned(),
+                    "header_name" => "A header-name recognized during preprocessing; not emitted by this lexer.".to_owned(),
+                    name if name.ends_with("char_constant") => "A character literal in the indicated encoding, without evaluation.".to_owned(),
+                    name if name.ends_with("string_literal") => "A string literal in the indicated encoding, without unescaping or concatenation.".to_owned(),
+                    name if name.starts_with("annot_") => format!("Clang annotation `{name}`; not emitted by this lexer."),
+                    name => format!("Clang token `{name}`."),
+                },
+            };
+            writeln!(
+                output,
+                "    #[doc = {documentation:?}]\n    {},",
+                token.variant
+            )?;
         }
         output.push_str(
             "}\n\nimpl TokenKind {\n\
-             \x20   /// The internal Clang token name.\n\
+             \x20   /// The Clang name used by the token dump, such as `l_paren` or `int`.\n\
+             \x20   /// This is not the text of a particular token.\n\
              \x20   pub const fn name(self) -> &'static str {\n\
              \x20       match self {\n",
         );
@@ -1489,6 +1520,8 @@ impl Vocabulary {
         output.push_str(
             "        }\n    }\n\n\
              \x20   /// The canonical punctuation spelling, if any.\n\
+             \x20   /// Alternate spellings share a kind: `<:` has canonical spelling `[`,\n\
+             \x20   /// even though its actual text is `<:`.\n\
              \x20   pub const fn punctuator_spelling(self) -> Option<&'static str> {\n\
              \x20       match self {\n",
         );
@@ -1504,6 +1537,8 @@ impl Vocabulary {
         output.push_str(
             "            _ => None,\n        }\n    }\n\n\
              \x20   /// The canonical keyword spelling, if any.\n\
+             \x20   /// Keyword aliases share the canonical kind; cooked operator names such\n\
+             \x20   /// as `and` have punctuator kinds instead.\n\
              \x20   pub const fn keyword_spelling(self) -> Option<&'static str> {\n\
              \x20       match self {\n",
         );

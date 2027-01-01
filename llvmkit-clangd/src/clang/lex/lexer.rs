@@ -496,13 +496,19 @@ pub(crate) const SOURCE_BYTE_LIMIT: u32 = i32::MAX.cast_unsigned();
 /// A failure that prevents constructing a raw token stream.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum LexError {
-    /// Input exceeds the supported physical source size, in bytes.
+    /// The input exceeds the supported physical source size.
     #[error("source exceeds {limit} bytes")]
-    SourceTooLarge { limit: u32 },
-    /// OpenCL reserved `^^`. The span starts at the physical lookahead for
-    /// the second caret, before translating any splice or trigraph.
+    SourceTooLarge {
+        /// The maximum permitted input length in bytes.
+        limit: u32,
+    },
+    /// OpenCL reserves `^^` when reflection is disabled.
     #[error("^^ is a reserved operator in OpenCL")]
-    OpenClLogicalExclusiveOr { span: Span },
+    OpenClLogicalExclusiveOr {
+        /// A one-byte range at the physical start of the second caret's
+        /// lookahead, before translating any splice or trigraph.
+        span: Span,
+    },
 }
 
 pub(crate) fn validate_source_length(length: usize) -> Result<(), LexError> {
