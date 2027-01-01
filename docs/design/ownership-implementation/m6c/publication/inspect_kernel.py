@@ -103,6 +103,8 @@ def run(tmp):
             print("4 cuts times 2 operand patterns passed")
         else:
             inspect(tmp)
+            sp.run([*cmd, HERE / "roots.rs", "-o", tmp / "roots"], check=True)
+            sp.run([tmp / "roots"], check=True)
             controls(tmp, cmd)
             text = sp.check_output([exe])
             lab.execute("direct kernel", text, [(x, 2*x+42) for x in (1, 2, 7, 31)])

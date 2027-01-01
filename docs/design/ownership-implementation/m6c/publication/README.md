@@ -154,3 +154,10 @@ Run `python3 reenter.py` on the unmodified dependency and
 `python3 inspect_kernel.py` for direct construction, negative controls,
 counter boundaries, actual capacity overflow, independent optimized-code
 checks and execution. Both use the tool environment above.
+
+## Identity, exhaustion and allocation
+
+After 4c6a8028 see [limits and measured alternatives](limits.md).
+`python3 inspect_kernel.py` also runs [roots.rs](roots.rs) near the
+short-tag boundary. The owner experiment, carry tests and real issuer
+extraction are separate from the integrated graph runs.
