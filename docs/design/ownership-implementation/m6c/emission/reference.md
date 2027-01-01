@@ -41,9 +41,19 @@ let sum = entry.int_add(x, y);
 let module = entry.ret(sum);
 ```
 
-Use a signature-bearing declaration in the general API. For example,
-`Declaration::<fn(i64, i64) -> i64>::new("sum")` would give exactly
-`let (x, y) = entry.params();`. A declaration specification can be
+The [mixed loop](lab/examples/signatures.rs) supplies the current
+signature in the declaration and removes the fixture condition.
+
+```rust
+make_guard!(identity);
+let f = module.add_function(d.typed::<fn(i64, i64) -> i64>(), identity);
+let mut entry = f.append_block();
+let (x, y) = entry.params();
+let sum = entry.int_add(x, y);
+let module = entry.ret(sum);
+```
+
+A declaration specification can be
 reused. An existing module symbol carries a separate owner and identity.
 Turning that symbol into a definition requires unique access to its
 available body slot. See [ownership and tradeoffs](ownership.md).

@@ -89,6 +89,9 @@ def inspect(filename,probes):
                 assert not set(labels).intersection({"switch","cond_br","br","parameter"})
             if part == "closed.":
                 assert not set(labels).intersection({"ret","int_add","store","switch"})
+            if filename == "signatures":
+                expected = {"sink.":{"ret_void"}, "fp.":{"ret"}}
+                assert set(labels).intersection({"ret","ret_void"}) == expected[part], labels
             if filename == "flow":
                 roles={"b.":{"cond_br","switch"}, "a.":{"br"}, "exit.":{"parameter"}}
                 assert set(labels).intersection(set.union(*roles.values())) == roles[part], labels
@@ -136,6 +139,14 @@ try:
         ("hover","let c = entry.int_add","c"),
         ("hover","let mut entry = f.append_block","entry"),
         ("hover","module = build_function(module, d)","build_function")
+    ])
+    inspect("signatures",[
+        ("hover","let mut entry = function.append_block","entry"),
+        ("hover","let sum = entry.int_add","sum"),
+        ("hover","let opposite = fp.fneg","opposite"),
+        ("hover","b.ret(v)","ret"),
+        ("completion","sink.ret_void()","sink."),
+        ("completion","let opposite = fp.fneg","fp.")
     ])
     inspect("flow",[
         ("completion","b.cond_br(c, left, right)","b."),

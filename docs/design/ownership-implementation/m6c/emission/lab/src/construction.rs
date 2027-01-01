@@ -8,6 +8,47 @@ pub struct Origin<'id>(Exact<&'id ()>);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Declaration(pub u32);
+mod sealed {
+    pub trait Spec {}
+}
+/// A closed demonstration set of actual LLVMKit signature projections.
+pub trait Spec: sealed::Spec {
+    type Signature: llvmkit_ir::FunctionSignature;
+    const RESULT: &'static str;
+    const PARAMS: &'static str;
+    fn ordinal(&self) -> u32;
+}
+pub struct TypedDeclaration<S>(Declaration, Exact<S>);
+impl Declaration {
+    pub fn typed<S>(self) -> TypedDeclaration<S> {
+        TypedDeclaration(self, PhantomData)
+    }
+}
+impl sealed::Spec for Declaration {}
+impl Spec for Declaration {
+    type Signature = Same;
+    const RESULT: &'static str = "i64";
+    const PARAMS: &'static str = "i64 %x, i64 %y, i1 %cond";
+    fn ordinal(&self) -> u32 {
+        self.0
+    }
+}
+macro_rules! signature {
+    ($ty:ty, $result:literal,$args:literal) => {
+        impl sealed::Spec for TypedDeclaration<$ty> {}
+        impl Spec for TypedDeclaration<$ty> {
+            type Signature = $ty;
+            const RESULT: &'static str = $result;
+            const PARAMS: &'static str = $args;
+            fn ordinal(&self) -> u32 {
+                self.0.0
+            }
+        }
+    };
+}
+signature!(fn(i64, i64) -> i64, "i64", "i64 %x, i64 %y");
+signature!(fn(f64) -> f64, "double", "double %x");
+signature!(fn(i64), "void", "i64 %x");
 #[derive(Default)]
 pub struct Storage {
     prior: Vec<Definition>,
@@ -15,7 +56,7 @@ pub struct Storage {
 }
 #[derive(Default)]
 struct Definition {
-    declaration: Option<Declaration>,
+    declaration: Option<(u32, &'static str, &'static str)>,
     entry: Body,
     arms: [Body; 2],
 }
@@ -27,7 +68,8 @@ pub(crate) struct Body {
     pub(crate) prefix: &'static str,
 }
 enum End {
-    Return(Raw),
+    Return(String, Raw),
+    ReturnVoid,
     Branch(Raw),
     Flow(flow::Suffix),
 }
@@ -60,21 +102,25 @@ impl Storage {
     }
 }
 impl<'a, K> ModuleBuilder<'a, K> {
-    pub fn add_function<'id>(self, d: Declaration, _: Guard<'id>) -> FunctionBuilder<'id, Self> {
+    pub fn add_function<'id, D: Spec>(
+        self,
+        d: D,
+        _: Guard<'id>,
+    ) -> FunctionBuilder<'id, Self, D::Signature> {
         let s = &mut *self.storage;
         if s.active.declaration.is_some() {
             let slot = s.prior.push_mut(Definition::default());
             mem::swap(slot, &mut s.active);
         }
-        s.active.declaration = Some(d);
+        s.active.declaration = Some((d.ordinal(), D::RESULT, D::PARAMS));
         FunctionBuilder(self, PhantomData)
     }
     /// Scope a whole definition. The callback returns the actual parent.
-    pub fn define(
+    pub fn define<D: Spec>(
         self,
-        d: Declaration,
+        d: D,
         body: impl for<'id> FnOnce(
-            FunctionBuilder<'id, ModuleBuilder<'a, Origin<'id>>>,
+            FunctionBuilder<'id, ModuleBuilder<'a, Origin<'id>>, D::Signature>,
         ) -> ModuleBuilder<'a, Origin<'id>>,
     ) -> Self {
         make_guard!(id);
@@ -92,10 +138,9 @@ impl<'a, K> ModuleBuilder<'a, K> {
         let mut out = String::new();
         let s = &*self.storage;
         for (i, r) in s.prior.iter().chain([&s.active]).enumerate() {
-            if let Some(d) = r.declaration {
+            if let Some((ordinal, result, params)) = r.declaration {
                 out.push_str(&format!(
-                    "define i64 @f{}_{}(i64 %x, i64 %y, i1 %cond) {{\nentry:\n",
-                    d.0, i
+                    "define {result} @f{ordinal}_{i}({params}) {{\nentry:\n"
                 ));
                 r.entry.render(&mut out);
                 if matches!(r.entry.end, Some(End::Branch(_))) {
@@ -118,22 +163,23 @@ impl Body {
         }
         match self.end {
             Some(End::Flow(ref exit)) => exit.render(out),
-            Some(End::Return(v)) => out.push_str(&format!("  ret i64 {v}\n")),
+            Some(End::Return(ref ty, v)) => out.push_str(&format!("  ret {ty} {v}\n")),
+            Some(End::ReturnVoid) => out.push_str("  ret void\n"),
             Some(End::Branch(v)) => out.push_str(&format!("  br i1 {v}, label %yes, label %no\n")),
             None => (),
         }
     }
 }
 
-pub struct FunctionBuilder<'id, C>(C, Exact<&'id ()>);
+pub struct FunctionBuilder<'id, C, S = Same>(C, Exact<(&'id (), S)>);
 /// The block owns the exclusive access it gives back at termination.
-pub struct Block<'id, C> {
+pub struct Block<'id, C, S = Same> {
     destination: C,
     access: fn(&mut C) -> &mut Body,
-    origin: Exact<&'id ()>,
+    origin: Exact<(&'id (), S)>,
 }
-impl<'id, 'a, K> FunctionBuilder<'id, ModuleBuilder<'a, K>> {
-    pub fn append_block(self) -> Block<'id, ModuleBuilder<'a, K>> {
+impl<'id, 'a, K, S> FunctionBuilder<'id, ModuleBuilder<'a, K>, S> {
+    pub fn append_block(self) -> Block<'id, ModuleBuilder<'a, K>, S> {
         Block {
             destination: self.0,
             access: |m| &mut m.storage.active.entry,
@@ -141,10 +187,34 @@ impl<'id, 'a, K> FunctionBuilder<'id, ModuleBuilder<'a, K>> {
         }
     }
 }
-impl<'id, C> Block<'id, C> {
+impl<'id, C, S> Block<'id, C, S> {
     pub(crate) fn body(&mut self) -> &mut Body {
         (self.access)(&mut self.destination)
     }
+    pub fn with<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        f(self)
+    }
+}
+impl<'id, C> Block<'id, C, fn(i64, i64) -> i64> {
+    pub fn params(&self) -> (Int<'id>, Int<'id>) {
+        (Value::from_raw(Raw::X), Value::from_raw(Raw::Y))
+    }
+}
+impl<'id, C> Block<'id, C, fn(f64) -> f64> {
+    pub fn params(&self) -> (Value<'id, f64>,) {
+        (Value::from_raw(Raw::X),)
+    }
+}
+impl<'id, C> Block<'id, C, fn(i64)> {
+    pub fn params(&self) -> (Int<'id>,) {
+        (Value::from_raw(Raw::X),)
+    }
+    pub fn ret_void(mut self) -> C {
+        self.body().end = Some(End::ReturnVoid);
+        self.destination
+    }
+}
+impl<'id, C> Block<'id, C> {
     pub fn params(&self) -> (Int<'id>, Int<'id>, Int<'id, bool>) {
         (
             Value::from_raw(Raw::X),
@@ -152,12 +222,14 @@ impl<'id, C> Block<'id, C> {
             Value::from_raw(Raw::Condition),
         )
     }
-    pub fn with<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        f(self)
-    }
+}
+impl<'id, C, S: llvmkit_ir::FunctionSignature> Block<'id, C, S>
+where
+    S::Ret: Shape,
+{
     /// End this block and give back its actual surrounding object.
-    pub fn ret(mut self, value: Int<'id>) -> C {
-        self.body().end = Some(End::Return(value.raw));
+    pub fn ret(mut self, value: Value<'id, S::Ret>) -> C {
+        self.body().end = Some(End::Return(S::Ret::llvm(), value.raw));
         self.destination
     }
 }

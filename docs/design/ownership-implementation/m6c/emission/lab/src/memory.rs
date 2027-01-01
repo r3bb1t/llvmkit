@@ -95,7 +95,7 @@ impl Typed for Page {
 impl Typed for [i64; 4] {
     type Facts = ();
 }
-impl<'id, C> Block<'id, C> {
+impl<'id, C, Sig> Block<'id, C, Sig> {
     pub fn id<T: Typed>(&mut self, v: Value<'id, T>) -> Id<T> {
         Id {
             owner: self.body().owner.clone(),

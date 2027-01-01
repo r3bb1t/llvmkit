@@ -41,6 +41,35 @@ outer access only from the returned object. Returning a different storage's
 module fails. This parameter is visible to users who inspect the inferred
 closure type. It never accumulates in the loop.
 
+## Vary the signature within the same loop
+
+The [mixed caller](lab/examples/signatures.rs) chooses a direct sum,
+a scoped floating negation or a void sink. The module type remains
+identical on all paths. The body carries S, the current signature.
+C still means the actual parent. Neither accumulates across the loop.
+The typed sum takes exactly two arguments. No placeholder condition
+is needed. Reusing the real LLVMKit `FunctionSignature::Ret` makes
+the following helper work for both non-void paths.
+
+```rust
+fn return_value<'v, C, S: FunctionSignature>(
+    b: Block<'v, C, S>, v: Value<'v, S::Ret>
+) -> C where S::Ret: Shape {
+    b.ret(v)
+}
+```
+
+This is how much machinery a helper generic over **both** signature
+and destination sees. A helper doing ordinary math can simply take
+`&mut Block<'v, C, S>` with no bounds on C or S. A helper for a known
+signature can write that signature in place of S. The example's
+`Shape` bound covers its numeric results. The final API needs the
+actual admitted return family including aggregates. The lab's default
+signature is only shorthand for earlier fixed fixtures. Never guess a
+user function's signature. Matching on a runtime enum selects code
+with a known Rust type. A wholly unknown imported signature still
+needs checked admission.
+
 ## One terminator spelling
 
 ```rust
@@ -117,8 +146,8 @@ are fixture data. The split's condition belongs to the function, and
 arguments are projected afresh at each arm. Body selection uses private
 function pointers to actual disjoint fields. The text rows, raw operand
 issuer and formatting are a trace model. They do not close D13, D5 or
-publication safety. The first operand adapter uses the open `Into` trait
-as a control. It must be sealed before promising a direct operation.
+publication safety. The first operand adapter used open `Into` as a control. The
+[arithmetic trial](arithmetic.md) replaced this with a sealed relation.
 The module entry check only recovers a store after access has been lost.
 Calling `ret` directly gives the module back without invoking it. An
 abandoned builder leaves its prefix visible and blocks re-entry as a

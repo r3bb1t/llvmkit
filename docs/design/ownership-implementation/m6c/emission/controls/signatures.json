@@ -1,0 +1,6 @@
+{
+    "void_value":["E0599","ret"],
+    "nonvoid":["E0599","ret_void"],
+    "wrong_double":["E0308","f64"],
+    "wrong_destructure":["E0308","tuple"]
+}

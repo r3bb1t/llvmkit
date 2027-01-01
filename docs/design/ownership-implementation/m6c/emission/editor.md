@@ -42,7 +42,7 @@ limitation.
 The relevant part of the addition hover is readable.
 
 ```rust
-impl<'id, C> Block<'id, C>
+impl<'id, C, Sig> Block<'id, C, Sig>
 pub fn int_add<T>(&mut self, x: impl Operand<'id, T>, y: impl Operand<'id, T>) -> Value<'id, T>
 where T: Arithmetic
 ```
@@ -57,7 +57,12 @@ Completion cannot predict operand legality before an operand is
 supplied. It also gives no assurance about the ranking of an eventual
 full instruction inventory.
 
-The return hover says `pub fn ret(self, value: Int<'id>) -> C`. Generic
+For a [mixed-signature caller](lab/examples/signatures.rs) the entry
+hover includes `Block<'_, ModuleBuilder<'_>, fn(i64, i64) -> i64>`.
+The returned values hover as `Value<'_, i64>` or `Value<'_, f64>`.
+Completion offers only `ret_void` on the void sink and only `ret`
+on the FP body. The return hover uses the actual signature projection
+`pub fn ret(self, value: Value<'id, S::Ret>) -> C`. Generic
 helpers can propagate C. The switch hover includes `Closed<'a, 'm, Start>`
 and `Result<..., (Self, DuplicateCase)>`. The nested arm type and the
 scope origin also show through. Prefer independent visits for general

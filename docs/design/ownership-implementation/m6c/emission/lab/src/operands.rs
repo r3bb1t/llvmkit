@@ -58,7 +58,7 @@ impl<T: Typed<Facts = ()>> Value<'_, T> {
         }
     }
 }
-impl<'id, C> Block<'id, C> {
+impl<'id, C, Sig> Block<'id, C, Sig> {
     pub(crate) fn instruction<T: Typed<Facts = ()>>(&mut self, text: String) -> Value<'id, T> {
         self.write(text, None, ())
     }
@@ -251,7 +251,7 @@ impl Int<'_, i64> {
         }
     }
 }
-impl<'id, C> Block<'id, C> {
+impl<'id, C, Sig> Block<'id, C, Sig> {
     /// Add two integers with the same exact scalar or vector shape.
     pub fn int_add<T: Arithmetic>(
         &mut self,
@@ -478,7 +478,7 @@ pub enum WidthError {
     Invalid(u32),
     Mismatch(u32, u32),
 }
-impl<'id, C> Block<'id, C> {
+impl<'id, C, Sig> Block<'id, C, Sig> {
     pub fn zext_to(&mut self, x: Int<'id>, bits: u32) -> Result<Value<'id, Runtime>, WidthError> {
         if !(65..=llvmkit_ir::MAX_INT_BITS).contains(&bits) {
             return Err(WidthError::Invalid(bits));

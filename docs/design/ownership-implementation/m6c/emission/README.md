@@ -93,3 +93,10 @@ Omit the second argument for a release-only check. The check compares
 names against the reference and catches missing release rows. It
 measures documentation coverage, separate from tested constructors
 and semantic validation.
+
+## Mixed signatures
+
+[Integer, floating and void paths](lab/examples/signatures.rs) use
+one module type. [The general return helper](ownership.md#vary-the-signature-within-the-same-loop)
+projects LLVMKit's `FunctionSignature::Ret`. The LSP driver checks
+that only the applicable return is suggested.
