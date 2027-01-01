@@ -213,3 +213,26 @@ mixed loops run as regression controls on the same binary without the
 reduced threshold. Production must separately handle empty entry reads,
 strict versus explicit poison declarations, unseeded cycles, name
 effects and equalities established only at closure.
+
+## Signature and coverage reference
+
+After 3fef41dc see the [operation matrix](matrix.md) and
+[current method index](methods.md). Set `LLVM_SOURCE` to the `llvm`
+directory of llvmorg-22.1.4 and run `python3 coverage.py`. The program
+checks each of the 68 entries in `include/llvm/IR/Instruction.def` exactly
+once against the matrix, including internal placeholders. It also checks
+the grouped spelling index against bc72da1c. In `ir_builder.rs` it found
+317 distinct literal public function spellings plus 18 named arithmetic
+outcomes from macros. The position, folder and SSA files contributed 13,
+one and 39 file-local spellings respectively. Names can overlap across
+receivers. This lexical check is bounded to those files, those macro
+patterns and the release list. It does not enumerate every possible
+trait expansion, validate prose or prove a total implementation.
+
+The last step of `python3 laboratory.py` opens the external fault caller
+through rust-analyzer 1.96.0. Hovers gave `Saved`, `Block<'_, '_, '_>`,
+`Result<(), IrError>` on current unnamed publication and `Word<'_>` after
+successful arithmetic. Completion offered the public operations including
+`int_add`, `mul`, `ret` and `resolve` without `begin_publication`,
+`check_demand` or `terminate_prepared`. Extra helper methods in that build
+are fault instruments only. The production probes run separately.

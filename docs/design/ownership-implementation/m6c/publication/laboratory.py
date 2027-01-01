@@ -195,6 +195,30 @@ def run(tmp):
     sys.path.insert(0, str(lab.HERE))
     import checks
     checks.run(tmp)
+    editor_check(tmp)
+
+
+def editor_check(tmp):
+    sys.path.insert(0, str(HERE.parent/"emission"))
+    import editor
+    consumer, env = lab.sync(tmp)
+    os.environ["CARGO_TARGET_DIR"] = env["CARGO_TARGET_DIR"]
+
+    def validate(needle, labels):
+        assert {"int_add", "mul", "ret", "br", "switch", "resolve"} <= labels
+        assert not {"begin_publication", "check_demand", "assign_raw", "publisher",
+                    "group", "terminate_prepared", "forget_edit"} & labels
+
+    def inspect():
+        editor.inspect("probe", [
+            ("hover", "let saved = b.retain(v)", "saved"),
+            ("hover", "let mut b = f.block(entry, id)", "b ="),
+            ("hover", "let result = b.unnamed()", "result"),
+            ("hover", "let out = b.mul(x, 3)", "out"),
+            ("completion", "let out = b.mul(x, 3)", "b."),
+        ], validate)
+
+    editor.run(consumer, inspect)
 
 
 if __name__ == "__main__":
