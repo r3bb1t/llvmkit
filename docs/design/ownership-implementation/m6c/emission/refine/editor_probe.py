@@ -47,6 +47,10 @@ def probes():
         ("hover", "let product = sequence(&mut e, left", "product"),
         ("hover", "let result = e.low_word", "result"),
     ])
+    inspect("errors", [
+        ("hover", "f.try_with_entry", "try_with_entry"),
+        ("hover", "let f = storage.resume", "f"),
+    ])
     inspect("signature",[
         ("hover", "let f = module.add_function","add_function"),
         ("hover", "let mut entry = f.entry(cx)", "entry"),

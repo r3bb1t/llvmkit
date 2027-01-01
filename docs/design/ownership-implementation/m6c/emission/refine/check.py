@@ -57,8 +57,8 @@ def run(version):
             sp.run([exe],check=True)
             for cfg,(code,needle) in json.loads(spec.read_text()).items():
                 r = sp.run([*program,"--cfg",cfg,"--error-format=json"],capture_output=True,text=True)
-                errors = [e for e in map(json.loads,r.stderr.splitlines()) if e.get("code")]
-                hit = [e for e in errors if e["code"]["code"]==code and needle in e["rendered"]]
+                errors = [e for e in map(json.loads,r.stderr.splitlines()) if e["level"] == "error"]
+                hit = [e for e in errors if (e["code"] or {}).get("code")==code and needle in e["rendered"]]
                 assert r.returncode and hit, (cfg,[m["rendered"][:450] for m in errors[:3]])
                 print(cfg,code,hit[0]["message"])
                 count += 1

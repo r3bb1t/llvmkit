@@ -22,7 +22,7 @@ impl Text for f64 {
 impl Text for () {
     const LLVM: &'static str = "void";
 }
-pub trait Signature: FunctionSignature + closed::Signature {
+pub trait Signature: FunctionSignature + closed::Signature + 'static {
     type Arguments<P>;
     fn params<P, O>(_: &Block<'_, P, Self, O>) -> Self::Arguments<P>;
     fn arguments() -> String;
@@ -48,6 +48,7 @@ supported!((X:i64)->i64);
 supported!((X:f64)->f64);
 supported!((X:i64)->());
 struct Symbol {
+    signature: std::any::TypeId,
     name: String,
     args: String,
     result: &'static str,
@@ -63,6 +64,8 @@ pub enum Error {
     Foreign,
     AlreadyDefined,
     Incomplete,
+    NoOpenBody,
+    WrongSignature,
 }
 enum End {
     Return(Word),
@@ -85,6 +88,26 @@ pub struct ModuleBuilder<'s, O = ()> {
     origin: Exact<O>,
 }
 impl Storage {
+    /// Recover only the current unfinished single-block body in this trial.
+    pub fn resume<S: Signature>(&mut self) -> Result<FunctionBuilder<'_, S, ()>, Error> {
+        let current = &self.current;
+        let Some(symbol) = &current.symbol else {
+            return Err(Error::NoOpenBody);
+        };
+        if current.end.is_some() {
+            return Err(Error::NoOpenBody);
+        }
+        if symbol.signature != std::any::TypeId::of::<S>() {
+            return Err(Error::WrongSignature);
+        }
+        Ok(FunctionBuilder {
+            m: ModuleBuilder {
+                storage: self,
+                origin: PhantomData,
+            },
+            sig: PhantomData,
+        })
+    }
     pub fn module(&mut self) -> Result<ModuleBuilder<'_>, Error> {
         if self.current.end.is_none() && self.current.symbol.is_some() {
             return Err(Error::Incomplete);
@@ -103,7 +126,7 @@ impl Storage {
             .any(|b| b.symbol.as_ref().is_some_and(|v| Rc::ptr_eq(v, s)))
     }
 }
-pub struct FunctionBuilder<'s, S, O> {
+pub struct FunctionBuilder<'s, S, O = ()> {
     m: ModuleBuilder<'s, O>,
     sig: Exact<S>,
 }
@@ -123,6 +146,7 @@ impl<'s, O> ModuleBuilder<'s, O> {
             return Err(Error::Duplicate);
         }
         let symbol = Rc::new(Symbol {
+            signature: std::any::TypeId::of::<S>(),
             name: name.into(),
             args: S::arguments(),
             result: S::RESULT,
@@ -197,7 +221,7 @@ impl<'s, O> ModuleBuilder<'s, O> {
         text
     }
 }
-pub struct Block<'s, P, S, O> {
+pub struct Block<'s, P, S, O = ()> {
     module: ModuleBuilder<'s, O>,
     stamp: Exact<(P, S)>,
     confinement: PhantomData<Rc<()>>,
@@ -216,6 +240,18 @@ impl<'s, S: Signature, O> FunctionBuilder<'s, S, O> {
         self,
         run: impl for<'v> FnOnce(Block<'s, Visit<'v>, S, Origin<'v>>) -> ModuleBuilder<'s, Origin<'v>>,
     ) -> ModuleBuilder<'s, O> {
+        match self.try_with_entry::<std::convert::Infallible>(|entry| Ok(run(entry))) {
+            Ok(done) => done,
+            Err(never) => match never {},
+        }
+    }
+    /// Propagate an admission error without discarding the prefix.
+    pub fn try_with_entry<E>(
+        self,
+        run: impl for<'v> FnOnce(
+            Block<'s, Visit<'v>, S, Origin<'v>>,
+        ) -> Result<ModuleBuilder<'s, Origin<'v>>, E>,
+    ) -> Result<ModuleBuilder<'s, O>, E> {
         let inside = ModuleBuilder {
             storage: self.m.storage,
             origin: PhantomData,
@@ -224,11 +260,11 @@ impl<'s, S: Signature, O> FunctionBuilder<'s, S, O> {
             module: inside,
             stamp: PhantomData,
             confinement: PhantomData,
-        });
-        ModuleBuilder {
+        })?;
+        Ok(ModuleBuilder {
             storage: done.storage,
             origin: PhantomData,
-        }
+        })
     }
 }
 impl<'s, P, S: Signature, O> Block<'s, P, S, O> {

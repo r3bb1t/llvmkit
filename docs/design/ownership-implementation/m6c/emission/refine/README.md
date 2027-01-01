@@ -22,7 +22,8 @@ parser work, analysis and performance outside this investigation.
 - [x] Compose selectors across nested records and arrays of records.
 - [x] Audit each direct result against actual effects and inspect the
   external caller through rust-analyzer.
-- [ ] Exercise real early errors inside scoped entry and consolidate a recommendation.
+- [x] Exercise real early errors inside scoped entry.
+- [ ] Align the memory caller with real named schema refusal and consolidate a recommendation.
 
 ## Verification boundary
 
@@ -66,3 +67,7 @@ the research directory.
 ## Production effects
 
 [Signature by signature](effects.md) with an [actual LLVMKit caller](production.rs) and the existing protected record caller. The runner checks both independently through LLVM.
+
+## Fallible callbacks
+
+[Propagate a real failure with `?`](errors.md). A successful callback returns the correct original module. Early rejection leaves the prefix in storage.
