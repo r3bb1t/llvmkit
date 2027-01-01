@@ -3,7 +3,8 @@
 **Open the [recommendation](recommendation.md) first**, then the
 [instruction reference](reference.md). The [mixed caller](lab/examples/signatures.rs)
 and [application](lab/examples/application.rs) show exactly how much
-annotation reaches application code.
+annotation reaches application code. Download [the offline handout](review.html)
+and open it locally to compare each caller with its actual IR.
 
 Baseline at LLVMKit `038fed9e` on `feature-71/m6-in-progress`. The
 [stronger D17 objective](../doctrine-drafts.md#d17-validity-by-construction)
@@ -125,6 +126,7 @@ from the repository root. The production source remains at the baseline.
 | `3ff32e76` | Reference coverage against LLVM release and main |
 | `bbeb7e19` | Mixed signatures and return projection |
 | `0d356df7` | Header projection from the actual signature, single return slot |
+| `c5b8ab87` | Consolidated architecture, plan and compiled recommendation snippets |
 
 ## Reproduction and handoff
 
@@ -142,15 +144,19 @@ cargo +1.96.0 run --locked --manifest-path lab/Cargo.toml --example signatures -
 cargo +1.96.0 run --locked --manifest-path lab/Cargo.toml --example width -- 97
 ```
 
-At lab revision `0d356df7`, each `python3 run.py` invocation above
+At review revision `c5b8ab87`, each `python3 run.py` invocation above
 reported 51 expected compiler rejections including the separate
-production IrField bound and 10 parsed and verified emitted modules.
-The consolidated driver additionally compiles the Rust snippets from
-[the recommendation](recommendation.md) as a single external caller and
-checks its output in the same reader. The original Record program also
+production IrField bound and 11 parsed and verified emitted modules.
+That includes the Rust snippets from
+[the recommendation](recommendation.md) as a single external caller. The original Record program also
 uses the real module verifier. These checks cover the research workspace.
 The complete production workspace and full upstream differential suite
 are separate implementation gates.
+
+The optional `python3 handout.py /path/to/review.html` uses Pandoc
+with GFM support and Pygments. It embeds actual outputs from the
+Rust 1.96.0 example drivers. Two caught panic messages are intentional.
+The HTML file has no scripts or external runtime dependencies.
 
 The remaining decisions and implementation gates are in
 [the recommendation](recommendation.md#suggested-implementation-order-after-approval).
