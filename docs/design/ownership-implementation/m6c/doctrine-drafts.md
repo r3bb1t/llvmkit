@@ -12,7 +12,7 @@ candidates for review and do not assign public API names.
 | [D14](#d14-keep-constraints-local) | Proposed | Which operation needs this bound? |
 | [D15](#d15-self-describing-apis) | Accepted as a separate doctrine for review | Can a caller discover the next legal step? |
 | [D16](#d16-identity-ownership-and-authority-are-independent) | Accepted for the working draft | What identifies the object, who owns it and what permits this operation? |
-| [D17](#d17-validity-by-construction) | Research proposal | What establishes this rule, and which later operation could break it? |
+| [D17](#d17-validity-by-construction) | Stronger architectural objective approved | What establishes this rule, and which later operation could break it? |
 
 ## D12. Preserve established facts
 
@@ -170,11 +170,14 @@ and the need for an additional doctrine remain open.
 
 ## D17. Validity by construction
 
-**Draft for review.** Every completed module produced by the IR builder
+**Approved objective.** Every completed module produced by the IR builder
 must be structurally valid for the supported LLVM revision. Each accepted
 operation must preserve established facts and record unfinished work.
-Aim for ordinary construction with no separate finish call and an
-infallible transition wherever completion follows from the representation.
+Eliminate a redundant finish call wherever the construction itself
+establishes completion. Use an infallible transition where the
+representation establishes every prerequisite. Verifier elimination
+requires independent evidence. The [emission trials](emission/README.md)
+explore signatures. No particular public API or implementation is approved.
 Make incompatible operations
 unrepresentable wherever practical, including inside the implementation.
 When a fact depends on discovered input, establish it at the boundary

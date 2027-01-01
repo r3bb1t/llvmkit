@@ -1,5 +1,8 @@
 # M6C construction and ownership discussion
 
+Continue at [instruction emission](emission/README.md). The stronger
+D17 objective is approved. The experimental API remains under review.
+
 Start with the [D17 recommendation](validity/construction/recommendation.md)
 and [construction research index](validity/construction/README.md).
 They supersede the earlier universal completion step, including older

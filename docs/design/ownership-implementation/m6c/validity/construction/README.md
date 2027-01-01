@@ -1,5 +1,9 @@
 # D17 construction research index
 
+The stronger objective is now approved. Continue with the focused
+[emission investigation](../../emission/README.md). The public API,
+implementation and removal of independent verification remain open.
+
 **Read the [consolidated recommendation](recommendation.md) first.**
 Return the actual parent at the last irreversible transition when the
 writer owns the remaining work. Runtime size alone does not require a
