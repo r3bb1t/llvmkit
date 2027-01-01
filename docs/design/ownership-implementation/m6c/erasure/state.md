@@ -79,3 +79,20 @@ The native pull-diagnostic query with check-on-save disabled also stayed
 empty for the deliberately bad unsaved erased_operand call. That is an
 editor limitation. The rustc control independently reports E0599. Keep
 family names in public hovers and test negative programs with rustc.
+
+## Downstream check
+
+At [Mergen 199805706ac0](https://github.com/NaC-L/Mergen/blob/199805706ac0/lifter/core/RegisterManager.hpp),
+RegisterManagerBase::get and set use llvm::Value* for registers and flags.
+[Includes.h](https://github.com/NaC-L/Mergen/blob/199805706ac0/lifter/core/Includes.h)
+also declares opposite map shapes. Identifying a register from an
+already known value needs just equality. Remembering the current
+definition to compute with it later needs a typed payload. A reverse
+map keyed by identity cannot replace forward state.
+
+At [bin_lift 63be22cb](https://github.com/r3bb1t/bin_lift/blob/63be22cbf5a6/crates/lift-llvmkit/src/builder.rs)
+the backend chooses one Value and recovers an integer for cast operations.
+A new source trait can project the result of a typed variable lookup,
+keep predicates distinct from addresses and keep the emitter local.
+The [frontend](examples/frontend.rs) demonstrates the distinction
+without a CPU-specific API. Neither downstream project was modified.

@@ -1,5 +1,8 @@
 # Can LLVMKit remove public universal values?
 
+**[Recommendation and discussion](recommendation.md)** ·
+[Proposed amendments](doctrine.md) · [Migration matrix](migration.md)
+
 Research against [d16a033b](https://github.com/r3bb1t/llvmkit/commit/d16a033b6a2f0891bc454e73ac1a397d1e29fa25).
 No change to production, the [published rules](../../../../../README.md#type-safety-doctrine)
 or [drafts](../doctrine-drafts.md). Keep the
@@ -18,7 +21,38 @@ or [drafts](../doctrine-drafts.md). Keep the
 * [Runtime arguments and the internal counterexample](internal.md) try to break a narrow internal issuer at its own privacy level. The stronger trial stores checked endpoints together.
 * [Compiled source frontend and editor findings](state.md) exercise owned heterogeneous state across visits, including exact dynamic
   evidence and a source-language consumer.
-* [D7 reproducer and separate Type assessment](owner-and-type.md). Propose migration and amendments for discussion.
+* [D7 reproducer and separate Type assessment](owner-and-type.md). The foreign query is a reproducible production issue.
+
+## Reproduce
+
+In this directory on a checkout containing affd2524, use Rust 1.96.0
+with rust-analyzer, and LLVM 22.1.4 tools on PATH or configured through
+LLVM_AS and LLVM_OPT. Run rustdoc generation and compiler probes
+sequentially if they share a Cargo target. The two builds can replace
+each other's proc-macro artifacts.
+
+```sh
+python3 check.py 1.96.0
+python3 editor_probe.py
+cargo +1.96.0 fmt -- --check
+cargo +1.96.0 clippy --locked --all-targets -- -D warnings
+```
+
+[check.py](check.py) compiles and runs the working examples, verifies
+the emitted IR independently, measures representations, compiles the
+same-privacy controls and changes expressions in temporary copies of
+the external callers. It separately compiles unchanged copies with the
+same rustc flags. The [owner example](examples/owner.rs) deliberately
+characterizes a wrong answer on the original dependency. Change that
+expectation when the production bug is addressed. The baseline caller
+also intentionally uses methods proposed for removal.
+
+At 92b3020c the examples and controls passed on the pinned compiler,
+including the expected failures. The external assembler and verifier
+accepted the graph and frontend outputs. Format and Clippy passed in
+this isolated workspace. The [symbol and inventory commands](inventory.md)
+are separate, as are [LSP findings](state.md). This is not a new run
+of production CI or a proof of production panic freedom.
 
 ## Evidence policy
 
