@@ -47,3 +47,64 @@ inputs of `add x, x`. The current slot-kind recovery has an internal
 `unreachable!`. D13 should issue the typed node and the registered result
 from one operation, removing that recovery. No claim of production panic
 freedom follows from the trace.
+
+## Faults inside real construction
+
+Run `python3 laboratory.py` from this directory. Use Python 3 with
+assertions, Cargo and Rust 1.96.0 with the dependencies cached, a writable
+temporary directory supporting executables, and LLVM 22.1.4
+(`LLVM_AS`, `LLVM_OPT`, `LLVM_LLI`, `LLVM_USELISTORDER` set to the
+corresponding binaries). [Instrumentation](laboratory.py) extends the
+[disposable mixed workspace](../mixed/lab.py). [External caller](probe.rs).
+Each fault runs in its own process. An atomic arming bit, environment lookup
+and the ability to force counters exist **only in that copy**. All active
+checks below passed against the baseline. Only the stated thresholds or
+cut points change. The probe catches the expected payload explicitly.
+
+| Probe | Observation |
+|---|---|
+| `normal` | Retain a definition, forget the public visit, open another loan, resolve, multiply and return. The first add survives. Forgetting the visit confers no authority. |
+| `claim` | Force the last SSA ordinal. A new visit fails before its closure runs. The diagnostic is `SsaIdentityExhausted`, even though the function and retained value already exist. |
+| `revision` | At u64::MAX the unnamed insertion fails with `EditRevisionExhausted`. A constant addition with an invalid unused spelling still succeeds. The semantic snapshots match. This does not claim leaf storage is unchanged. |
+| `names` | With a one-bit suffix, `add`, `add1` and `add0` exhaust a cycle. The next collision gets `InstructionNameExhausted`. An explicit unnamed operation still works. No fallback. |
+| `slot`, `use`, `uses`, `link`, `name` | Unwind after node installation, one of two equal uses, both uses, block linkage or name binding. Even **after** binding, the guard is still live. The same borrowed writer rejects observation, an insertion and a constant fold. Verification and a new visit also fail. |
+| `completed` | Cut immediately after disarming. A result never reaches the caller but the add is present exactly once. Further emission works. Never silently retry a notification. |
+| `constant-use`, `constant-key` | Interrupt a real aggregate after the first reverse edge or after interning the key. An unrelated leaf does not clear the barrier. Observation and reentry stay closed. |
+| `leaf` | A synthetic break **inside** a private type interner after arena append but before indexing leaves an unreachable type slot. Retrying adds a second slot and a constant, despite an unchanged semantic snapshot. This is a fault model, not evidence that a user callback can currently run there. Exclude such cuts by construction or protect the dependent write. |
+
+A preflight refusal, an interrupted commit and an unacknowledged success
+have three distinct contracts. A guard quarantines the second. It cannot
+turn an arbitrary interruptible primitive into a direct-return method.
+The test-only aggregate constructor uses the actual constant writer's
+`admit_user` gate. Directly invoking it on a context failed to compile
+(E0599). Preserve this separation.
+
+### A deferred failure at sealing
+
+`phi` lowers only the PHI bound to two. The declared switch rejects three
+occurrences before any write. Retrying with two succeeds. In a separate
+graph the automatic PHI already exists. Two edges from one source and one
+from another all succeed. The values differ. **Both attempts to seal fail**
+with `TooManyInstructionOperands`. The current SSA algorithm checks when
+materializing distinct inputs. No append-only retry can remove the third
+edge. This reduced-limit counterexample motivates admission when a PHI
+obligation and its edges first coexist. It does not claim a production run
+with 134 million inputs.
+
+### Independent checks
+
+LLVMKit verification precedes successful printing. LLVM assembly, use-list
+order, LLVM verification and execution before and after O2 are independent.
+At argc 1, 2, 9 and 17 the four add/multiply cases each returned
+6, 9, 30 and 54. The reduced-bound declared retry returned 2, 4, 18 and 34.
+The same build also reran [six complete mixed programs](../mixed/exercise.py),
+comparing ordinary and scoped IR, predecessor and redirect counts and
+worker migration. Early and late schedules both returned 11, 16, 22, 56,
+92 and 172. The mismatched return and non-dominating controls were rejected.
+
+Run `(cd ../growth && python3 -c 'import replay; replay.billing()')`
+for the complementary **unmodified** dependency. The existing typed memory,
+late PHI, i37/i137 and policy caller returned 89, 94, 97, 100 in recognized,
+custom, caught interrupt and decline modes. A deliberately wrong,
+structurally admissible substitution returned 47, 51 instead of 89, 94
+on the first two inputs. Verification does not certify custom semantics.
