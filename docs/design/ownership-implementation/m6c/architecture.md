@@ -9,6 +9,7 @@ the D13 approval recorded at `eeb43625`. Production changes and M7 remain paused
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
 · [Consumer API](#future-consumer-experience)
 · [Decision audit](#decision-audit) · [Composition review](#composition-review)
+· [Evidence and limits](#evidence-and-limits)
 
 **The design in one example.** A caller asks for an integer sum. The builder
 returns the exact integer result. A constant, an earlier definition or a new
@@ -338,9 +339,10 @@ by a reused numeric slot cannot repair that distinction.
 3. **Choose the result.** Use the actual recognized rewrite, an expressly
    chosen custom substitution, or decline. Reuse an eligible definition
    directly. Plan any new constant through its typed interner without
-   publishing its uses yet. The two pointer creation hooks may require a constrained
-   fresh cast recipe. The writer owns insertion. The [hook inventory](erasure/fold-coverage.md)
-   separates these cases from the ordinary fold hooks.
+   publishing its uses yet. Pointer creation hooks may require a
+   constrained fresh cast recipe. The writer owns insertion. The [hook inventory](erasure/fold-coverage.md)
+   separates these cases from the ordinary fold hooks. Materialize
+   literal inputs needed earlier under the same publication discipline.
 4. **Prepare the actual change.** Settle remaining name, schema, literal,
    capacity, edge and revision effects before dependent writes. A callback
    can unwind. Never run downstream code or destructors inside a partially
@@ -945,3 +947,92 @@ a deferred heterogeneous replacement table needs more than keys. Preserve
 both typed endpoints and their relationship in an owner-managed entry.
 The [generic traversal controls](erasure/graph.md) do not establish this
 [harder editing case](erasure/recommendation.md#where-the-hypothesis-meets-a-real-limit).
+
+## Evidence and limits
+
+### Replayed during consolidation
+
+Use the production and experiment sources at `358ef656`. During this
+review the sources were unchanged through `3c62400e`. Inspect the file
+list with `git diff --name-only 358ef656..3c62400e`. Run from this
+document's directory using the [lab setup](erasure/rules.md#reproduce-this-series).
+Use Rust, Cargo and rust-analyzer 1.96.0. Set `LLVM_SOURCE` to the
+`llvm` directory of the llvmorg-22.1.4 source tree. Put the matching
+`llvm-as`, `opt` and `verify-uselistorder` on PATH or set `LLVM_AS`,
+`LLVM_OPT` and `LLVM_USELISTORDER`. Run sequentially.
+
+```sh
+set -e
+(cd emission/refine && python3 check.py 1.96.0)
+(cd emission/refine/roots && python3 check.py 1.96.0 && python3 check.py 1.96.0 --no-macro)
+(cd erasure && python3 check.py 1.96.0 && python3 rules_exact.py)
+(cd erasure/catalog && python3 relationships.py && python3 structural.py "$LLVM_SOURCE")
+(cd erasure/trust && python3 folder.py && python3 dispatch.py)
+(cd erasure && python3 trust/replay.py "$LLVM_SOURCE")
+(cd erasure && python3 trust/production_lsp.py)
+```
+
+These drivers passed their **expected outcomes**, including deliberately
+accepted bad examples. Counts below are per driver as printed by those
+commands. The suites overlap. They do not measure production coverage.
+
+| Check | Observed result and limit |
+|---|---|
+| [Emission](emission/refine/README.md) and [roots](emission/refine/roots/README.md) | 44 expected compiler rejections in emission, 31 in roots and 25 in its macro-free configuration. Weak pinned and separately admitted examples compiled. The stronger callers built IR accepted by LLVM. The roots model uses allocation identity and a limited append-only grammar. It does not settle production ID representation, transfer across threads or general dominance. |
+| [Erasure](erasure/README.md) and [exact groups](erasure/rules.md) | 53 lines beginning with `rejected ` from the erasure driver. The exact-group controls rejected cross-group use even at the same width. Corrupting an issuer still compiled and reached production's operand mismatch check. Removing that check in the real path requires stronger evidence. |
+| [Vector relations](erasure/catalog/relationships.md) | Fixed and scalable examples and wrong same-type alternatives verified. Optimizing the concrete fixed-vector cases yielded 1 and 2. A deliberately broken fixed/scalable admission compiled and failed an independent assertion. |
+| [Structural roles](erasure/catalog/structure.md) | Use-list order checks succeeded for the archived fixtures. LLVM rejected missing PHI entries, differing definitions for one predecessor and duplicate case keys. The Rust controls detected role, ordinal and multiplicity faults. |
+| [Policy and dispatch](erasure/trust.md) | The compiler rejected request exchange in the separate models. A defective recognizer and a coupled routing fault survived shared checks. Independent callers detected them. Interchanging both add and subtract even preserved the final simplification in the selected regression. Check dispatch separately. |
+| [Real downstream replacement](erasure/trust.md#a-real-custom-folder-can-change-the-answer) | Correct inverse gave 0 wrong answers in 4. Substituting an unrelated same-typed parameter gave 2 wrong in 4. Both outputs verified. The FP controls retained maytrap and strict operations. LLVMKit must never rely on a custom author's mathematics for Rust safety or graph integrity. |
+| [Production LSP](erasure/trust/production_lsp.py) | rust-analyzer navigated to the cast hook and add forwarder, reported 19 folder implementations including tests and 29 references to `checked_folded_value`. Hover showed separate `opcode` and `kind_ctor` inputs to `int_binop_outcome`. Treat navigation as a guide given watcher and dependency-cycle warnings. |
+
+**Open production problems reproduced here.** At the same baseline run
+`(cd erasure && python3 check.py 1.96.0)`. The driver intentionally pins
+the current failures. A later fix must change the expectations in the same
+change as the fix and exercise neighbouring valid cases.
+
+| Failure | Required resolution |
+|---|---|
+| [Foreign DemandedBits query](erasure/identity.md#two-actual-wrong-answers) | For the same right-hand i64 instruction, its own analysis returned width 64 and dead. The left analysis returned width 32 and live. Reject foreign scalar queries before indexing or interpreting absence. Preserve native answers and the already guarded occurrence path. |
+| [Same-space address cast](erasure/casts.md#production-contradiction-to-fix-first) | The validity predicate refuses AS3 to AS3. Construction and LLVMKit verification accept it. LLVM 22.1.4 rejects it. Enforce distinct spaces before insertion and check independently in verification. Retain the legal AS3 to AS5 case. |
+
+### What earlier evidence covers
+
+* [Published doctrine examples](../../../type-safety-vs-llvm.md),
+  [initial construction review](../../m6c-construction-safety.md) and
+  [current M6 record](../../m6-in-progress.md) explain the intended
+  migration. Check source alongside the prose. For example, at `358ef656`,
+  `git grep -n 'pub fn dynamic<' 358ef656 -- :/crates/llvmkit-ir/src/module.rs`
+  shows an exhaustion result despite the older description of infallible
+  dynamic creation in AGENTS.md. Keep the actual resource boundary.
+* [Nominal schema variance](review.md#the-bug-to-address-first) and
+  [function configuration at fc1573be](validity/functions.md) need
+  rechecking before relying on typed paths or a completeness claim.
+  The reported field panic used conflicting implementations with a lint
+  allowance. The warnings-denied case changed nominal identity alone.
+  The function study covers invalid attributes, calling convention,
+  linkage and body requirements. These are historical findings with
+  their own reproduction steps.
+* [Issuance and failure injection](erasure/issuer.md#final-reproduction)
+  and [publication](validity/construction/publication.md) cover particular
+  corrupted issuers, interruptions and candidate write sites. Use the
+  [verifier inventory](validity/construction/predicates.md) to track the
+  supported grammar. A diagnostic name can represent several rules. A
+  lexical site can represent many operations. Neither inventory proves
+  D17 or panic freedom.
+* [Root editor trials](emission/refine/roots/editor.md) and
+  [forwarding navigation](erasure/trust.md#catching-a-handwritten-method-that-picks-the-wrong-operation)
+  concern their respective external callers. A borrowed visit could
+  still suggest an unusable consuming method. Some diagnostics land on
+  a macro. Recheck completions and errors on the combined surface.
+* [Research provenance](erasure/UPSTREAM.md) and the [production registry](../../../../UPSTREAM.md)
+  distinguish LLVM expectations from LLVMKit-specific controls. Keep the
+  [release versus main instruction comparison](erasure/operation-authority.md)
+  and [folding differences](erasure/fold-coverage.md) tied to main
+  `37a0e59ee72492276934be3e9fa1963fff570b6f`. The function study
+  separately cites `6b183252e51db61157d57eaac45f970cb4884942`. The
+  executable LLVM checks here used 22.1.4. No behaviour of today's moving
+  main was inferred from them.
+
+The replay reused existing fixtures. It did not run workspace-wide CI,
+type-check the combined sketches or implement the proposed API.
