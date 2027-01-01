@@ -1,5 +1,10 @@
 # Semantic instructions and persistent operands
 
+**Original design record.** The [D1–D18 specification](ownership-implementation/m6c/architecture.md)
+consolidates the approved direction and supersedes conflicting examples,
+including universal operand erasure, publication and completion. The
+milestone labels below describe scope. They grant no implementation approval.
+
 This is the approved design for M6 and M7. The API spellings in the examples
 are design targets. Use the [implementation checklist](ownership-implementation.md)
 for verification status and the [Revision 3.3 handoff](ownership-feasibility/handoff.md)

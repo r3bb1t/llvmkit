@@ -1,5 +1,10 @@
 # Ownership implementation checklist
 
+Use the [D1–D18 specification](ownership-implementation/m6c/architecture.md)
+for the proposed migration, authority boundaries and additional gates.
+This checklist records completed work and existing exit requirements.
+D18 is mandatory. New production work and M7 await separate approval.
+
 Baseline `fa413c65000d61cd7a7601dcecb448fc6a7f94d2`, Rust 1.96.0,
 LLVM 22.1.4. This continues the [Revision 3.3 handoff](ownership-feasibility/handoff.md).
 M4's approval, known failures and comparison methodology remain unchanged.

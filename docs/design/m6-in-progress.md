@@ -1,5 +1,9 @@
 # M6 implementation checkpoints
 
+Use the [consolidated specification](ownership-implementation/m6c/architecture.md)
+for future work. The results below are evidence for their recorded scopes
+only. D18 remains mandatory even on paths with earlier passing checks.
+
 The [M6C research handoff](m6c-construction-safety.md) and its
 [recovery checkpoint](ownership-implementation/m6c/recovery.md) preserve
 the investigation and unfinished candidate patches separately from these

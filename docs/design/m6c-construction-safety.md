@@ -1,5 +1,8 @@
 # M6C construction safety investigation handoff
 
+**Historical handoff.** Resume from the [D1–D18 specification](ownership-implementation/m6c/architecture.md).
+Do not apply candidate patches or older recommendations as instructions.
+
 The later [construction and ownership discussion](ownership-implementation/m6c/README.md)
 records design directions, isolated Rust experiments and
 [auxiliary doctrine drafts](ownership-implementation/m6c/doctrine-drafts.md).

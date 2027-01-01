@@ -1,5 +1,9 @@
 # Post-M5 handoff
 
+**Historical M5 record.** Use the [D1–D18 specification](m6c/architecture.md)
+for the current branch, superseding decisions and migration gates.
+The branch and status below refer to the M5 review.
+
 The branch is `feature-71/memory-alias-architecture`. M5 passed its
 exclusive ownership and publication gate at `7e47f124f0c2a63b981ac4dcde1bda56cafb2196`.
 The baseline repair source is `45464324c11faaa280971e08cff7d0cc685e7d78`. The containing design

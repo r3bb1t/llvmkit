@@ -1897,11 +1897,7 @@ permission to start M7.
    unsupported combinations explicitly. Reconcile imports, alternate
    writers and native verifier predicates before claiming coverage.
 6. **Prove composition at M6 boundaries.** Run the exercise below against
-   the actual implementation, including current SSA clients and the
-   optional attachment boundary. Check retained evidence, sealing,
-   cascading simplification, scheduling and loss of authority. Record
-   missing production SSA integration as an explicit dependency if it
-   belongs to M7. Withhold the corresponding guarantees. Finish the
+   the actual implementation for the M6 scope defined below. Finish the
    independent M6 requirements for analysis preservation and recoverable
    pipelines in their own workstream. Preserve the existing D8 verifier
    route throughout.
@@ -1912,6 +1908,29 @@ permission to start M7.
    requires independent coverage of every existing admission obligation
    and a new explicit decision.
 
+### Milestone boundaries
+
+**M6 production gate.** Require the following exercise on one external
+caller for the construction surface, including owned exact LLVM IDs,
+ordinary resumption, declaration and parameter identity, source-specific
+availability, function scheduling, and every already supported SSA writer.
+Require exclusive attachment, graph-owned closure, visibility of incomplete
+work, correct mixed incoming occurrences, protection of public parameters
+and the stale-clone and duplicate-attachment regressions. Check automatic
+simplification and dependent uses through the graph even if the caller
+cannot yet retain a private read. A writer may never expose an exact ID
+that silently redirects. These safety conditions cannot wait for M7.
+
+**M7 integration gate.** In step 6 below, the additional *caller-held SSA
+definition* surviving simplification, forwarding across visits, settling
+into an exact ID and the broader persistent SSA state migration belong
+to M7. Include cross-edit dependency validation and persistent SSA
+relationships then. Keep these cases named and pending at M6. Replay
+the [lineage controls](growth/lineage/README.md) as design evidence only.
+Require the whole exercise in production for M7. If any earlier change
+exposes a capability from this set, its full tests become due with that
+change. Do not start a parallel production SSA implementation to clear M6.
+
 ### Proposed acceptance exercise
 
 The [billing study](growth/README.md) runs a bounded version of this
@@ -1919,7 +1938,8 @@ exercise on production LLVMKit with experimental adapters. Its
 [remaining limitations](growth/README.md#remaining-limitations)
 keep the full production criteria below open.
 
-Use **one external caller and one authoritative graph per owner**. Combine
+Apply the [milestone boundaries](#milestone-boundaries) to this final
+integration scenario. Use **one external caller and one authoritative graph per owner**. Combine
 the archived [peer library](emission/refine/roots/boundary.md),
 [stored pair](emission/refine/roots/relation.md), [record paths](emission/refine/records.md)
 and [replacement controls](erasure/trust.md). This is an LLVMKit-specific
@@ -2015,6 +2035,26 @@ the full matrix. Require the complete matrix on milestone exit and on
 changes to the compiler, std, dependency lock, target set or upstream pin.
 A missing job, unknown edge, stale proof or failed control blocks the
 affected sign-off. Preserve evidence with the reviewed revision.
+
+**Scope of the M6 decision.** Run workspace-wide checks and inventory
+all shipped crates. Close every register item and every D18 obligation
+reachable from an M6 root or changed code, including unchanged helpers,
+dependencies, error and teardown paths. No new reachable failure or
+unreviewed route anywhere. Individually tracked pre-existing unresolved
+paths may remain outside M6 only with evidence of disjointness, an owner
+and a follow-up gate. If disjointness is unknown they block M6. This is
+a boundary for milestone accounting only. D18 still applies to those
+paths. No affected release or library-wide assurance while they remain
+open. Run the combined exercise for the [applicable milestone](#milestone-boundaries).
+
+**Host matrix selected for this proposal.** Require native
+`x86_64-unknown-linux-gnu` for M6, matching the research host. Preserve
+any additional host commitments in effect at implementation time.
+Parameterize count and layout proofs and test both 32-bit and 64-bit
+limits, including intermediate arithmetic and conversion before layout.
+This model confers no 32-bit certification. Before claiming another host,
+require the full applicable suite and generated-code review on that host.
+Host pointer width is independent of the LLVM module’s target data layout.
 
 | Gate | Required job and retained artifact | Reject when |
 |---|---|---|
