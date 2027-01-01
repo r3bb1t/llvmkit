@@ -40,3 +40,68 @@ end. The [PHI query](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/ll
 reasons about materialized incoming values. None of these gives a
 cloned construction session the right to add a predecessor. The Rust
 research narrows forwarding to authorized SSA simplification.
+
+## Retaining an earlier read
+
+[Actual consumer](examples/receipt.rs) · [Graph owner](src/lib.rs) ·
+[Write-once fallback](src/history.rs) · [Driver](cases.py) · [Provenance](UPSTREAM.md).
+
+```text
+entry (42) ──────────▶ prices (P) ─────▶ bill (Q)
+   └── late (42 or 43) ───┘                 │
+                                      save Q and Q+1
+                                      write rate = argc
+```
+
+The same `rate` and `bill` identify two reads with different meanings.
+The original operand is needed after the write. Keeping only the variable
+or even the pair (block, variable) cannot recover it.
+
+```rust
+let price = b.read(rate)?;
+let old = b.retain(price)?;
+let plus_one = b.increment(price)?;
+let charged = b.retain(plus_one)?;
+b.set(rate, b.argument())?;
+// After the queue moves and another writer visits the graph
+let previous = b.resolve_ssa(old)?.value;
+let current = b.read(rate)?;
+```
+
+The example keeps provisional LLVM IDs private. A local word passes
+straight to arithmetic. Its exact earlier SSA meaning can be retained
+explicitly. A private write-once variable in the original block makes
+this possible with production APIs today. It never writes a hidden IR
+instruction. The cost is another variable declaration and binding per
+retention. The first experiment limits resumed use to the same open
+block. A later use elsewhere needs its own availability evidence.
+
+One non-cloneable owner encapsulates the actual module and its sole
+`SsaState`. The latter's sealed set is authoritative inside this surface.
+The consumer can copy its entire job. Both lexical and scoped loans
+consult the same state on a new branch. After sealing bill a copied job
+attempts a new branch there. It fails before changing the printed prefix.
+The legal late branch to prices still succeeds. The test also rejects
+a foreign variable and definition and checks the exact argument ID
+through movement. This restricts the writer set by construction. The
+raw production clone problem remains outside this surface.
+
+Run from this directory on the commit introducing `examples/receipt.rs`.
+Use Rust 1.96.0 and set LLVM_AS, LLVM_OPT, LLVM_USELISTORDER and LLVM_LLI
+to matching LLVM 22.1.4 tools if needed. The Python drivers use a writable
+executable temporary directory.
+
+```sh
+cargo +1.96.0 clippy --locked --all-targets -- -D warnings
+python3 cases.py
+cargo +1.96.0 run --locked --example receipt -- distinct
+```
+
+For argc 1 and 2, the receipt returns old price + (old price + 1) + argc.
+Raw and O2 execution gave 86 and 87 with equal prices, 86 and 89 with
+different prices. Both variants retire Q when bill is sealed. P can
+still change after that event. Equal incoming prices later retire P as
+well. In each visit the lab separately checks the original LLVM ID for
+the expected live object or `ErasedValueId`. The retained addition stays
+the exact same object even as its operand changes. An immutable result
+identity guarantees neither an immutable operand list nor constant bits.

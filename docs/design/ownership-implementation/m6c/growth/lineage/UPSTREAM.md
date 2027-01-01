@@ -7,3 +7,9 @@ registry](../../../../../../UPSTREAM.md) and [preceding cases](../../erasure/UPS
 | Evidence | Provenance and boundary |
 |---|---|
 | navigation.py | Rust-only LSP navigation of crates/llvmkit-ir/src/ssa_builder.rs. Compare Braun et al. CC 2013, figures 3 and 4, as cited in that file. Upstream C++ has no Rust loan or identity proof. |
+
+## Downstream experiments
+
+| Evidence | Provenance and boundary |
+|---|---|
+| src/lib.rs, src/history.rs, examples/receipt.rs, cases.py | Rust-only consumer and checked ownership experiment. Extend the previous billing example and `crates/llvmkit-ir/tests/ssa_publication.rs` retired-PHI and changed-predecessor controls. The capture, reassignment, move, visit lifetimes and private alias have no LLVM Rust counterpart. Compare llvmorg-22.1.4 lib/Transforms/Utils/SSAUpdater.cpp, lib/IR/Instructions.cpp PHINode::hasConstantValue, lib/IR/Value.cpp Value::doRAUW, lib/IR/Verifier.cpp visitPHINode, and docs/LangRef.rst for integer addition, conditional branches and PHIs. Reuse ../replay.py tool controls. Hand-evaluated example inputs below are consumer semantics, not upstream goldens. |
