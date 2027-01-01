@@ -72,3 +72,14 @@ compiler rejections exercise Rust ownership and application intent.
 The same fork formula with the doubled fee yields 6 for the repeated
 open-block case. No corresponding LLVM C++ consumer contract exists.
 The revised finite check is the same oracle as at 818cbed9.
+
+## Implicit reuse
+
+memo.py and memo.rs add an optional one-entry proof cache to the
+disposable SSA component and remove explicit proof management from the
+carried example. examples/saved.rs reuses the pending-PHI retirement
+scenario of ../examples/receipt.rs across a different block. Compare
+llvmorg-22.1.4 lib/IR/Value.cpp Value::doRAUW, lib/IR/Dominators.cpp
+and the loop references above. Cost counters, placement alternatives
+and re-resolution of a captured operand are Rust-only controls.
+The saved example returns 2n + 1 on the first path and n on the second.

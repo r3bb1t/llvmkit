@@ -23,6 +23,10 @@ impl Plain {
         SsaState::for_function(m, m.resolve(self.fun)?.as_function())
     }
 
+    #[expect(
+        clippy::result_large_err,
+        reason = "this layout control preserves the refused owner without adding a box"
+    )]
     pub fn with_ssa(mut self) -> Result<Graph, (Self, IrError)> {
         match self.state() {
             Ok(state) => Ok(Graph {

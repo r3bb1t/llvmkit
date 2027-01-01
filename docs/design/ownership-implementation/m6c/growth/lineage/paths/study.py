@@ -71,6 +71,9 @@ def study(lab, env):
     layout(emit)
     fork(emit)
     loops(emit)
+    saved, trace = emit("saved")
+    assert "forward\nhops 1" in trace and "refused other-root" in trace
+    execute("ordinary capture", saved, [(1, 3), (2, 2), (3, 3)])
     from oracle_paths import check
     assert check(emit("enumerate")[0].decode())["reachable refusals despite proof"] == 0
     import caller_controls

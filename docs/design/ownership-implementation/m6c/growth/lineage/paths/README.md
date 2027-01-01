@@ -8,6 +8,13 @@ typed SSA retention, construction-limited history and authoritative
 sealing. The location of the mutable SSA bindings and the rules for
 reusing a retained operand at another position are under review.
 
+**Recommendation for review.** Keep closure authoritative on the graph.
+Let a function opt into a private, uniquely owned SSA component. Keep
+application snapshots independently cloneable. [Why](#decision-for-review)
+· [Worker example](examples/fork.rs) · [Ordinary reuse](examples/saved.rs)
+· [Sizes](#placement) · [Loop and cost](#reuse-cost)
+· [Finite comparison](#independent-finite-check) · [Reproduce](#reproduction).
+
 ## Questions
 
 * Can two independent jobs assign the same variable in different blocks,
@@ -272,3 +279,131 @@ version. No graph revision could infer that policy from two legal
 assignments. This is separate from rejecting a stale copy of internal
 SSA bookkeeping, using a retired exact object, or reopening a completed
 block. A queue entry can be cloned without conferring any writer rights.
+
+## Can the library remember the proof?
+
+Yes for this grammar. [Run the alternative](memo.py) with
+`python3 memo.py` from the revision adding the script. It builds a
+fresh disposable copy with [one successful relation](memo.rs) stored
+privately in the active SSA component. The carried caller uses ordinary
+`resolve_ssa` at each visit. The driver asserts that it never calls
+`admit` or `reuse` itself. The public AtBlock in the preceding experiment
+is a comparison point, with no proposed requirement to name it.
+
+The last accepted source key and destination suffice for a repeated
+pair. Admit the actual owner before interpreting the local identity.
+On a hit, follow the **current** SSA representative. A target change
+requires its own proof. A failed request never becomes a stored
+negative answer. The next accepted pair can evict the previous pair.
+The component owns the cache across visits. Releasing history releases
+its proofs. Arbitrary editing cannot retain them under this contract.
+
+On the same eight uses the private alternative took one walk, four
+visited blocks, five incoming occurrences and seven hits. It still
+looked up the representative eight times. The attached state grew from
+304 to 336 bytes on this build. The bare owner stayed at 48. Execution
+and the finite check agreed with the uncached version. The cache
+stores no duplicate predecessor lists. Its size bounds memory, not
+the number of misses for an alternating working set.
+
+The [ordinary saved example](examples/saved.rs) exercises the critical
+difference between an operand and a proof. A successful cross-block
+admission precedes simplification. After the PHI disappears the same
+destination still has the relation, but its operand must now be the
+argument. The first branch computes (n + 1) + n. Another block cannot
+use that branch's n + 1 and can use the independently resolved original
+n. This checks both dimensions of the cache key.
+
+The experiment still includes diagnostic owner and liveness checks,
+an original ID for assertions and the existing typed conversion in the
+probe. The cold walk allocates temporary work space. A production path
+can reuse private scratch storage and immutable type evidence. Do not
+infer a zero-allocation implementation or dispense with original checks
+until all alternate writers obey the ownership contract. Clippy flags
+the size of the owner-preserving error in the layout control. The local
+expectation keeps that value inline specifically to measure the
+unboxed representation. No public error ABI is proposed.
+
+## Decision for review
+
+Use the approved three identities. No fourth public identity is required
+for the experiments. Keep the public model small.
+
+```text
+application   cloned facts + variable IDs + optional retained operands
+                       ↓  explicit assignments on a path
+owner         graph, block identity, edge occurrences and closure
+              └── automatic SSA only when selected
+                  current bindings per (block, variable), incomplete PHIs,
+                  forwarding and optional private availability evidence
+```
+
+1. **Keep one publication authority.** A logical part of the graph
+   owner need not be a field of every function. Use an exclusively
+   attached component for the active construction lifetime. Move the
+   owner and component together. The public session holds no borrowed
+   writer, and scheduling it on a worker adds no global Send or Sync
+   requirement to applications that stay local. Keep a direct ordinary
+   builder for consumers that know their merge signatures.
+2. **Make the application independent.** A saved operand captures
+   one term. A variable names the declaration read at a chosen point.
+   A queued path is an application decision. Revisiting an earlier
+   application snapshot can lead to explicit assignments in another
+   block. To keep two alternative writes alive, use distinct paths and
+   merge them. Two writes to the very same point are sequential. No
+   implicit graph rollback, metadata copy or branch creation occurs.
+3. **Prove the use where it happens.** Grant ordinary local arithmetic
+   directly on admitted operands. A persistent capture can be resolved
+   at another position when the owner establishes a stable route. A
+   value available only on one arm belongs on that incoming edge. If
+   the owner lacks the proof, allow an explicit merge or a subsequent
+   retry when the evidence improves. Never silently create a repair PHI
+   for an arbitrary invalid direct use. Explicit variable reads select
+   the automatic SSA construction mechanism.
+4. **Preserve the proof separately from the operand.** Within a visit,
+   reuse the local. Across visits, keep positive evidence privately
+   where useful. A one-entry cache demonstrates feasibility with no
+   per-value public protocol. It does not establish a universal cache
+   policy. Keep the simplest private representation that retains the
+   desired relations. Reserve mandatory dynamic work for facts that
+   are actually missing. Keep D8 verification independent.
+5. **Complete construction.** Keep closure effective for the lifetime
+   of the construction promise. Resolve any desired historical terms
+   to surviving exact IDs at [settlement](../README.md#releasing-ssa-history).
+   Release automatic state, including caches. Losing an application
+   snapshot must never release edge restrictions.
+
+**Limits and next evidence.** The current harness is a single-function,
+append-at-end i32 grammar. No claim covers arbitrary edits, reentrant
+callbacks, non-ordinary edge definitions, slot recycling, all producers
+of new edges, exceptional successors or static elimination of all
+admission. Worker transfer is exclusive and sequential. Future work
+should first close the ordinary wrong-source gap at registration and
+ensure every writer honors the graph closure decision. Then test
+multiple active functions under a module owner, including failure
+during attach, replacement and release. A boxed optional state could
+be appropriate inside a heterogeneous queue. The measurements do not
+justify making that cost mandatory. Existing production issues and
+M7 remain outside this investigation.
+
+## Reproduction
+
+Run in this directory on the revision adding memo.py. Use Rust and
+rust-analyzer 1.96.0 and set LLVM_AS, LLVM_OPT, LLVM_USELISTORDER and
+LLVM_LLI to LLVM 22.1.4 tools. Use a writable executable temporary
+directory with room for a clean build. Keep Python assertions enabled.
+
+```sh
+python3 navigation.py
+python3 original.py
+CHECK_EDITOR=1 python3 study.py
+python3 memo.py
+```
+
+The first probe navigates the original workspace. The second runs
+the ordinary caller against the unmodified crate. The last two build
+private research copies and remove them on exit. The accepted
+instruction semantics, simplifier and operand registrar come from the
+existing engine. The provisional admission and storage queries, wrapper
+and counters are experimental. Rustfmt and Clippy apply to the consumer
+files, independently of the source instrumentation. See the [D11 record](UPSTREAM.md).
