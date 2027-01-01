@@ -49,3 +49,12 @@ directory. The matching local sources were consulted.
   with no upstream ABI claim. measure.py follows the private copy pattern
   in [forward.py](../growth/lineage/forward.py) and adds only trace points
   to temporary sources. Its event counts describe this checkout, not LLVM.
+
+* window.rs, window_client.rs and window_check.py are a disposable
+  position-retention probe. Compare the checked position_at_end_dyn
+  and position_at_end_trusting_same_module seam, SsaCursor::position,
+  tests/position_door_drift.rs and the same LLVM call and use rules.
+  No C++ test specifies the generative Rust interface. The probe must
+  match the unchanged alternating binary's emitted IR and the independent
+  arithmetic oracle. The negative Rust examples concern disjointness,
+  escape, exclusive access, irreversible transitions and privacy.

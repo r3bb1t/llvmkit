@@ -288,3 +288,63 @@ The extra worker declaration accounts for 52 versus 51 publication
 starts. This is a deliberately eager stress control. An application can
 request independent operands only when needed. Holding a root saves
 adapter work but leaves production's validation underneath intact.
+
+### Can the alternating path avoid those repeated position checks?
+
+Yes in a restricted plain fragment. Run `python3 window_check.py`.
+Only a [disposable copy](window_check.py) gets the [additional private
+implementation](window.rs) and [external client](window_client.rs).
+The repository production tree is unchanged.
+
+```rust
+pair(&mut key, (a, first), (b, second), |p, mut x, mut y| {
+    let mut u = x.argument();
+    let mut v = y.argument();
+    for _ in 0..32 {
+        u = x.add(p, u, 1)?;
+        v = y.add(p, v, 2)?;
+    }
+    let answer = x.call(p, &y, u)?;
+    x.ret(p, answer)?;
+    y.ret(p, v)
+})?;
+```
+
+The pair constructor checks distinct functions, resolves each typed
+function, checks each live insertion position and compares its actual
+parent. It keeps two private labels under one exclusive layout loan.
+Each point has a fresh invariant origin. The only mutations available
+through this window append arithmetic or a call at a fixed point, or
+consume a point with ret. The callback has no access to the layout
+token. The peer reference in call is just this lab's source for the
+typed callee ID. Real calls use an independent declaration.
+
+The narrow trusted seam is Point::open. It projects the already checked
+label back into a short positioned builder using the existing internal
+positioning primitive. It holds a real mutable borrow of the publisher.
+There is no fabricated second layout token, stored raw builder, lifetime
+cast, unsafe block or reentrancy flag. Privacy plus the closed operation
+set justifies reusing the checked label. Rust alone cannot prove that
+every future internal method preserves the premise. Re-audit this seam
+before widening the operation set.
+
+| Same alternating IR | Checked dynamic positions | Publication starts | Direct calls |
+|---|---:|---:|---:|
+| External SSA adapter | 69 | 67 | 1 |
+| Private plain pair | 2 | 67 | 1 |
+
+The emitted bytes match the unchanged alternating control. Both execution
+modes returned 97, 98, 107, 134. A duplicate function, wrong parent and
+reopening terminated blocks were refused. Forgetting the two positions
+added nothing to the initial prefix. Rust rejected the opposite input,
+escaping word, reuse after return (E0382), borrowing the original token
+(E0502) and extracting a private label (E0616).
+
+Only the **position** admission result transfers. The code still rebuilds
+a short builder and goes through the backend's typed operand and callee
+paths. It uses the default folder, fixed i32 entry points and no automatic
+SSA rewriting. It does not show that arbitrary live SSA captures, custom
+callbacks, other layout writers or damaged publication state can safely
+skip checks. Changing that contract requires a new proof. A sealed
+position capability must never be treated as evidence of general
+availability or coherence.
