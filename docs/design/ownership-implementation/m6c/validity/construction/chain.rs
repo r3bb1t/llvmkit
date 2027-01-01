@@ -17,6 +17,16 @@ mod ir {
     #[derive(Clone, Copy)]
     pub struct Value<'id, T>(Expr, PhantomData<fn(&'id (), T) -> (&'id (), T)>);
     pub type Int<'id> = Value<'id, i64>;
+    #[cfg(client)]
+    impl Int<'_> {
+        pub fn as_constant_int(self) -> Option<i64> {
+            if let Expr::Int(n) = self.0 {
+                Some(n)
+            } else {
+                None
+            }
+        }
+    }
     type Adds = Vec<(Expr, Expr)>;
     enum Edge {
         Br,
@@ -276,7 +286,11 @@ fn weak<'a>(
     generativity::make_guard!(id);
     f(s.entry(id))
 }
+#[cfg(client)]
+mod client;
 fn main() {
+    #[cfg(client)]
+    client::exercise();
     // Fixture only. Overflow occurs before an allocation request to the host.
     assert!(std::panic::catch_unwind(|| Vec::<u32>::new().reserve(usize::MAX)).is_err());
     assert!(Vec::<u32>::new().try_reserve(usize::MAX).is_err());

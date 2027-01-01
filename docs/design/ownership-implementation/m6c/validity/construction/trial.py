@@ -36,6 +36,13 @@ def check(source, flags, controls, reader=True):
         result = sp.run([exe], check=True, text=True, stdout=sp.PIPE, stderr=sp.PIPE if source in ("borrow.rs","publication.rs","chain.rs") else None).stdout
         if reader:
             assert result.startswith("; case ")
+            if name == "client":
+                ir = dict(chunk.split("\n", 1) for chunk in result.split("; case ")[1:])
+                assert ir["plain"] == ir["scoped"]
+                assert ir["plain"].splitlines() == [
+                    "define i64 @chain(i64 %x, i64 %y, i1 %c) {", "b0:",
+                    "  %a0_0 = add i64 %x, %y", "  br label %b1", "b1:",
+                    "  %a1_0 = add i64 %a0_0, 42", "  ret i64 %a1_0", "}"]
             if name == "chain":
                 texts = dict(chunk.split("\n", 1) for chunk in result.split("; case ")[1:])
                 assert len(texts) == 8
@@ -85,6 +92,9 @@ if __name__ == '__main__':
         check("chain.rs", guard(), dict(too_early="E0599", again="E0382",
                                        foreign_tail="E0716", wrong_result="E0308",
                                        wrong_callback="E0308", inside="E0308"))
+    elif name == "client":
+        check("chain.rs", [*guard(), "--cfg", "client"],
+              dict(mixed_state="E0716", stale_entry="E0382"))
     elif name == "sealed":
         check("sealed.rs", link("llvmkit-asmparser","llvmkit-ir"),
               dict(raw="E0596", mixed="E0521", owner="E0521", escape="E0521", fabricate="E0308", field="E0609"), reader=False)

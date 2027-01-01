@@ -101,3 +101,9 @@ passed an empty-frontier test and failed the independent reconstruction.
 write. A callback can substitute an unrelated completed module unless its
 result preserves the fresh identity. Run `python3 trial.py chain` on both
 compilers for the failing design and the stronger alternative.
+
+## Downstream composition
+
+[Application-owned results](client.md) compare a concrete backend and
+a symbolic one with a per-step loan. Run `python3 trial.py client` with
+and without `stable`. The arithmetic trait stays outside LLVMKit.
