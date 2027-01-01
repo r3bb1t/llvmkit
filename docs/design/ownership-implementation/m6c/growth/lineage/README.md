@@ -1,5 +1,10 @@
 # Which SSA definition did I keep?
 
+**Approved after f3dce339.** The three identity roles, private automatic
+PHIs, explicit SSA retention, construction-limited simplification history
+and authoritative sealing are accepted. [Application paths](paths/README.md)
+continues with cross-block use and placement of the exclusive bindings.
+
 Research starting at `d606d50c` on feature-71/m6-in-progress. The
 [previous caller](../README.md) already distinguishes the uses repaired
 by SSA from guesses that have no entry in the graph. The [state fork](../README.md#a-stale-state-can-still-publish-an-edge)

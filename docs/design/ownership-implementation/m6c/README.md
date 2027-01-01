@@ -1,5 +1,7 @@
 # M6C construction and ownership discussion
 
+After f3dce339 · [Application paths and cross-block retention](growth/lineage/paths/README.md).
+
 After d606d50c · [SSA definition identity and sealing](growth/lineage/README.md)
 · [Recommendation for review](growth/lineage/README.md#recommendation).
 

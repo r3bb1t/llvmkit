@@ -12,10 +12,12 @@ See the [combined investigation](growth/README.md) for experiments
 following that decision. Published wording and implementation status
 remain separate.
 
-**New proposal after d606d50c.** The [SSA identity study](growth/lineage/README.md)
-refines D12, D13 and D16. Keep provisional LLVM objects private to
-automatic SSA. Permit optional typed retention of a particular operand
-across visits. Approval of the public interface remains open.
+**Approved after f3dce339.** The [SSA identity study](growth/lineage/README.md)
+refines D12, D13 and D16. Keep three identity roles, private provisional
+PHIs, optional explicit SSA retention, construction-limited history and
+authoritative sealing. Placement of the writable bindings and cross-block
+admission remain [under study](growth/lineage/paths/README.md). Public
+spellings and implementation remain open.
 
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
 · [Consumer API](#future-consumer-experience)
