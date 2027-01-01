@@ -1,0 +1,5 @@
+[
+  ["supply address as integer", "x: a.as_dyn(),", "x: p.as_dyn(),", "E0308", "IntValue"],
+  ["extract private relation", "let mut counts = Count::default();", "let _ = packet.rows; let mut counts = Count::default();", "E0609", "rows"],
+  ["replace relation field", "self.0.push(i);\n        assert_eq!(pair.formal()", "let _ = pair.incoming.0; self.0.push(i);\n        assert_eq!(pair.formal()", "E0616", "private"]
+]

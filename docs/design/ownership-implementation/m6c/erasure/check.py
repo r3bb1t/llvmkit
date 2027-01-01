@@ -29,7 +29,7 @@ for row in map(json.loads, report.stdout.splitlines()):
         if row["executable"]:
             programs[name] = row["executable"]
 report.check_returncode()
-assert {"graph", "baseline"} <= programs.keys()
+assert {"graph", "baseline", "arguments", "frontend"} <= programs.keys()
 for name, program in sorted(programs.items()):
     text = sp.check_output([program], text=True)
     if name == "graph":
@@ -51,6 +51,8 @@ def controls(tmp):
     flags = ["-Ldependency=" + str(p) for p in {Path(lib).parent for lib in libs.values()}]
     for name in ("precision", "llvmkit_ir", "roots", "refine"):
         flags.extend(["--extern", name + "=" + libs[name]])
+    import internal
+    internal.inspect(Path(tmp), rust, flags)
     for spec in sorted(Path("controls").glob("*.json")):
         source = Path("examples", spec.stem + ".rs").read_text()
         for title, old, new, code, part in json.loads(spec.read_text()):

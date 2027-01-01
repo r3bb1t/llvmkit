@@ -13,7 +13,7 @@ or [drafts](../doctrine-drafts.md). Keep the
 * [Graph caller and compiler evidence](graph.md) replace the [classified DCE example](../../../classified-instruction-operands.md)
   and the [block argument example](../../../../type-safety-vs-llvm.md).
   Check order, multiplicity, direct global references, reverse users and PHI roles.
-* Try to break a narrow internal issuer at its own privacy level. Compare
+* [Runtime arguments and the internal counterexample](internal.md) try to break a narrow internal issuer at its own privacy level. Compare
   representation and optimized code. Preserve structural registration.
 * [Compiled source frontend and editor findings](state.md) exercise owned heterogeneous state across visits, including exact dynamic
   evidence and a source-language consumer. Identify necessary heterogeneity.
