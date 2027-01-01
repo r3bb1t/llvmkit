@@ -5,6 +5,10 @@ use std::num::NonZeroU32;
 mod closed {
     pub trait Rule {}
     pub trait Marker {}
+    pub trait Field {
+        type Item: super::Data;
+        fn shape(&self) -> Self::Item;
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -184,7 +188,29 @@ impl<'g, S: Data, const A: u32> Address<'g, S, A> {
 
 pub(super) struct Load<'g, S, const A: u32>(Address<'g, S, A>);
 pub(super) struct Store<'g, S, const A: u32>(Local<'g, S>, Address<'g, S, A>);
-pub(super) struct Extract<'g>(Local<'g, Record>);
+pub struct Field<const INDEX: u32>;
+pub trait Selector: closed::Field {
+    const INDEX: u32;
+}
+impl<const N: u32> Selector for Field<N>
+where
+    Self: closed::Field,
+{
+    const INDEX: u32 = N;
+}
+impl closed::Field for Field<0> {
+    type Item = Bits<64>;
+    fn shape(&self) -> Self::Item {
+        Bits
+    }
+}
+impl closed::Field for Field<1> {
+    type Item = Bits<8>;
+    fn shape(&self) -> Self::Item {
+        Bits
+    }
+}
+pub(super) struct Extract<'g, F>(Local<'g, Record>, F);
 
 impl<'g, S: Arithmetic> Pair<'g, S> {
     fn operands(self) -> [Operand<'g>; 2] {
@@ -226,7 +252,7 @@ rule!(['g,S: Arithmetic] Equal<'g,S> -> S::Mask, op, op.0.0.shape().mask(), op.0
 rule!(['g,I: Integer,D: Integer] Truncate<'g,I,D> -> D, op, op.to, [op.input.operand()]);
 rule!(['g,S: Data,const A:u32] Load<'g,S,A> -> S, op, op.0.view, [op.0.pointer.operand()]);
 rule!(['g,S: Data,const A:u32] Store<'g,S,A> -> Void, _op, Void, store_args(_op.0,_op.1));
-rule!(['g] Extract<'g> -> Bits<8>, _op, Bits, [_op.0.operand()], 1);
+rule!(['g,F: Selector] Extract<'g,F> -> F::Item, op, op.1.shape(), [op.0.operand()], F::INDEX);
 
 impl<'g, S: Arithmetic> Pair<'g, S> {
     pub fn admit(x: Local<'g, S>, y: Local<'g, S>) -> Result<Self, Error> {
@@ -300,7 +326,23 @@ impl<'g> Writer<'_, 'g> {
         self.insert(Store(x, addr))
     }
 
-    pub fn byte_outcome(&mut self, record: Local<'g, Record>) -> Inserted<'g, Extract<'g>> {
-        self.insert(Extract(record))
+    pub fn extract<F: Selector>(
+        &mut self,
+        record: Local<'g, Record>,
+        field: F,
+    ) -> Inserted<'g, Extract<'g, F>> {
+        self.insert(Extract(record, field))
+    }
+
+    // A bounded trial for reusing the load's exact dynamic view at the store.
+    pub fn double_at<S: Arithmetic, const A: u32>(
+        &mut self,
+        addr: Address<'g, S, A>,
+    ) -> Pair<'g, S> {
+        let old = self.load_outcome(addr).value();
+        let mut matched = Pair(old, old);
+        matched.advance(self);
+        self.insert(Store(matched.current(), addr));
+        matched
     }
 }

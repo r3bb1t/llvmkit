@@ -6,11 +6,22 @@ import sys
 import tempfile
 
 tc = "+" + (sys.argv[1] if len(sys.argv) > 1 else "1.96.0")
+messages = sp.check_output(["cargo", tc, "build", "--locked", "--example", "issuance",
+                            "--message-format=json"], text=True)
+guard, = (file for row in map(json.loads, messages.splitlines())
+          if row["reason"] == "compiler-artifact" and row["target"]["name"] == "generativity"
+          for file in row["filenames"] if file.endswith(".rlib"))
+compiler = ["rustc", tc, "--edition=2024", "--extern", "generativity=" + guard]
 source = Path("examples/issuance")
 files = {p.stem: p.read_text() for p in source.glob("*.rs")}
 
 # File, unique expression, substitute, expected error. Preserve one clean control.
 reject = [
+    ("discovery", "let first = a.int_add(x, x);", "let first = a.int_add(y, x);", "E0716"),
+    ("discovery", "b.extract(record, Field::<1>)", "b.extract(record, Field::<2>)", "E0277"),
+    ("op", "self.insert(Extract(record, field))", "self.insert(Extract(record, Field::<0>))", "E0308"),
+    ("op", "op.1.shape(), [op.0.operand()]", "op.0.shape(), [op.0.operand()]", "E0308"),
+    ("op", "self.insert(Store(matched.current(), addr))", "self.insert(Store(addr.pointer, addr))", "E0308"),
     ("fold", "let reused = w.with_rule(pair, |q| q.left());",
      "let reused = w.with_rule(pair, |q| { let _ = invoke(pair, |_| q.left()); Answer(None, PhantomData) });", "lifetime"),
     ("fold", "ByteAction::Left => Path::Reused(x)", "ByteAction::Left => Path::Inserted(x)", "E0308"),
@@ -23,7 +34,7 @@ reject = [
     ("op", "Ok(self.insert(Truncate { input, to }).value())", "Ok(input)", "E0308"),
     ("op", "op.0.0.shape().mask()", "op.0.0.shape()", "E0308"),
     ("op", "op.0.view,", "op.0.pointer.shape(),", "E0308"),
-    ("op", "self.insert(Extract(record))", "self.insert(Parameter(Bits::<64>))", "E0308"),
+    ("op", "self.insert(Extract(record, field))", "self.insert(Parameter(Bits::<64>))", "E0308"),
     ("op", "self.insert(Add(Pair(x, y)))", "x", "E0308"),
     ("op", "self.insert(Store(x, addr))", "self.insert(Store(addr.pointer, addr))", "E0308"),
     ("op", "self.insert(Load(addr))", "self.insert(Load(addr), Bits::<8>)", "E0061"),
@@ -50,13 +61,16 @@ reject = [
 
 # Valid Rust that must fail the behavioural assertions. Same access as the real primitive.
 accept = [
+    ("discovery", "first.instruction(),", "second.instruction(),", "exact producer"),
+    ("arena", "Ok(Local(id, PhantomData))",
+     "Ok(Local(Id(Key { index: 0, ..id.0 }, id.1, PhantomData), PhantomData))", "assertion"),
     ("fold", "ByteAction::Left => Path::Reused(x)", "ByteAction::Left => Path::Reused(y)", "selected old instruction result"),
     ("fold", "a.wrapping_add(b)", "a.wrapping_sub(b)", "wrapping fold"),
     ("fold", "Ok(Outcome(Path::Reused(x)))", "Ok(Outcome(Path::Reused(pair.current())))", "assertion"),
     ("main", "b.int_add(x, x).value()", "{ let _ = b.int_add(x, x); x }", "wrong same-type result"),
     ("op", "[value.operand(), dest.pointer.operand()]",
      "[dest.pointer.operand(), value.operand()]", "pointer role"),
-    ("op", "[_op.0.operand()], 1", "[_op.0.operand()], 0", "selector"),
+    ("op", "[op.0.operand()], F::INDEX", "[op.0.operand()], 0", "selector"),
     ("arena", "code: op.code().map(|arg| arg.0.index),",
      "code: match op.code().map(|arg| arg.0.index) { Code::Add(xs) => Code::Equal(xs), other => other },", "Equal"),
     ("arena", "index: edit.rows,", "index: edit.rows.saturating_sub(1),", "assertion"),
@@ -66,7 +80,7 @@ accept = [
 
 
 def run(tmp):
-    rust = ["rustc", tc, "--edition=2024", str(tmp/"main.rs"), "-o", str(tmp/"trial")]
+    rust = [*compiler, str(tmp/"main.rs"), "-o", str(tmp/"trial")]
     for name, body in files.items():
         (tmp/f"{name}.rs").write_text(body)
     sp.run([*rust, "-Dwarnings"], check=True)
@@ -84,7 +98,7 @@ def run(tmp):
                 if expected == "lifetime":
                     return "lifetime may not live long enough" in e["message"]
                 return (e.get("code") or {}).get("code") == expected
-            assert p.returncode and any(map(correct, errors)), (before, expected, [e["message"] for e in errors])
+            assert p.returncode and any(map(correct, errors)), (before, expected, [(e.get("code"), e["message"]) for e in errors])
             print("rejected", name, before.strip(), expected, flush=True)
         else:
             sp.run([*rust, "-Awarnings"], check=True)
@@ -107,7 +121,7 @@ def interrupted(tmp):
         replace = ("crate::interrupt();\n" + after if cond is None
                    else after + f"\nif {cond} {{ crate::interrupt(); }}")
         (tmp/"arena.rs").write_text(src.replace(after, replace))
-        sp.run(["rustc", tc, "--edition=2024", "-Adead_code", "-Dunused_imports",
+        sp.run([*compiler, "-Adead_code", "-Dunused_imports",
                 str(tmp/"main.rs"), "-o", str(tmp/"interrupt")], check=True)
         p = sp.run([tmp/"interrupt"], capture_output=True, text=True)
         assert not p.returncode and "deliberate interruption" in p.stderr, p.stderr

@@ -111,6 +111,7 @@ pub struct Writer<'a, 'g> {
 pub enum Error {
     Foreign,
     Absent,
+    Field,
     Exhausted,
     Width,
     Mismatch,
@@ -126,6 +127,13 @@ impl Graph {
             rows: Vec::new(),
             uses: Vec::new(),
         })
+    }
+
+    pub fn bind<'g>(&mut self, _: generativity::Guard<'g>) -> Writer<'_, 'g> {
+        Writer {
+            graph: self,
+            domain: PhantomData,
+        }
     }
 
     pub fn visit<R>(&mut self, call: impl for<'g> FnOnce(&mut Writer<'_, 'g>) -> R) -> R {

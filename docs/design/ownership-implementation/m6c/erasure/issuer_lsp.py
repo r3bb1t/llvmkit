@@ -49,7 +49,12 @@ def lab():
         ("hover", "let reused = w.with_rule", "reused"),
         ("hover", "let two = w.resolve", "two"),
     ])
-    for name in ("main", "arena", "op", "fold"):
+    editor.inspect("issuance/discovery", [
+        ("hover", "let matched = b.double_at", "matched"),
+        ("hover", "let first = a.int_add", "first"),
+        ("hover", "let next = w.resolve", "next"),
+    ])
+    for name in ("main", "arena", "op", "fold", "discovery"):
         path = HERE / f"examples/issuance/{name}.rs"
         doc = dict(uri=path.as_uri())
         result = editor.call("textDocument/diagnostic", dict(textDocument=doc))

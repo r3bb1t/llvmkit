@@ -240,3 +240,70 @@ rust-analyzer sees Outcome<Bits<8>>, Outcome<Runtime> and the typed
 Store origin at the internal boundary. Keep those internals out of
 consumer signatures. The direct projection is the value, with detailed
 outcome available when a consumer actually needs insertion identity.
+
+## Fifth checkpoint — independently owned and discovered inputs
+
+[Working caller](examples/issuance/discovery.rs) · [Optimized-code probe](issuer_cost.rs)
+· [Driver](issuer_cost.py). Run `python3 issuance.py 1.96.0`,
+`python3 issuer_lsp.py lab` and `python3 issuer_cost.py`. Pass
+`--ir` to the last command for the complete optimized output.
+The lab declares its previously locked generativity 1.2.1 dependency
+directly for the ordinary lexical control. Production dependencies are
+unchanged.
+
+* Two independent ordinary owners bind simultaneously. One lexical
+  identity per binding, never per instruction. Both use the same writer
+  and helper as the scoped visit. Mixing their local bytes failed with
+  E0716. Independently sourced saved IDs of identical Rust type still
+  need admission. Re-entry recovers the original byte without narrowing.
+* At a runtime boundary, select scalar or scalable vector, integer width
+  and minimum count. The five widths 1, 8, 37, 65 and 513 each ran in
+  both forms. A generic helper loads under an explicit view, doubles,
+  stores and compares against the original. The typed relation travels
+  with the operation. The two uses of the address have different roles.
+  The comparison result resolves in another visit, retaining the minimum
+  and an i1 element. Zero width and zero count fail admission.
+  This is a bounded runtime domain. Extending it to additional families
+  needs their own rules. It does not claim arbitrary target support.
+* A field now selects both ordinal and result from a sealed projection.
+  Index 0 and 1 select i64 and i8 respectively. A statically absent
+  selector fails with E0277. A dynamically absent index returns an error
+  before emission. Runtime selection branches into typed arms. The
+  caller only asks for the instruction in the shared arm result.
+  Same-index schema errors still need independent tests. Use the
+  previously approved composable paths for nested projections.
+* Two real additions of the same shape can still exchange instruction
+  identities **before** value projection. The exact-producer test catches
+  that compiling change. The arena can also deliberately replace a
+  resolved index while copying the correct shape. A marker proves neither
+  the selection of an occurrence nor the correctness of the implementation
+  that binds it to storage.
+
+Rust 1.96.0 on x86-64, optimized probes using rustc's own LLVM 22.1.2.
+The independent module verification and execution use LLVM 22.1.4.
+
+| Measured object | Bytes |
+| --- | ---: |
+| Instruction key, static byte ID, local byte, inserted byte add | 16 each |
+| Runtime integer ID, scalable runtime integer vector ID | 24 each |
+| Two admitted runtime integers | 48 |
+| Graph header including both Vec headers and the owner | 56 |
+
+The optimized `project` consists of two i64 loads and return assembly.
+`admit` compares the two i32 widths. The `step` body has no i32 width
+comparison. It still has capacity tests, growth calls and unwind cleanup.
+Inspect the printed bodies on the target compiler. No ABI or runtime
+performance guarantee follows. The operation marker costs no extra bytes
+in this sample. The model copies dynamic shape facts into IDs. This
+costs eight bytes here and leaves a consistency obligation with storage.
+Do not adopt a parallel type cache on that basis. Prefer a single
+authoritative type entry in production, with the dynamic descriptor
+available through the admitted row and optional compact typed evidence
+only where the surviving relationship actually requires it.
+
+Current lab totals are 35 expected compiler rejections, 12 compiling
+mutations detected by tests, and four recovery points. The original
+`check.py 1.96.0` replay ran 17 examples and 53 separate rejection
+controls, including the old limitation on a legal i37 conversion.
+The two open production cases above were reproduced again. The five
+model files had no native errors on the rust-analyzer diagnostic query.

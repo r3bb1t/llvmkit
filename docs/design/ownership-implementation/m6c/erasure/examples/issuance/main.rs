@@ -1,6 +1,7 @@
 //! Isolated D13 construction experiment, not a second production graph.
 #![forbid(unsafe_code)]
 mod arena;
+mod discovery;
 mod fold;
 mod op;
 
@@ -61,7 +62,7 @@ fn main() -> Result<(), Error> {
             let address = Address::interpret(offset, Bits::<8>);
             let load = b.load_outcome(address);
             let old = load.value();
-            let selected = b.byte_outcome(record);
+            let selected = b.extract(record, op::Field::<1>);
             let field = selected.value();
             let next = b.int_add(old, field).value();
             let saved = b.store(next, address);
@@ -121,5 +122,6 @@ fn main() -> Result<(), Error> {
         assert!(matches!(w.resolve(source), Err(Error::Foreign)));
     });
     assert_eq!(foreign.inspect(sum), Err(Error::Foreign));
+    discovery::trial()?;
     Ok(())
 }
