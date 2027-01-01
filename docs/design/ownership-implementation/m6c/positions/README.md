@@ -9,6 +9,18 @@ mutation, M7 and production work are deferred. The exact API stays open.
 The [observation purity rule](../doctrine-drafts.md#observation-purity)
 is required for this study.
 
+## Reproduce the results
+
+From `docs/design/ownership-implementation/m6c/positions` run
+`python3 -B suite.py` for one fresh temporary build of the combined
+programs. Use Rust and rust-analyzer 1.96.0, installed offline Cargo
+dependencies, an executable TMPDIR and the LLVM 22.1.4 tools below.
+Run `python3 -B navigation.py` separately against the real workspace.
+The [suite](suite.py) shares only the disposable build, starts separate
+consumer processes and removes that build afterwards. On revision
+`7e37e81a` the individual study commands below use the same code as
+the suite. No production Rust changed since `f7ede016`.
+
 ## Starting evidence and plan
 
 The [plain window](../functions/window.rs) avoided repeated positioning.
@@ -28,7 +40,7 @@ publication faults with checked re-entry. Neither proved the combination.
 
 ## Where the dependencies are
 
-Run `python3 navigation.py` with the [existing environment](../erasure/rules.md#reproduce-this-series).
+Run `python3 navigation.py` at `2b7bffb6` with the [existing environment](../erasure/rules.md#reproduce-this-series).
 See [provenance](UPSTREAM.md). The rust-analyzer 1.96.0 index reported 10
 references to read_variable_in, two to emit_operandless_phi, two to
 try_remove_trivial_phi, four to resolve and five to require_predecessors.
@@ -59,7 +71,7 @@ warnings make counts navigational evidence only.
 [Real consumer](client.rs) · [private adapter](positions.rs) ·
 [disposable setup](lab.py) · [differential driver](exercise.py)
 
-From this directory run `python3 exercise.py` with Rust 1.96.0,
+From this directory run `python3 exercise.py` at `2cc03eb8` or `7e37e81a` with Rust 1.96.0,
 offline dependencies and LLVM_AS, LLVM_OPT, LLVM_USELISTORDER, LLVM_LLI
 set to llvm-as, opt, verify-uselistorder and lli 22.1.4.
 Use a writable TMPDIR with space for a separate Cargo build. The pinned
@@ -151,7 +163,7 @@ universal panic freedom.
 
 ## Reusing an affected operand
 
-Run `python3 stress.py`. A third policy, Selective, uses two facts about
+Run `python3 stress.py` at `3ef2ecc3` or `7e37e81a`. A third policy, Selective, uses two facts about
 the private forwarding map. Before the first retirement a saved automatic
 read cannot have been redirected. After retirement, a single private
 positive entry stores an exact original slot, the number of links and
@@ -199,7 +211,7 @@ count here guards only a cache hit, never the validity of unrelated uses.
 
 ## Two positions and one publisher
 
-Run `python3 controls.py` and `python3 consumer_lsp.py` individually in the
+Run `python3 controls.py` and `python3 consumer_lsp.py` at `7e37e81a` individually in the
 same environment. The [external application](client.rs) binds a pair once
 or receives it in a scoped call. Both run the same ordinary helper and use
 direct methods. The following additional sequence compiled against the
@@ -258,7 +270,7 @@ of unfinished functions.
 
 ## Why compare all three outputs
 
-Run [python3 mutants.py](mutants.py) under the same conditions. The
+Run [python3 mutants.py](mutants.py) at `7e37e81a` under the same conditions. The
 first control deliberately assigns an unused variable between two
 looks. The before/after status changes from Missing to Exact and the
 private snapshot changes. The final IR is byte-identical in both
@@ -287,7 +299,7 @@ relationship, resulting uses and results independently.
 
 ## When the replacement can itself retire
 
-Run [python3 chain.py](chain.py). Add two uses of a captured definition S
+Run [python3 chain.py](chain.py) at `7e37e81a`. Add two uses of a captured definition S
 to the base computation, one after each seal. One predecessor block
 already has a provisional definition M for x. At middle, demand a second
 variable before overwriting it. Its old definition will always simplify
@@ -339,7 +351,8 @@ not justify installing this cache by default.
 
 ## A cache hit cannot outrank interruption
 
-The final chain driver warms S → M before interrupting M's replacement.
+Run `python3 chain.py`, `python3 mutants.py` and `python3 exercise.py` at
+`7e37e81a`. The final chain driver warms S → M before interrupting M's replacement.
 The hook in [lab.py](lab.py) requires a previous retirement, so the
 first simplification can succeed. Stop **after** replacement and erasure
 and **before** the next forwarding entry. At that instant the number of
@@ -359,7 +372,7 @@ continuation or detect every private cache change.
 
 ## An open end and a declared parameter schema can diverge
 
-Run [python3 prefix.py](prefix.py). [The external consumer](prefix.rs)
+Run [python3 prefix.py](prefix.py) at `1be5a46a`. [The external consumer](prefix.rs)
 uses the current low-level manual PHI path in the disposable workspace.
 It declares one i32 parameter, passes argc on an edge, emits an add and
 successfully resolves the typed block ID. It creates a separate head

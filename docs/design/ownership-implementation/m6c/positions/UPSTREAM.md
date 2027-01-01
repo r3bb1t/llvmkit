@@ -72,3 +72,7 @@ Use the sources at f7ede016 and llvmorg-22.1.4.
   head insertion. No pass or erasure is required. The LLVM LangRef PHI
   prefix and add semantics above give 2 × argc + 1. Schema retirement
   is a Rust-specific expectation.
+
+* [suite.py](suite.py) runs the existing checks above in one temporary
+  build. The individual programs and their sources at `7e37e81a` are
+  unchanged. The production LSP trace runs separately.
