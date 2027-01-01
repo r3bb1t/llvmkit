@@ -6,6 +6,9 @@ The [drafts](doctrine-drafts.md), decision records and experiments preserve the
 reasoning behind this document. The review starts at `358ef656` and incorporates
 the D13 approval recorded at `eeb43625`. Production changes and M7 remain paused.
 
+[Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
+· [Consumer API](#future-consumer-experience)
+
 **The design in one example.** A caller asks for an integer sum. The builder
 returns the exact integer result. A constant, an earlier definition or a new
 instruction can supply it. Only insertion creates a new instruction identity.
@@ -477,3 +480,308 @@ Malformed syntax and unsupported input may fail parsing. An unverified
 reader may report unresolved or malformed relationships. No unchecked
 cast into a verified-only view follows. Full pass, parser and persistent
 SSA designs remain separate work.
+
+## Future consumer experience
+
+[Ordinary](#ordinary-construction) · [Scoped](#scoped-construction-and-declarations)
+· [Sessions](#movable-session) · [Mathematics](#static-and-dynamic-mathematics)
+· [Memory](#typed-memory) · [Observations](#classified-observations)
+· [Folders](#custom-folders)
+
+**Proposed Rust sketches.** These examples share one vocabulary. They
+are not a compiled public API. The links under each example lead to
+the actual, narrower experiments. They use earlier names and sometimes
+different representations. No spelling below requires preserving a
+pre-0.1 API.
+
+* `ModuleBuilder` is the movable owner of a potentially incomplete graph.
+  `Bound` denotes a temporary, exclusive construction view. The optional
+  lexical macro and the callback create equivalent views.
+* `Int<P, W>` denotes an integer usable at point P with width evidence W.
+  `IntId<W>` retains identity without the point loan. The examples use
+  the dynamic owner family. A statically branded owner also retains its
+  invariant brand on persistent IDs. Rust integer spellings here specify
+  LLVM widths. Signedness is chosen by the operation.
+* `BuildError` abbreviates the relevant real errors. A direct return
+  illustrates the target after the [effect gate](#effect-and-error-contract)
+  is established. In these single-block examples function admission
+  includes the initial block. `entry()` only transfers its authority.
+  An API creating a new block at that call must account for its effects.
+
+### Ordinary construction
+
+```rust
+type Binary = fn(i64, i64) -> i64;
+
+fn twice<P>(mut out: Emitter<'_, P>, v: Int<P, i64>) -> Int<P, i64> {
+    out.int_add(v, v)
+}
+
+fn build<R>(m: &mut Bound<'_, R>, name: &str) -> Result<(), BuildError> {
+    let mut entry = m.add_function::<Binary>(name)?.entry();
+    let (x, y) = entry.params();
+    let a = entry.int_add(x, y);
+    let b = twice(entry.emitter(), a);
+    let c = entry.int_add(a, b);
+    entry.ret(c);
+    Ok(())
+}
+
+let mut owner = ModuleBuilder::new("examples")?;
+{
+    bind_module!(m = &mut owner);
+    for name in ["first", "second"] {
+        build(&mut m, name)?;
+    }
+}
+```
+
+The helper cannot reposition or terminate the block. The input remains
+usable after the reborrow. A second emission through `entry` after
+`ret` is a move error. The caller retains the builder after the loop.
+Returning `Ok(())` is a helper result, never a proof of module completion.
+[Lexical caller](emission/refine/roots/examples/lexical.rs) ·
+[Emitter helpers](emission/refine/helpers.md).
+
+### Scoped construction and declarations
+
+```rust
+let mut owner = ModuleBuilder::new("driver")?;
+owner.scope(|mut m| {
+    build(&mut m, "first")?;
+    let later = m.declare::<Binary>("later")?;
+    let mut caller = m.add_function::<Binary>("caller")?.entry();
+    let (x, y) = caller.params();
+    let answer = caller.call(&later, (x, y))?;
+    caller.ret(answer);
+
+    m.define(&later)?.with_entry(|mut entry| {
+        let (a, b) = entry.params();
+        let sum = entry.int_add(a, b);
+        let result = twice(entry.emitter(), sum);
+        entry.ret(result)
+    });
+    Ok::<_, BuildError>(())
+})?;
+```
+
+The first call reuses the ordinary helper. The declaration supplies the
+signature exactly once. The stored callee requires admission at use.
+A bound callee can eliminate an already settled error. The owning callback
+can consume its block. An ordinary borrowed visit cannot. Completion must
+refer to the correct body even if another body of the same signature is
+available inside the callback. [Module scope](emission/refine/roots/examples/outer.rs)
+· [Signature trial](emission/refine/signatures.md) ·
+[Direct call requirements](decisions.md#direct-typed-calls).
+
+### Movable session
+
+```rust
+struct Session {
+    body: OwnedFunction<Binary>,
+    total: Option<IntId<i64>>,
+}
+
+impl Session {
+    fn step(&mut self, rounds: usize) -> Result<(), BuildError> {
+        let saved = self.total.as_ref();
+        let next = self.body.visit(|block| {
+            let (initial, delta) = block.params();
+            let mut x = match saved {
+                Some(id) => block.admit(id)?,
+                None => initial,
+            };
+            for _ in 0..rounds {
+                x = block.int_add(x, delta);
+            }
+            Ok::<_, BuildError>(block.id(x))
+        })?;
+        self.total = Some(next);
+        Ok(())
+    }
+}
+```
+
+Here `OwnedFunction` denotes a possible owning form of the same builder
+with its storage, not a second graph. Another application can hold the
+module, typed function and block IDs and reopen a particular body instead.
+A factory may return the session. A `Vec<Session>` can be reordered
+between calls. A later owning visit can return the saved result after
+admission. On a failed owning callback the original owner must remain
+available with its actual prefix, including any successful termination.
+
+The example updates application state after a successful visit. This is
+**not** an implicit transaction across the graph and application. A later
+error after several accepted operations must not cause blind replay.
+[Movable queue](emission/refine/roots/examples/movable.rs) ·
+[Before and after termination errors](emission/refine/roots/examples/reopen.rs)
+· [Ordinary typed local keys](erasure/examples/frontend.rs).
+
+### Static and dynamic mathematics
+
+```rust
+fn recurrence<P, W: ExactInteger>(
+    out: &mut impl IntegerOps<P>,
+    mut x: Int<P, W>,
+    y: Int<P, W>,
+    rounds: usize,
+) -> Int<P, W> {
+    for _ in 0..rounds {
+        let sum = out.int_add(x, y);
+        x = out.int_mul(sum, y);
+    }
+    x
+}
+
+let (x, y) = entry.params();              // both i64
+let seed = recurrence(&mut entry, x, y, n);
+let left = entry.zext_to(seed, left_bits)?;
+let right = entry.zext_to(y, right_bits)?;
+let result = {
+    let (mut exact, a, b) = entry.match_width(left, right)?;
+    let wide = recurrence(&mut exact, a, b, n);
+    exact.trunc::<i64>(wide)
+};
+entry.ret(result);
+```
+
+The two runtime widths are independently supplied. `match_width` checks
+the missing equality once. A broad runtime integer cannot implement
+`ExactInteger`. The two strict extensions from i64 also establish that
+truncating back to i64 decreases the width. The direct final cast requires
+**that extra fact** to survive the binding. For arbitrary imported integers
+without it, admit the strict inequality at the cast. With a single already
+bound destination, preserve equality directly. On mismatch the earlier
+extensions have already been accepted. No loop body is emitted.
+
+For cross-visit equality, retain the two exact definitions as a single
+opaque pair. Reopen them under a fresh point. Independently replacing
+either member invalidates that proof. A four-lane i37 comparison can
+produce a mask for a four-lane i11 select because it preserves lane
+evidence. The data operands themselves cannot be combined across widths.
+[Width trial](emission/refine/examples/width.rs) · [Retained i137 pair](emission/refine/roots/relation.md)
+· [Vector counterexamples](erasure/catalog/relationships.md).
+
+### Typed memory
+
+```rust
+#[derive(IrStruct)]
+struct Header { tag: i32, offset: i64 }
+#[derive(IrStruct)]
+struct Record { header: Header, counters: [i64; 4] }
+
+fn bump<P>(mut out: Emitter<'_, P>, at: Address<P, i64>) -> Int<P, i64> {
+    let old = out.load(at);
+    let next = out.int_add(old, 4i64);
+    out.store(next, at);
+    next
+}
+
+let (seed, index) = entry.params();
+let path = RecordFields::HEADER.then(HeaderFields::OFFSET);
+let records = entry.alloca::<[Record; 4]>()?;
+let i = entry.int_and(index, 3i64);
+let record = entry.array_gep(records, i);
+let offset = entry.field_gep(record, &path);
+entry.store(seed, offset);
+let next = bump(entry.emitter(), offset);
+let counters = entry.field_gep(record, RecordFields::COUNTERS);
+let slot = entry.array_gep(counters, i);
+entry.store(next, slot);
+let result = entry.load(slot);
+entry.ret(result);
+```
+
+The caller bounds the index explicitly. The field path determines the
+access type. Preserve address space and justified alignment independently.
+A plain pointer requires an explicit interpretation such as
+`entry.load_as::<i8>(ptr)`. A plain store takes its type from the value.
+For new ordinary non-atomic accesses, use the strongest established
+alignment and explicit `align 1` when nothing stronger is justified.
+Do not infer `inbounds`, dereferenceability, initialization or aliasing
+from a typed path. Atomic operations additionally need their own alignment,
+ordering and value domains. Arrays of records still require separating
+array layout from vector-element eligibility in production.
+[Records caller](emission/refine/examples/records.rs) · [Schema limits](emission/refine/records.md)
+· [Memory defaults](decisions.md#alignment-for-ordinary-memory).
+
+### Classified observations
+
+```rust
+while let Some(id) = pending.pop() {
+    let inst = id.observe(&read)?;
+    for occurrence in inst.classify().operand_occurrences()? {
+        *frequency.entry(occurrence.resolved_key()).or_default() += 1;
+        if let Some(def) = occurrence.definition() {
+            if seen.insert(def) {
+                pending.push(def);
+            }
+        }
+    }
+}
+```
+
+Seed `pending` and `seen` with the same instruction IDs. This is a
+backward data slice. Count every occurrence even when the worklist visits
+a definition once. Ask for the immediate key when distinguishing a
+global-reference wrapper from its resolved target. A PHI observation
+also exposes its incoming index and predecessor. Use a typed classified
+projection for arithmetic. The generic occurrence supplies no universal
+operand. Release the read before requesting incompatible editing authority.
+[Working graph consumer](erasure/examples/graph.rs) ·
+[Classified boundary](../../classified-instruction-operands.md).
+
+### Custom folders
+
+A caller selecting the default constant folder or `NoFolder` needs no
+extra syntax on individual instructions. Selecting a custom folder changes
+who may choose a replacement. **Both paths require the same owner, exact
+result, liveness and availability at the actual use.**
+
+```rust
+impl CustomFolder for MyFolder {
+    fn fold_trunc<'q, D: ExactInteger>(
+        &self,
+        request: Trunc<'q, D>,
+    ) -> Fold<'q, D> {
+        if let Some(rule) = request.recognized().cancel_zext() {
+            return Fold::Recognized(rule);
+        }
+
+        // My rule must justify the full LLVM refinement.
+        if let Some(value) = self.prove_low_bits(&request) {
+            return Fold::Custom(request.custom_substitution(value));
+        }
+        Fold::Decline
+    }
+}
+```
+
+**Proposed API distinction.** `Recognized` contains a library-created
+answer for this request. No public constructor accepts an arbitrary
+candidate as recognized. `Custom` takes a different private payload
+created by explicitly assuming semantic responsibility. A third party
+cannot construct either payload from a raw ID. `Decline` requests normal
+emission. A rule-selection-only policy can be offered a restricted
+request if delegated code must be unable to choose arbitrary values.
+
+For `trunc(zext(x))` back to the original width, the library checks
+the actual producer and returns x. The immediate operand is the wider
+extension. An example consumer rule could recognize the low bits of a
+plain i32 zero-extension of an i8 followed by XOR with 256, truncated
+back to i8. Its author must validate those operations and premises.
+`prove_low_bits` is an application helper, with a success type already
+admitted for this request and destination. A separately discovered ID
+must first go through explicit checked admission. A failed proposal
+cannot implicitly become `Decline`. No new folder error type infects
+ordinary arithmetic.
+
+The request lifetime is local to the hook. It is absent from ordinary
+instruction calls. Structural admissibility cannot prove the custom rule's
+semantics, even for an apparently harmless constant. Respect poison, undef,
+freeze, flags, FP mode, exceptions, target facts and the scope of any
+assumptions. Give only the applicable hooks to a request. Never allow an
+unqualified result substitution to suppress required effects. This spelling
+combines [separate compiled policy controls](erasure/trust/client.rs)
+and [real downstream evidence](erasure/trust.md). The combined trait and
+its failure handling still need a production proof.
