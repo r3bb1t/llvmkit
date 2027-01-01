@@ -88,7 +88,26 @@ def controls(tmp, cmd):
         print(name, codes)
 
 
+def authority(tmp):
+    src = HERE / "authority.rs"
+    sp.run([*RUST, *OPT, src, "-o", tmp/"authority"], check=True)
+    sp.run([tmp/"authority"], check=True)
+    text = src.read_text()
+    for before, after in [
+        ("    lower(&mut b);", "    let _=m.interruptible(); lower(&mut b);"),
+        ("m.scoped(|mut b| lower(&mut b))", "m.scoped(|mut b| { let _=m.interruptible(); lower(&mut b) })"),
+    ]:
+        assert text.count(before) == 1
+        path = tmp/"overlap.rs"
+        path.write_text(text.replace(before, after))
+        result = sp.run([*RUST, path, "--emit=metadata", "-o", tmp/"overlap.rmeta"],
+                        capture_output=True)
+        assert result.returncode and b"E0499" in result.stderr, result.stderr[:750]
+    print("ordinary and scoped admission, forget, quarantine and E0499 passed")
+
+
 def run(tmp):
+    authority(tmp)
     counters(tmp)
     for fault in (False, True):
         flags = ["--cfg", "cuts"] if fault else []

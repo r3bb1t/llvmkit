@@ -139,3 +139,34 @@ No-result means ordinary emission only for a documented decline. A wrong
 owner, wrong exact type, unavailable value or callback error is never a
 decline. A structurally admitted same-type lie remains a semantic error
 of the custom provider.
+
+## Which operations may share a direct writer?
+
+The [authority-only control](authority.rs) adds a restriction that a
+short reborrow alone cannot express. It separates two dimensions.
+
+| Before commitment | During commitment | Where it can live |
+|---|---|---|
+| Total | Total | Direct writer, direct result |
+| May refuse | Total after admission | Same direct writer, checked result |
+| Total or may refuse | Can leave an interrupted owner | Only behind a capability excluding **every** live direct writer, or the whole reachable writer stays checked |
+
+A name that can be rejected before insertion is compatible with a
+subsequent direct add. A named path with an interruptible map write
+is different. Even if it returns a `Result`, catching an unwind can
+leave its sibling add callable. An error return type does not revoke a
+loan. The same applies across unfinished functions sharing one publisher.
+Let them hold disjoint local state. Their short active publication loans
+must be drawn from a common healthy domain. Do not mix a fallible-only
+legacy publisher into that domain through a second local handle.
+
+Run `python3 inspect_kernel.py`. The control used the same helper on
+ordinary and scoped loans. An ineligible input preserved the direct
+writer, a forgotten public loan left the prefix intact, and a deliberately
+interrupted separate owner operation fenced subsequent access. Mutating
+both callers to overlap the interruptible operation with the direct
+loan gave E0499. The records model only authority. No public split into
+two kinds of ordinary block is required. The private issuer stays
+inaccessible. Keep both methods on the same public block once **both**
+paths meet the middle-column requirement. Until then retain checked
+publication on that domain.
