@@ -1,0 +1,5 @@
+[
+  ["resolve a comparison-only key", "use memory::ByteRef;", "use memory::ByteRef; fn lookup(m: &Module<DynBrand>, id: precision::Identity<DynBrand>) { let _ = m.resolve(id); }", "E0277", "ViewIn"],
+  ["dynamic destination still broad today", "let result: IntValue<'_, i8, _> = m.resolve(byte)?.try_into()?;", "let result: IntValue<'_, i8, _> = m.resolve(byte)?;", "E0308", "IntDyn"],
+  ["pretend a caller supplied a checked shift", "let after = m.resolve(sum)?;", "let after = m.resolve(sum)?; let _ = ByteRef { source: sum.as_dyn(), shift: u32::MAX };", "E0451", "private"]
+]

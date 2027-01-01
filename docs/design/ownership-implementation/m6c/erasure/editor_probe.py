@@ -27,6 +27,11 @@ def run():
         ("hover", "let (word, zero) = match", "zero"),
         ("hover", "let chosen = b.select", "chosen"),
     ])
+    editor.inspect("bytes", [
+        ("hover", "let shifted = if", "shifted"),
+        ("hover", "let byte = if", "byte"),
+        ("hover", "let byte = cell.read", "byte"),
+    ])
     editor.inspect("frontend", [
         ("hover", "let factors = b.retain_pair", "factors"),
         ("hover", "let old = b.admit", "old"),

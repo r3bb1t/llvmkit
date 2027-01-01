@@ -13,7 +13,7 @@ or [drafts](../doctrine-drafts.md). Keep the
 
 ## Investigation log
 
-* [Mergen and typed register state](mergen.md) follows two decoded widths across two builder loans. Includes optional interpreter cases and mixed-width set membership.
+* [Mergen and typed register state](mergen.md) follows two decoded widths across two builder loans. Includes mixed-width set membership and a buffer that retains source integers for later byte extraction. Run `LLVM_LLI=lli-22 python3 register_cases.py` for all 21 interpreter calls.
 * [Production inventory and access probes](inventory.md) trace public paths and internal dependencies using symbol queries, rustdoc
   and ordinary downstream Rust. Includes hidden methods and associated types.
 * [Graph caller and compiler evidence](graph.md) replace the [classified DCE example](../../../classified-instruction-operands.md)

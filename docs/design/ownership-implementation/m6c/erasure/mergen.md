@@ -107,3 +107,74 @@ is independent of the register helper.
   arbitrary availability, removing admission or modelling a control-flow
   join. The [separate owner experiments](state.md) cover fresh visits.
   This is a Rust consumer test, not a differential test of Mergen.
+
+## Follow-up — the stored value really is needed
+
+[bytes.rs](examples/bytes.rs) models the integer source of a byte in
+GEPTracker.ipp addValueReference and extractBytes. One ordinary array
+holds references into an i32 add result, an i64 input and an i8 input.
+The caller reads them with a second builder. No universal value or enum
+of all widths appears in the caller. Its loop is this small.
+
+```rust
+let mut acc = saved[0].read(m, &b)?;
+for cell in &saved[1..] {
+    let byte = cell.read(m, &b)?;
+    acc = b.int_xor(acc, byte, "combine")?;
+}
+```
+
+Only the buffer needs to know that a saved byte has a source integer ID
+and a checked offset. The caller retains the original exact IDs alongside
+the buffer when needed. The reference holds the particular source's ID,
+including its owner. The width remains recoverable from that source.
+The checked offset stays bound to that source in a private record.
+This is weaker than retaining a static width everywhere and stronger
+than an equality key. It permits retrieval without claiming that two
+arbitrary sources have equal widths.
+
+This buffer accepts whole-byte integers. It checks the index before
+multiplying by eight. It uses byte zero for the least significant byte.
+It avoids a shift by zero and an illegal i8-to-i8 truncation explicitly.
+Those are consumer semantics. No implicit cast or fallback value is
+requested from LLVMKit. The three unwraps in the test fixture assert
+that the chosen input positions exist. Real dynamic inputs may lack
+a byte. No claim about memory aliasing, symbolic addresses or a full
+Mergen port follows.
+
+### What could get simpler
+
+1. The production typed int_lshr accepts two IntDyn operands and checks
+   their widths. Constructing the count from the source's own type
+   ensures the match here. The existing exact-shape proposal could bind
+   them once. A second independently supplied integer still needs evidence.
+2. Today's trunc_dyn requires a dynamic destination, even for i8.
+   rust-analyzer 1.96.0 reported IntValueId<IntDyn, DynBrand> inside
+   read and IntValueId<i8, DynBrand> at the caller. The difference costs
+   an explicit resolve and try_into. Production TryFrom also uses an
+   erased value internally. This is evidence for improving the interface,
+   not evidence of D13 compliance in production.
+3. **Proposed D4 consequence.** A checked cast from a runtime integer to
+   a known destination should return that exact destination on success.
+   For example, passing i8 as the destination gives the caller i8. A
+   truncation still requires a strictly wider source. A saved proof
+   can discharge that comparison for the same source where available.
+   An already i8 source needs no cast. The buffer would still validate
+   a newly supplied byte index.
+4. Production still checks ownership and dynamic widths. This caller
+   uses the module and builder of the same visit. They are independent
+   arguments today. The example tests rejection by a foreign resolver,
+   without claiming the type system pairs those arguments. A bound
+   emitter can supply the resolver in the proposed API.
+
+### Reproduce
+
+Use the same commands above. [The harness](register_cases.py) now includes
+five byte calls. LLVM 22.1.4 assembled and verified the third module and
+the interpreter passed all five, including a carry into byte one, the
+highest byte of i64 and a one-byte source. The caller rejected an i1
+source, two invalid indices and a foreign module. [Compiler controls](controls/bytes.json)
+rejected resolving a comparison-only key (E0277), assuming today's
+dynamic result already has the i8 marker (E0308), and supplying an
+unchecked private shift from outside the buffer (E0451). The last
+check protects clients only. The issuer's own logic still requires review.
