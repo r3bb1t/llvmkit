@@ -36,3 +36,12 @@ docs/LangRef.rst for integer comparisons, branches, PHI edges and add.
 The swap recurrence and prices specify the application semantics.
 The order of visits, retirement assertions and strict missing seed
 diagnostic are LLVMKit-specific. No imported LLVM fixture.
+
+### Downstream boundary
+
+`controls.py` and `editor_check.py` adapt ../controls.py and
+../../emission/editor.py to the receipt and swap programs above.
+Rust-only visibility, borrowing, generativity, forgetting, rust-analyzer
+and semantically wrong same-type substitutions. No corresponding LLVM
+C++ API checks. Use the same LLVM 22.1.4 independent execution pipeline
+and the application recurrence, including negative execution controls.

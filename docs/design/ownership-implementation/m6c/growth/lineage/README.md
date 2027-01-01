@@ -187,3 +187,38 @@ and 5. In the dead cycle the important result is the construction
 error `SsaUseOfUndefinedVariable` for a strict read after sealing.
 The caller supplies an independent return. Executing entry cannot
 prove anything about unreachable computations.
+
+## What crosses a visit
+
+Run `python3 controls.py` and `python3 editor_check.py` on the revision
+introducing [the mutations](controls.py). The driver compiles the actual
+downstream source first. All edits are temporary. Rust 1.96.0 accepted
+simultaneous independent writers and forgetting a block visit before
+resuming the graph. The original, simultaneous and forgotten-visit
+callers all produced 86 and 89 before and after O2 for distinct prices.
+
+| Attempt | Rust 1.96.0 |
+|---|---|
+| Clone graph or ask a local word for an ID | E0599 |
+| Copy private state or extract the original PHI key | E0616 |
+| Use a variable, retained definition or exact argument ID as a local word | E0308 |
+| Use the block after its branch | E0382 |
+| Reopen the same point while carrying a local into it | E0499 |
+| Return a local word from a scoped visit | Lifetime error |
+| Feed a local word into a simultaneously open peer | E0716 |
+
+[Editor probes](editor_check.py) on the receipt using rust-analyzer
+1.96.0 showed `Word<'_, '_>`, `IntVariable<i32, DynBrand>`, `Definition`
+and `Resolution<'_, '_>` at the respective bindings. Block completion
+offered arithmetic, read, retain, resolve_ssa and ret. The graph offered
+scope and argument. Neither exposed state cloning or a seal shortcut.
+The lexical cross-root diagnostic mentions a dropped temporary from
+the guard. The rejection works, but the message poorly explains why.
+
+Two well-typed mutants passed the independent verifier and produced
+the **wrong answers** in both execution modes. Reading the variable
+again instead of resolving the earlier operand gave 45 and 48 (argc +
+old price + 1 + argc). Assigning both swap destinations from the second
+source first diverged at argc 3, giving 51 instead of 48. A copied job
+may contain stale application intent. The graph protects IR invariants,
+not the caller's choice between two valid variables of the same type.
