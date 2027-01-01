@@ -1,0 +1,13 @@
+{
+    "wrong_width":["E0277","i32"],
+    "native_for_wide":["E0277","Width"],
+    "wrong_kind":["E0277","Integer"],
+    "wrong_predicate":["E0308","FloatPredicate"],
+    "wrong_mask":["E0277","Condition"],
+    "lanes":["E0277","ScalableLen"],
+    "shuffle":["E0308","ScalableLen"],
+    "narrow":["E0080","wider destination"],
+    "zero":["E0080","MIN_INT_BITS"],
+    "not_literal":["E0277","Pretend"],
+    "wrong_property":["E0599","exact"]
+}

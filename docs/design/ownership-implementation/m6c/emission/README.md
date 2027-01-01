@@ -12,7 +12,7 @@ M7 remains paused.
   history? Compare ordinary, scoped and context-based identity.
 - [x] Can a helper end the sole block, an arm and a discovered block
   without understanding how their parents are stored?
-- [ ] Establish arithmetic, comparisons, vector shapes, conversions and
+- [x] Establish arithmetic, comparisons, vector shapes, conversions and
   precise literals. Separate an existing value from an inserted operation.
 - [ ] Exercise memory, nested schemas, aggregates, explicit pointer
   interpretation, atomics and independently retained identities.
@@ -38,3 +38,9 @@ driver builds the isolated lab and reuses the independent M6C reader.
 `CARGO_TARGET_DIR` can point to the main checkout's cache. Set
 `EMISSION_TARGET` separately for the lab if desired. The reader needs
 the repository's locked dependencies. Warnings in the lab are rejected.
+
+## Regular expressions and shapes
+
+[Inference and folding](arithmetic.md) and the [caller](lab/examples/arithmetic.rs)
+cover arithmetic, selected casts, comparisons and both lane count kinds.
+The lab runner invokes the negative programs and independent reader.
