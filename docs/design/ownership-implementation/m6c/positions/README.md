@@ -252,3 +252,32 @@ ret_first, Last or a fixed scheduling order for users. Preserve an
 ordinary owning block's consuming ret and one reusable arithmetic helper
 on a short emitter. Avoid a public type for every permutation of a set
 of unfinished functions.
+
+## Why compare all three outputs
+
+Run [python3 mutants.py](mutants.py) under the same conditions. The
+first control deliberately assigns an unused variable between two
+looks. The before/after status changes from Missing to Exact and the
+private snapshot changes. The final IR is byte-identical in both
+branches. This simulates a broken peek using a separate intentional
+write. No observer was changed in the library.
+
+Two more external consumers use the wrong i32 at a valid position.
+Each still compiles, passes LLVMKit verification, assembles and passes
+LLVM use-list order and verification. Each gives the wrong answer at
+every sample. Raw and O2 execution agree.
+
+| Incoming values | Second operand of first + … | Results for argc 1, 2, 3, 4, 8 |
+|---|---|---|
+| Equal | Original read X | 24, 28, 42, 36, 52 |
+| Equal | Current binding n + 4 | 28, 32, 46, 40, 56 |
+| Equal | Unrelated PHI Z | 34, 38, 62, 46, 62 |
+| Unequal | Original read X | 24, 30, 42, 38, 54 |
+| Unequal | Current binding n + 4 | 28, 33, 46, 41, 57 |
+| Unequal | Unrelated PHI Z | 34, 39, 62, 47, 63 |
+
+These are intentional errors in source selection. A local type proves
+eligibility. Only the authoritative relation from that **particular**
+read supplies its representative. Re-reading a variable or picking a
+surviving PHI of matching type cannot implement resolution. Test the
+relationship, resulting uses and results independently.

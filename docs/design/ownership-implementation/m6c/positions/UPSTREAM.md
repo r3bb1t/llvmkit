@@ -46,3 +46,9 @@ Use the sources at f7ede016 and llvmorg-22.1.4.
   original Rust borrow, origin, privacy and editor checks on this same
   consumer. The LSP transport comes from [editor.py](../emission/editor.py).
   LLVM's C++ builder does not specify Rust aliasing or completion lists.
+
+* [mutants.py](mutants.py) compiles three original alterations of
+  client.rs in a temporary directory. The hidden assignment and two
+  wrong-source checks target LLVMKit-specific invariants. Each output
+  oracle follows the arithmetic above with the specified operand change.
+  Neither LLVM verifier success nor optimizer agreement is the oracle.
