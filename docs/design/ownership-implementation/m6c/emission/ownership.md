@@ -70,6 +70,18 @@ user function's signature. Matching on a runtime enum selects code
 with a known Rust type. A wholly unknown imported signature still
 needs checked admission.
 
+### Remove a redundant decision inside the writer
+
+The initial mixed prototype reproduced the type spelling in every
+return. It also allowed an internal signature registration to supply
+a separate argument and result spelling. The current version projects
+the header from `FunctionSignature::Params` and `FunctionSignature::Ret`.
+The only stored payload of a non-void return is the operand. Printing
+uses the function's existing header type. In this model `ret` sets one
+slot and returns the parent. There is no type formatting or allocation
+in the terminal operation. This does not discharge use registration
+or the production publisher.
+
 ## One terminator spelling
 
 ```rust

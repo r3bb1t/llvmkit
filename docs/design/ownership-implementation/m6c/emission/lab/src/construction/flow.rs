@@ -119,11 +119,11 @@ impl Function<'_> {
         let mut out = String::from(
             "declare i64 @binary(i64, i64)\ndeclare i64 @next(i64, i64, i1)\ndefine i64 @run(i64 %x, i64 %y, i1 %cond) {\nentry:\n",
         );
-        self.0.start.render(&mut out);
+        self.0.start.render(&mut out, result_name::<Declaration>());
         out.push_str("left:\n");
-        self.0.left.render(&mut out);
+        self.0.left.render(&mut out, result_name::<Declaration>());
         out.push_str("right:\n");
-        self.0.right.render(&mut out);
+        self.0.right.render(&mut out, result_name::<Declaration>());
         let list = self
             .0
             .incoming()
@@ -131,7 +131,7 @@ impl Function<'_> {
             .collect::<Vec<_>>();
         if !list.is_empty() {
             out.push_str(&format!("join:\n  %input = phi i64 {}\n", list.join(", ")));
-            self.0.join.render(&mut out);
+            self.0.join.render(&mut out, result_name::<Declaration>());
         }
         out.push_str("}\n");
         out

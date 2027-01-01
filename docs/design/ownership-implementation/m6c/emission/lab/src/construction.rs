@@ -10,13 +10,41 @@ pub struct Origin<'id>(Exact<&'id ()>);
 pub struct Declaration(pub u32);
 mod sealed {
     pub trait Spec {}
+    pub trait Text {
+        const IR: &'static str;
+    }
+    impl Text for () {
+        const IR: &'static str = "void";
+    }
+    impl Text for i64 {
+        const IR: &'static str = "i64";
+    }
+    impl Text for f64 {
+        const IR: &'static str = "double";
+    }
+    impl Text for (i64,) {
+        const IR: &'static str = "i64 %x";
+    }
+    impl Text for (f64,) {
+        const IR: &'static str = "double %x";
+    }
+    impl Text for (i64, i64) {
+        const IR: &'static str = "i64 %x, i64 %y";
+    }
+    impl Text for (i64, i64, bool) {
+        const IR: &'static str = "i64 %x, i64 %y, i1 %cond";
+    }
 }
 /// A closed demonstration set of actual LLVMKit signature projections.
 pub trait Spec: sealed::Spec {
-    type Signature: llvmkit_ir::FunctionSignature;
-    const RESULT: &'static str;
-    const PARAMS: &'static str;
+    type Signature: llvmkit_ir::FunctionSignature<Ret: sealed::Text, Params: sealed::Text>;
     fn ordinal(&self) -> u32;
+}
+fn result_name<D: Spec>() -> &'static str {
+    <<D::Signature as llvmkit_ir::FunctionSignature>::Ret as sealed::Text>::IR
+}
+fn parameters<D: Spec>() -> &'static str {
+    <<D::Signature as llvmkit_ir::FunctionSignature>::Params as sealed::Text>::IR
 }
 pub struct TypedDeclaration<S>(Declaration, Exact<S>);
 impl Declaration {
@@ -27,28 +55,26 @@ impl Declaration {
 impl sealed::Spec for Declaration {}
 impl Spec for Declaration {
     type Signature = Same;
-    const RESULT: &'static str = "i64";
-    const PARAMS: &'static str = "i64 %x, i64 %y, i1 %cond";
+
     fn ordinal(&self) -> u32 {
         self.0
     }
 }
 macro_rules! signature {
-    ($ty:ty, $result:literal,$args:literal) => {
+    ($ty:ty) => {
         impl sealed::Spec for TypedDeclaration<$ty> {}
         impl Spec for TypedDeclaration<$ty> {
             type Signature = $ty;
-            const RESULT: &'static str = $result;
-            const PARAMS: &'static str = $args;
+
             fn ordinal(&self) -> u32 {
                 self.0.0
             }
         }
     };
 }
-signature!(fn(i64, i64) -> i64, "i64", "i64 %x, i64 %y");
-signature!(fn(f64) -> f64, "double", "double %x");
-signature!(fn(i64), "void", "i64 %x");
+signature!(fn(i64, i64) -> i64);
+signature!(fn(f64) -> f64);
+signature!(fn(i64));
 #[derive(Default)]
 pub struct Storage {
     prior: Vec<Definition>,
@@ -68,7 +94,7 @@ pub(crate) struct Body {
     pub(crate) prefix: &'static str,
 }
 enum End {
-    Return(String, Raw),
+    Return(Raw),
     ReturnVoid,
     Branch(Raw),
     Flow(flow::Suffix),
@@ -112,7 +138,7 @@ impl<'a, K> ModuleBuilder<'a, K> {
             let slot = s.prior.push_mut(Definition::default());
             mem::swap(slot, &mut s.active);
         }
-        s.active.declaration = Some((d.ordinal(), D::RESULT, D::PARAMS));
+        s.active.declaration = Some((d.ordinal(), result_name::<D>(), parameters::<D>()));
         FunctionBuilder(self, PhantomData)
     }
     /// Scope a whole definition. The callback returns the actual parent.
@@ -142,13 +168,13 @@ impl<'a, K> ModuleBuilder<'a, K> {
                 out.push_str(&format!(
                     "define {result} @f{ordinal}_{i}({params}) {{\nentry:\n"
                 ));
-                r.entry.render(&mut out);
+                r.entry.render(&mut out, result);
                 if matches!(r.entry.end, Some(End::Branch(_))) {
                     let [yes, no] = &r.arms;
                     out.push_str("yes:\n");
-                    yes.render(&mut out);
+                    yes.render(&mut out, result);
                     out.push_str("no:\n");
-                    no.render(&mut out);
+                    no.render(&mut out, result);
                 }
                 out.push_str("}\n")
             }
@@ -157,13 +183,13 @@ impl<'a, K> ModuleBuilder<'a, K> {
     }
 }
 impl Body {
-    fn render(&self, out: &mut String) {
+    fn render(&self, out: &mut String, ty: &str) {
         for op in &self.operations {
             out.push_str(&format!("  {op}\n"));
         }
         match self.end {
             Some(End::Flow(ref exit)) => exit.render(out),
-            Some(End::Return(ref ty, v)) => out.push_str(&format!("  ret {ty} {v}\n")),
+            Some(End::Return(v)) => out.push_str(&format!("  ret {ty} {v}\n")),
             Some(End::ReturnVoid) => out.push_str("  ret void\n"),
             Some(End::Branch(v)) => out.push_str(&format!("  br i1 {v}, label %yes, label %no\n")),
             None => (),
@@ -229,7 +255,7 @@ where
 {
     /// End this block and give back its actual surrounding object.
     pub fn ret(mut self, value: Value<'id, S::Ret>) -> C {
-        self.body().end = Some(End::Return(S::Ret::llvm(), value.raw));
+        self.body().end = Some(End::Return(value.raw));
         self.destination
     }
 }
@@ -279,7 +305,7 @@ pub struct ClosedBlock<'a>(&'a mut Body);
 impl ClosedBlock<'_> {
     pub fn ir(&self) -> String {
         let mut text = String::new();
-        self.0.render(&mut text);
+        self.0.render(&mut text, result_name::<Declaration>());
         text
     }
 }
