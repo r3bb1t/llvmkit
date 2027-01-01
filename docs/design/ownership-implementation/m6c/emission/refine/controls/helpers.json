@@ -1,0 +1,9 @@
+{
+    "reveal":["E0599","emitter"],
+    "non_integer":["E0599","fneg"],
+    "terminator":["E0599","ret"],
+    "early_ret":["E0599","ret"],
+    "reopen":["E0599","entry"],
+    "bad_literal":["E0277","i32"],
+    "double_loan":["E0499","mutable"]
+}

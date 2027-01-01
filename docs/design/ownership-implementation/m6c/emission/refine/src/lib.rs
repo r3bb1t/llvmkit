@@ -45,20 +45,30 @@ pub struct Point<'v, R>(Exact<(&'v (), R)>, PhantomData<Rc<()>>);
 pub struct Visit<'root>(Exact<&'root ()>, PhantomData<Rc<()>>);
 pub struct Origin<'root>(Exact<&'root ()>);
 
-pub struct Value<P, T> {
+mod math;
+pub use math::*;
+pub struct Value<P, T: Shape> {
+    facts: T::Facts,
     raw: Word,
     stamp: Exact<(P, T)>,
     confinement: PhantomData<Rc<()>>,
 }
-impl<P, T> Clone for Value<P, T> {
+impl<P, T: Shape> Clone for Value<P, T> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<P, T> Copy for Value<P, T> {}
-impl<P, T> Value<P, T> {
-    fn new(raw: Word) -> Self {
+impl<P, T: Shape> Copy for Value<P, T> {}
+impl<P, T: Shape> Value<P, T> {
+    fn new(raw: Word) -> Self
+    where
+        T: Shape<Facts = ()>,
+    {
+        Self::from_parts(raw, ())
+    }
+    fn from_parts(raw: Word, facts: T::Facts) -> Self {
         Self {
+            facts,
             raw,
             stamp: PhantomData,
             confinement: PhantomData,
@@ -87,13 +97,15 @@ impl std::fmt::Display for Word {
     }
 }
 enum Row {
-    Add(Word, Word),
+    Binary(math::Op, u32, Word, Word),
     FNeg(Word),
 }
 impl Row {
     fn print(&self, i: usize) -> String {
         match self {
-            Self::Add(x, y) => format!("  %v{i} = add i64 {x}, {y}\n"),
+            Self::Binary(op, bits, x, y) => {
+                format!("  %v{i} = {} i{bits} {x}, {y}\n", op.mnemonic())
+            }
             Self::FNeg(x) => format!("  %v{i} = fneg double {x}\n"),
         }
     }
@@ -112,12 +124,6 @@ impl<P> Emitter<'_, P> {
     }
     pub fn literal(&self, n: i64) -> Int<P> {
         Value::new(Word::Constant(n))
-    }
-    pub fn int_add(&mut self, x: Int<P>, y: Int<P>) -> Int<P> {
-        if let (Word::Constant(a), Word::Constant(b)) = (x.raw, y.raw) {
-            return self.literal(a.wrapping_add(b));
-        }
-        Value::new(self.push(Row::Add(x.raw, y.raw)))
     }
     pub fn fneg(&mut self, v: Value<P, f64>) -> Value<P, f64> {
         Value::new(self.push(Row::FNeg(v.raw)))

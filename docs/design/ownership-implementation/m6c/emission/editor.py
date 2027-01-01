@@ -7,9 +7,6 @@ import subprocess as sp
 import threading
 import time
 
-root = Path(__file__).resolve().parent / "lab"
-print(sp.check_output(["rust-analyzer","--version"],text=True).strip(),flush=True)
-server = sp.Popen(["rust-analyzer"],cwd=root,stdin=sp.PIPE,stdout=sp.PIPE)
 inbox = queue.Queue()
 counter = 0
 
@@ -69,7 +66,7 @@ def initialize():
         if m.get("method")=="experimental/serverStatus" and m["params"]["quiescent"]:
             break
 
-def inspect(filename,probes):
+def inspect(filename,probes,validate=None):
     path = root / "examples" / (filename+".rs")
     text = path.read_text()
     doc = dict(uri=path.as_uri())
@@ -84,6 +81,9 @@ def inspect(filename,probes):
             labels=sorted({item["label"].split("(")[0] for item in result["items"] if item.get("kind")==2})
             print(filename,kind,part,json.dumps(labels),flush=True)
             assert labels
+            if validate is not None:
+                validate(needle, set(labels))
+                continue
             if part == "entry.":
                 assert {"ret","int_add","int_add_named","int_add_with","load","fp_add"} <= set(labels)
                 assert not set(labels).intersection({"switch","cond_br","br","parameter"})
@@ -100,9 +100,23 @@ def inspect(filename,probes):
             print(filename,kind,part,json.dumps(value),flush=True)
             assert "unknown" not in value and "{unknown}" not in value
 
-threading.Thread(target=receive,daemon=True).start()
-try:
-    initialize()
+def run(workspace, probes):
+    global root, server
+    root = workspace
+    print(sp.check_output(["rust-analyzer","--version"],text=True).strip(),flush=True)
+    server = sp.Popen(["rust-analyzer"],cwd=root,stdin=sp.PIPE,stdout=sp.PIPE)
+    threading.Thread(target=receive,daemon=True).start()
+    try:
+        initialize()
+        probes()
+    finally:
+        if server.poll() is None:
+            call("shutdown",None)
+            send(method="exit",params={})
+            server.wait(timeout=20)
+
+
+def original():
     inspect("arithmetic",[
         ("completion","let a = entry.int_add(x, y)","entry."),
         ("hover","let a = entry.int_add(x, y)","int_add"),
@@ -157,8 +171,7 @@ try:
         ("hover","b.switch(x, left, [(7, right), (7, left)])","switch"),
         ("hover","let callee = f.binary","callee")
     ])
-finally:
-    if server.poll() is None:
-        call("shutdown",None)
-        send(method="exit",params={})
-        server.wait(timeout=20)
+
+
+if __name__ == "__main__":
+    run(Path(__file__).resolve().parent / "lab", original)

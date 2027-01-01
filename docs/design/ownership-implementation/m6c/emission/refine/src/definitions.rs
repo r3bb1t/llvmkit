@@ -5,7 +5,7 @@ mod closed {
     pub trait Signature {}
     pub trait Type {}
 }
-pub trait ParameterType: closed::Type {}
+pub trait ParameterType: Shape + closed::Type {}
 impl closed::Type for i64 {}
 impl closed::Type for f64 {}
 impl ParameterType for i64 {}
@@ -241,9 +241,6 @@ impl<'s, P, S: Signature, O> Block<'s, P, S, O> {
             point: PhantomData,
             confinement: PhantomData,
         }
-    }
-    pub fn int_add(&mut self, x: Int<P>, y: Int<P>) -> Int<P> {
-        self.emitter().int_add(x, y)
     }
     pub fn fneg(&mut self, v: Value<P, f64>) -> Value<P, f64> {
         self.emitter().fneg(v)

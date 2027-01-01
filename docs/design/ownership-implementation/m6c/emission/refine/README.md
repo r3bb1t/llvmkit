@@ -17,7 +17,7 @@ parser work, analysis and performance outside this investigation.
   owners and consecutive definitions, including adversarial contexts.
 - [x] Keep each signature in one place. Compare immediate definition with
   an existing declaration.
-- [ ] Compare concrete restricted reborrows and sealed capabilities.
+- [x] Compare concrete restricted reborrows and sealed capabilities.
 - [ ] Carry runtime exact shapes through shared generic loops.
 - [ ] Compose selectors across nested records and arrays of records.
 - [ ] Audit each direct result against actual effects and inspect the
@@ -49,3 +49,7 @@ the research directory.
 ## Signatures
 
 [Why the type belongs at creation](signatures.md). The same function builder opens an exclusive or scoped entry. The old fixed `open` shorthand from `2d3571cc` is superseded here.
+
+## Helpers and editor
+
+[Concrete reborrow or sealed operation set](helpers.md). Run `python3 editor_probe.py` here. Both helper styles operate on the same typed values.
