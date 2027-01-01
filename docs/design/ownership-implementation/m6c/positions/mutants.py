@@ -17,10 +17,24 @@ def run(tmp):
     def emit(text):
         source.write_text(text)
         sp.run([*cmd,"-o",exe],env=env,check=True)
-        return {b:program(exe,"retained",b,"ordinary")[0] for b in ("equal","unequal")}
+        return {b:program(exe,"retained",b,"ordinary") for b in ("equal","unequal")}
 
-    correct=emit(app)
-    hidden=emit(app.replace(anchor,anchor+"""
+    baseline=emit(app)
+    observed=emit(app.replace("let first = p.first().int_add(x, 2)?;", """
+    for _ in 0..32 {
+        assert_eq!(pure(&mut p, |p| p.first().peek(v.x))?, Pending);
+        assert!(matches!(pure(&mut p, |p| p.first().peek(v.peer)),
+                         Err(IrError::SsaForeignVariable)));
+    }
+    let first = p.first().int_add(x, 2)?;"""))
+    assert app.count("let first = p.first().int_add(x, 2)?;")==1 and observed==baseline
+    print("extra pending and refused peeks left counts, steps and IR unchanged",flush=True)
+
+    def irs(text):
+        return {b:ir for b,(ir,_) in emit(text).items()}
+
+    correct={b:ir for b,(ir,_) in baseline.items()}
+    hidden=irs(app.replace(anchor,anchor+"""
         let before = p.snapshot()?;
         assert_eq!(p.first().peek(v.spare)?, Missing);
         p.first().assign(v.spare, n)?;
@@ -31,8 +45,8 @@ def run(tmp):
     print("extra binding detected in private state, identical emitted bytes",flush=True)
 
     # Type, scope, position and dominance are all correct. The algorithm is wrong.
-    rebound=emit(app.replace(use,"compute.int_add(first, new)?"))
-    sibling=emit(app.replace(use,"compute.int_add(first, z)?"))
+    rebound=irs(app.replace(use,"compute.int_add(first, new)?"))
+    sibling=irs(app.replace(use,"compute.int_add(first, z)?"))
     for branch in correct:
         assert len({table[branch] for table in (correct,rebound,sibling)})==3
         cases=[[],[],[]]

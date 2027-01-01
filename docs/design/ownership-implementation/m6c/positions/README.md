@@ -333,3 +333,23 @@ memo field 40. An extra check can cost more than an occasional walk.
 Prefer the existing forwarding relation as the implementation baseline.
 The experiment establishes **which relationship** can expire. It does
 not justify installing this cache by default.
+
+## A cache hit cannot outrank interruption
+
+The final chain driver warms S → M before interrupting M's replacement.
+The hook in [lab.py](lab.py) requires a previous retirement, so the
+first simplification can succeed. Stop **after** replacement and erasure
+and **before** the next forwarding entry. At that instant the number of
+links alone permits the old cached answer. Both ordinary and scoped
+clients refused even inspecting S, attempted cached arithmetic, sibling
+arithmetic, snapshot, verification and re-entry. No memo hit occurred
+after the cut and neither emitted IR. The main and stress drivers now
+cover all four policies. The three basic cuts passed under each policy.
+
+[mutants.py](mutants.py) also inserts 32 successful pending queries and
+32 foreign-variable refusals into each retained case before sealing.
+Each has unchanged diagnostic snapshots. The same subsequent operations
+succeed with identical event counts and final bytes compared with the
+original client. This checks the selected legal continuation, with the
+original client's execution oracle. It does not enumerate every possible
+continuation or detect every private cache change.

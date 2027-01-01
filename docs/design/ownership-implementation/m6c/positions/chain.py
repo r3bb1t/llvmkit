@@ -28,10 +28,20 @@ def run(tmp):
     change("p.seal_mid()?;", """p.seal_mid()?;
     let first = p.first().int_add(first_s, s)?;
     assert_eq!(p.first().inspect(s)?, Redirected);""")
+    change('fault == "replace"', 'fault == "winner"')
+    change("cut(|| p.seal_mid());", """cut(|| p.seal_mid());
+        assert!(matches!(p.first().inspect(s), Err(IrError::MutationInterrupted)));
+        assert!(matches!(p.first().int_add(first_s, s), Err(IrError::MutationInterrupted)));""")
     # Keep the optional repeated-use stress loop off for this distinct experiment.
     change("if !pattern.is_empty()", 'if pattern=="repeat"')
     source.write_text(app)
     sp.run([*cmd,"-o",exe],env=env,check=True)
+    for style in ("ordinary","scoped"):
+        p=sp.run([exe,"endpoint","equal",style,"dependent"],env=dict(os.environ,PAIR_CUT="winner"),
+                 timeout=20,capture_output=True)
+        assert not p.returncode and not p.stdout and b"barrier winner" in p.stderr,p.stderr[-800:]
+        assert b"hops 1" in p.stderr and b"\nmemo\n" not in p.stderr
+        print("replacement cut blocked cached use",style)
     for branch in ("equal","unequal"):
         for target in ("independent","dependent"):
             outputs=set()

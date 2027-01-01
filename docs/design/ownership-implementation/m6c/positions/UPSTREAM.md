@@ -58,3 +58,8 @@ Use the sources at f7ede016 and llvmorg-22.1.4.
   SsaBuilder::try_remove_trivial_phi and the path compression in
   SsaBuilder::resolve. SSAUpdater and Value.cpp above motivate the use
   distinction. Forwarding and these optional caches are specific to Rust.
+
+* The later winner cut in lab.py uses the earlier combined_check.fault
+  hook with a nonempty forwarding map. The repeated observation control
+  in mutants.py varies only the number of lookups before the same next
+  transition. Both are Rust-specific interruption and purity tests.

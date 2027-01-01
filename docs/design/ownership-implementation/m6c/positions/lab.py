@@ -9,12 +9,19 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
 sys.path.insert(0,str(HERE.parent/"functions"))
 from replay_frontend import tools, execute
-from combined_check import prepare as graph
+from combined_check import prepare as graph, fault
 from measure import probe
+
+
+def second_cut(tmp):
+    fault(tmp/"crates/llvmkit-ir/src/ssa_builder.rs",
+          "handle.replace_and_erase_in(&edit, replacement);","winner",
+          "!self.state.resolved.is_empty()")
 
 
 def prepare(tmp):
     graph(tmp)
+    second_cut(tmp)
     lab = tmp/HERE.relative_to(ROOT)
     src = tmp/"crates/llvmkit-ir/src"
     (lab/"src").mkdir(parents=True)
