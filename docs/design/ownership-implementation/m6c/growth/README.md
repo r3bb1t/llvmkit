@@ -18,3 +18,99 @@ status unchanged.
 3. Check rejected combinations, deliberately weakened alternatives and
    actual execution independently of verifier acceptance. Record which
    guarantees are still assumptions and how to reproduce the results.
+
+## What is established?
+
+**The question is which claim a particular action needs.** For a prefix
+G, an irreversible choice must refine the requested operation on every
+reachable execution of every legal completed extension of G. Include
+successors added by any writer the owner permits. Require a coherent
+prefix and reject known contradictions independently. An impossible
+completion cannot be used to justify arbitrary IR. When a premise can
+change, retain the actual computation, restrict the allowed changes, or
+maintain the affected computation explicitly. Cache invalidation only
+changes what one can conclude next.
+
+| Kind of fact | Safe use | Tempting overclaim |
+|---|---|---|
+| Structural type | A PHI whose type is i32 can feed i32 add while its inputs are pending. A bound exact-width pair supports arithmetic. | The value is 42, or two arbitrary `IntDyn` values share a width. |
+| Immutable identity | An issued ID denotes that owner and definition. A folded constant retains its bits. | A provisional PHI will survive simplification, or an ID grants use in a different block. |
+| Construction-dependent | A fully admitted edge, local order under append-only authority, or a closed predecessor set under exclusive control supports its particular claim. | The body is terminated so no one can add predecessors, or all upstream definitions are settled. |
+| Analysis-dependent | Observe a constant on current inputs, a current dominator or a memory inference. Use for inspection and reversible scheduling. | Freshness today licenses discarding work forever. |
+
+These axes can overlap. A literal may be a permanent fact even when
+found by analysis. The equality between that literal and an open PHI is
+a separate claim. A stable identity does not imply a stable computation.
+A frontend that skips a branch based on a provisional inference has the
+same problem as an eager folder unless it retains a way to revisit it.
+
+### The real sealing boundary
+
+At `31f5d754` see [ssa_builder.rs](../../../../../crates/llvmkit-ir/src/ssa_builder.rs)
+and [position.rs](../../../../../crates/llvmkit-ir/src/ir_builder/position.rs).
+Reproduce production navigation with `python3 navigation.py` from here
+using rust-analyzer 1.96.0. It followed `add_phi_operands` to its definition,
+found uses of sealing, target admission, predecessor checks and trivial
+elimination, and located folder implementations. Hover shows `ins` borrows
+the positioned builder. Treat results as navigation given watcher and
+crate-cycle warnings.
+
+* `admit_target` checks the current state's sealed set. `terminate` commits
+  the terminator and predecessor occurrences together. `require_predecessors`
+  checks resumed state against the graph. That check compares edges.
+* `complete_block` marks the target sealed **before** draining pending PHIs.
+  A failure can leave pending work. Do not equate the bit with successful
+  resolution. `read_variable_in` can follow a sealed single predecessor
+  to an unsealed block and create an operandless PHI there.
+* `try_remove_trivial_phi` can replace registered users and retire a
+  provisional ID. It cannot update arbitrary consumer copies. An operation
+  that never existed in the graph cannot be reached through its use list.
+  `admit_fold_availability` still allows Unknown in ordinary modes. The
+  stronger proposal needs positive evidence.
+* Compare LLVM 22.1.4 [PHINode::hasConstantValue](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Instructions.cpp#L200-L216).
+  It reads incoming zero first and reasons over existing values. Do not
+  apply that premise to a pending operandless node. The
+  [ordinary constant folder](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/ConstantFolder.h#L69-L85)
+  can fold constant operands without inferring the eventual PHI.
+  LLVM's [SSAUpdater](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/Transforms/Utils/SSAUpdater.cpp)
+  repairs recorded uses. The session protocol belongs to LLVMKit.
+
+### A stale state can still publish an edge
+
+[Compiling downstream example](../erasure/examples/seal_scope.rs).
+Reproduce with `python3 replay.py` from here on the commit introducing
+this example, using the [lab setup](../erasure/rules.md#reproduce-this-series),
+Rust 1.96.0 and LLVM 22.1.4. Set `LLVM_LLI` to the matching lli executable
+if needed. See [provenance](../erasure/UPSTREAM.md#incremental-construction).
+
+```text
+entry (42) ───────────────▶ join → return rate
+   └────────▶ other (43) ────┘
+```
+
+Clone SSA state after returning the pending PHI. Seal join in the original.
+The trivial PHI disappears and the return becomes literal 42. A branch
+through that session refuses the sealed target. The **older clone** can
+still successfully append the edge from other. Its recorded predecessor
+list matches the graph before the append. It never learned about the seal.
+
+| Construction | No extra argument | One extra argument |
+|---|---:|---:|
+| Single state, both edges before sealing | 42 | 43 |
+| Older clone after sealing | 42 | 42 |
+
+These were actual lli exit codes before and after O2. Both graphs passed
+LLVMKit verification, LLVM assembly, use-list checks and opt verification.
+The clone's SSA finish rejects `ErasedValueId` and the original's rejects
+`SsaPredecessorsChanged`. The control deliberately examines the graph
+despite those errors. This is **not** a successful SSA finish producing a
+wrong answer. It is an accepted late mutation that violates the proposed
+stronger construction boundary. Detecting it at finish is too late for D17.
+
+**Recommendation.** Put the authoritative right to close or extend incoming
+edges with the graph owner. Clone observations and application data freely.
+Never clone independent authority to extend a closed target. A restored
+snapshot must consult the owner before changing the graph. Append-only
+issuers can transfer a unique capability instead of repeatedly scanning
+the CFG. General edits remain outside that guarantee. Keep this finding
+separate from the pre-existing [production defects](../erasure/issuer.md#two-open-production-defects).
