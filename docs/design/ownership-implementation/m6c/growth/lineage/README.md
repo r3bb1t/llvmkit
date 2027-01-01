@@ -20,9 +20,11 @@ No replacement of a published doctrine is implied.
 | Downstream compiler and wrong-answer controls | `python3 controls.py` |
 | Forwarding links and comparison counts in a disposable copy | `python3 forward.py` |
 | Closure, alternate writers and forwarding in the same disposable build | `python3 gate.py` |
+| Exact LLVM IDs after releasing SSA history | `python3 settle.py` |
 | External crate quality checks | `cargo +1.96.0 fmt -- --check` and `cargo +1.96.0 clippy --locked --all-targets -- -D warnings` |
 
-Use the checkout at `6530abf8` for the integrated experiments.
+Use the checkout at `6530abf8` for the integrated gate experiment.
+The settlement control and extended LSP queries follow `6d7e42b7`.
 Set `LLVM_AS`, `LLVM_OPT`, `LLVM_USELISTORDER` and `LLVM_LLI` to
 llvm-as, opt, verify-uselistorder and lli if the defaults differ.
 Set `TMPDIR` to a writable executable filesystem with space for a clean
@@ -363,6 +365,13 @@ typed edges, batches and late additions. A seal bit on only some paths
 cannot establish that invariant. The disposable build leaves the other
 low-level paths outside the test and cannot safely serve as a patch.
 
+The extended LSP trace follows `plain_edge_target` and `admit_edge`
+separately in ir_builder.rs. The latter handles seeded arguments.
+`push_case_checked` in instructions.rs reaches
+`require_no_block_parameters` in basic_block.rs. A parameter check
+is also used by unrelated code. Keep edge admission distinct and
+require it even on routes that do not run that parameter check.
+
 **Composition control.** The same temporary build includes the direct
 SSA resolution probe. Compared with the checked-in wrapper, emitted
 IR was byte-identical for the late nested loop, both cascades and both
@@ -449,7 +458,7 @@ No claim of mathematical equality follows from different keys.
    A fold that selects an operand inherits its status. A provisional
    automatic PHI generally needs settlement of the relevant simplifier,
    conservatively the end of SSA construction. At that point resolve
-   to the surviving exact object before releasing history. If handles
+   to the surviving exact object [before releasing history](#releasing-ssa-history). If handles
    must outlive construction, keep owner history or provide an explicit
    conversion boundary. No hidden finalization step for ordinary IR.
 
@@ -471,3 +480,53 @@ that need history. Keep direct exact IDs for permanent objects. Scope
 explicit SSA resolution to the owning construction lifetime initially.
 Choose a longer history lifetime only if a real consumer needs it.
 Keep D8 and production unchanged.
+
+## Releasing SSA history
+
+[Experiment](settle.py) · [Restricted read-only surface](settled.rs).
+Run `python3 settle.py` at the commit introducing the script.
+A different disposable build uses the same direct forwarding query for
+identity after normal SSA completion. It drops the query's requirement
+for an insertion point. No local operand or authority at a use is issued.
+The production checkout is unchanged. The test substitutes this code at the end of the receipt.
+
+```rust
+let mut done = owner.checked_graph().map_err(|(_, e)| e)?;
+let price = done.exact(job.old)?;
+let billed = done.exact(job.charged)?;
+let graph = done.release_history();
+assert_eq!(graph.observe(price)?, price);
+assert_eq!(graph.observe(billed)?, billed);
+```
+
+The driver also moves the owner through a queue, checks the argument's
+unchanged ID, refuses a peer capture and checks the same saved definition
+twice. The original captured price PHI has retired in both variants.
+The representative is a constant on the equal path and a surviving PHI
+on the other. The addition retains its original ID. The resulting IR is
+byte-identical to the ordinary receipt. Execution again gave 86 and 87
+or 86 and 89 before and after O2.
+
+The former construction owner cannot be reused. After releasing history,
+the settled resolver is moved and the graph accepts only exact typed IDs.
+The script checks those diagnostics and deliberately offers no conversion
+from a definition key alone. Copies can still sit in application state.
+They cannot force the graph to recreate the discarded map.
+
+`checked_graph` here consumes the lab owner on success and returns the
+actual owner with the error on refusal. A separate unfinished graph tests
+that path. It stands in for a boundary where completion is already
+required. This experiment adds no reason to require a second finish
+operation on ordinary construction. If an application needs no captured
+history it needs no such export protocol.
+
+**Cost and limits.** The disposable code retains the entire SSA state
+until release. It borrows an unpositioned writer for path compression,
+including today's fallible declaration-scope ID reservation in
+`SsaBuilder::with_folder_for_function`. That is unnecessary authority
+for a settled query. Prefer a private lookup on the owning state, isolated
+from instruction insertion. The production resolver's temporary path
+vector can allocate on forwarding. Do not infer allocation freedom.
+The strongest permanent-ID guarantee here comes from the restricted
+owner excluding every subsequent simplification. Verification alone
+would not exclude one.

@@ -273,7 +273,10 @@ Availability at a new use is a separate premise. Keep temporary operands
 usable directly in arithmetic. Require no capture for ordinary emission.
 Copying application data neither duplicates a writer nor restores an
 earlier set of graph facts. Moving the owner preserves its identity.
-See the [consumer experiment](growth/lineage/README.md#retaining-an-earlier-read).
+Make the lifetime of simplification history explicit. Exact LLVM IDs
+must remain independently usable after the owner releases that history.
+See the [consumer experiment](growth/lineage/README.md#retaining-an-earlier-read)
+and [settled lookup](growth/lineage/README.md#releasing-ssa-history).
 
 ### Downstream design test
 

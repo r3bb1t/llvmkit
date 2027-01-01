@@ -27,4 +27,21 @@ def trace():
                 (x.get("uri") or x["targetUri"]).split("/")[-1] for x in out))[:8], flush=True)
 
 
-editor.run(ROOT, trace)
+def all_routes():
+    trace()
+    for file, needle, name, kind in [
+        ("ir_builder.rs", "fn plain_edge_target<T>(", "plain_edge_target", "refs"),
+        ("ir_builder.rs", "fn admit_edge<'args>(", "admit_edge", "refs"),
+        ("instructions.rs", "fn push_case_checked<R, Target>(", "push_case_checked", "refs"),
+        ("instructions.rs", "require_no_block_parameters(self.module, target.slot_trusting_same_module())",
+         "require_no_block_parameters", "defn"),
+        ("ssa_builder.rs", "declaration_scope: module.next_ssa_builder_id()", "next_ssa_builder_id", "defn"),
+        ("ssa_builder.rs", "fn admit_definition(&self, slot: ValueSlot)", "admit_definition", "refs"),
+    ]:
+        out = query(IR + file, needle, name, kind)
+        assert out, name
+        print(name, kind, len(out), sorted(set(
+            (x.get("uri") or x["targetUri"]).split("/")[-1] for x in out)), flush=True)
+
+
+editor.run(ROOT, all_routes)

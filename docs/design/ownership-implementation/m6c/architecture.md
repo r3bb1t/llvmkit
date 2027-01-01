@@ -704,6 +704,11 @@ fallible backend. [Nested loops](growth/lineage/examples/nested.rs) need
 no captures. These examples do not add fallibility to already admitted
 arithmetic in the target design.
 
+The [settlement experiment](growth/lineage/README.md#releasing-ssa-history)
+resolves selected captures to surviving exact IDs after construction,
+releases the SSA history and moves the module. This supports a bounded
+history lifetime without making ordinary LLVM lookup depend on SSA.
+
 ### Static and dynamic mathematics
 
 ```rust

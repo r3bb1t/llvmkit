@@ -78,3 +78,16 @@ LLVM has no equivalent SSA session restore contract. The graph-local
 cell, comparison of raw versus restricted writers and joint run with
 the forwarding probe are Rust research only. All source instrumentation
 is inside a disposable copy made by forward.py.
+
+### Settlement and exact object lookup
+
+`settle.py` and `settled.rs` reuse the receipt and direct forwarding
+comparison above. Compare crates/llvmkit-ir/src/ssa_builder.rs finish,
+with_folder_for_function and resolve, plus the llvmorg-22.1.4
+ValueHandle.h distinction between exact references and WeakTrackingVH.
+The Rust-only experiment removes position from a diagnostic identity
+query, checks the consumed owner, refusal recovery and post-release
+compiler errors. No upstream expectation of SSA export or history
+ownership. The additional navigation.py queries follow admission of
+plain, seeded and switch edges, definition checks and the writer's
+declaration scope using the existing stdio client.
