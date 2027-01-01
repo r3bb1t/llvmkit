@@ -152,6 +152,8 @@ impl Unit<Active> {
     /// Structural test oracle plus a missing-entry check. No authority to close any body.
     /// This does not certify every private SSA obligation.
     pub fn audit(&self) -> IrResult<String> {
+        // Check the graph first. Missing work must not mask an interrupted write.
+        self.module.verify_borrowed()?;
         for slot in &self.extra.0 {
             if slot.state.block_count() == 0 {
                 return Err(IrError::SsaUnfilledBlock {
@@ -159,7 +161,6 @@ impl Unit<Active> {
                 });
             }
         }
-        self.module.verify_borrowed()?;
         Ok(self.prefix())
     }
 }

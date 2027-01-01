@@ -4,7 +4,12 @@ Research only, based on `8d8d7715`. The [previous placement decision](../growth/
 is approved. [Production findings](../production-findings.md) remain open.
 The [consolidated proposal](../architecture.md) governs this experiment.
 
-Investigate three different requirements independently.
+[Recommendation](decision.md) · [ordinary frontend](examples/frontend.rs)
+· [simultaneous local loans](examples/incremental.rs) ·
+[layout and work counts](#cost-of-keeping-functions-open) ·
+[position reuse](#can-the-alternating-path-avoid-those-repeated-position-checks)
+
+The study separates three requirements.
 
 1. Can an application leave many bodies unfinished, call forward declarations
    and resume in any order allowed by each body?
@@ -12,9 +17,35 @@ Investigate three different requirements independently.
    publication and one authoritative graph?
 3. What would actual parallel emission have to isolate or coordinate?
 
-The evidence needed is a production path trace, ordinary and scoped downstream
-programs, compiler controls, differential execution and layout and work counts.
-Keep the prototype outside production. M7 remains paused.
+**Conclusion for review.** Schedule arbitrary unfinished bodies using short
+exclusive visits. Two disjoint local points can retain separate operands
+while sharing a single publisher by turns. Ordinary callers need no
+explicit publisher. No same-module parallel IR mutation was implemented.
+M7 remains paused.
+
+### Reproduce this study
+
+Use Rust and rust-analyzer 1.96.0 with the [existing environment](../erasure/rules.md#reproduce-this-series).
+Set LLVM_AS, LLVM_OPT, LLVM_USELISTORDER and LLVM_LLI to the respective
+22.1.4 binaries. Use a writable TMPDIR with room for an isolated build.
+Run from this directory. The private builds use the repository-relative
+paths and dispose of their own temporary copies.
+
+```sh
+cargo +1.96.0 check --locked --examples
+cargo +1.96.0 run --locked --example layout
+python3 navigation.py
+python3 consumer_lsp.py
+python3 replay_frontend.py
+python3 controls.py
+python3 measure.py
+python3 window_check.py
+python3 combined_check.py
+```
+
+The position and combined probes deliberately live outside examples/.
+They depend on a private copy and are compiled by their respective
+runners. The other Rust examples use the unmodified repository crates.
 
 ## Trace the actual boundary
 
@@ -376,3 +407,65 @@ callbacks, other layout writers or damaged publication state can safely
 skip checks. Changing that contract requires a new proof. A sealed
 position capability must never be treated as evidence of general
 availability or coherence.
+
+## Two live functions and one interrupted publication
+
+Run `python3 combined_check.py`. The [disposable integration](combined_check.py)
+reuses the earlier [graph-owned seal](../growth/lineage/gate.py) and
+[private forwarding probe](../growth/lineage/probe.rs) with the split
+adapter. [Capture](capture.rs) keeps the diagnostic original ID private.
+The [client](combined.rs) uses lexical and scoped construction on one
+owner. Its two live points alternate turns **before** the late edge.
+
+```text
+compute(x)                                  main(argc)
+  x == 0 ? left : right
+  left sets out = x  ──┐
+  right arrives later  │
+                       ▼
+  join reads out, saves it
+                       ───────────────────► call compute(argc - 1)
+                                            save answer, pause
+  resume with the same local operand
+  save out + 2
+  release both points
+  publish right → join, seal join
+  explicitly resolve both captures
+  return out + (out + 2)                   return answer + 3
+```
+
+The caller refuses to resolve the callee's capture. A sibling call
+leaves the callee's current local usable. The callee's own later edge can
+change the result of simplifying the join. In the equal case, the private
+PHI retires, the old exact identity fails and the SSA capture follows one
+link. The emitted addition remains the same instruction. In the unequal
+case right assigns x + 1 and both identities survive. The client explicitly
+resolves only at the original point. It does not infer general dominance.
+
+| Late assignment | PHIs | SSA hops for read / addition | lli raw and O2 for argc 1, 2, 7, 30 |
+|---|---:|---|---|
+| x | 0 | 1 / 0 | 5, 7, 17, 63 |
+| x + 1 | 1 | 0 / 0 | 5, 9, 19, 65 |
+
+A separate run cuts each of three real writes by unwinding immediately
+after the selected operation. The caller's call has registered uses
+before block linkage. The unequal callee has registered its first PHI
+input. The equal callee has replaced and erased the redundant PHI.
+The incoming cut needs unequal values because the equal path skips
+incoming publication. The harness requires an actual unwind at the site.
+
+All three cuts blocked the sibling writer, subsequent owner audit,
+callee-use query and resumed caller with MutationInterrupted. The call
+cut tests the other point *inside* the live pair. The two PHI cuts test
+re-entry after the pair ended. Interrupted modules never execute. This
+tests containment at those sites only. It demonstrates neither recovery
+nor general unwind safety.
+
+One test leaves a third claimed function empty. The first read-only
+harness reported the missing entry before asking about graph health,
+masking interruption. Running the graph check first fixed the research
+adapter. The required precedence is coherence before ordinary observation.
+This does not require full verification at each emission. None of these
+experiments remove the prior publication controls, optimize the private
+SSA forwarding lookup or combine SSA with the separate low-level
+position fast path.

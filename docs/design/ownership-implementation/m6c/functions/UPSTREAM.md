@@ -65,3 +65,13 @@ directory. The matching local sources were consulted.
   equivalent. Compare the explicit completion loop in ssa_builder.rs.
   The executed function is the identity by the semantics of call, br
   and ret in the pinned LangRef.
+
+* combined_check.py reuses the [graph closure experiment](../growth/lineage/gate.py),
+  [private SSA forwarding probe](../growth/lineage/probe.rs) and the
+  [interruption approach](../growth/faults.py). capture.rs limits retained
+  values to the original block. combined.rs is a new downstream composition
+  of the earlier cases, with an independent branch-sensitive arithmetic
+  oracle. Compare llvmorg-22.1.4 LangRef phi incoming uses, call, add, ret and
+  [Verifier.cpp](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Verifier.cpp).
+  Rust unwinding between registration and linkage, private receipts and
+  refusing access through a sibling have no upstream LLVM test equivalent.
