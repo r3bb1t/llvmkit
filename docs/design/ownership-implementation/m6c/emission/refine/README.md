@@ -15,7 +15,7 @@ parser work, analysis and performance outside this investigation.
 
 - [x] Remove caller guards from exclusive construction. Check independent
   owners and consecutive definitions, including adversarial contexts.
-- [ ] Keep each signature in one place. Compare immediate definition with
+- [x] Keep each signature in one place. Compare immediate definition with
   an existing declaration.
 - [ ] Compare concrete restricted reborrows and sealed capabilities.
 - [ ] Carry runtime exact shapes through shared generic loops.
@@ -45,3 +45,7 @@ The lab has its own Cargo workspace with the actual LLVMKit IR crate
 as a path dependency. The executable examples are downstream crates.
 To avoid committing generated objects set `CARGO_TARGET_DIR` outside
 the research directory.
+
+## Signatures
+
+[Why the type belongs at creation](signatures.md). The same function builder opens an exclusive or scoped entry. The old fixed `open` shorthand from `2d3571cc` is superseded here.

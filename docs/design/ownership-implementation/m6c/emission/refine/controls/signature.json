@@ -1,0 +1,6 @@
+{
+ "wrong_decl":["E0308","f64"],
+ "arity":["E0308","tuple"],
+ "void":["E0599","ret_void"],
+ "wrong_return":["E0308","f64"]
+}
