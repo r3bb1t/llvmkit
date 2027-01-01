@@ -83,11 +83,15 @@ ir_builder.rs int_binop_outcome still takes an opcode and kind constructor
 separately. The verified same-space cast reproducer is a concrete reason
 to test drift between instructions.rs, ir_builder.rs and verifier.rs.
 
+## Folding
+
+[Complete hook inventory, counterexamples and recommendation](fold-coverage.md).
+The release has 15 Fold and two distinct pointer creation hooks.
+The inverse-cast experiment exercises non-operand reuse against LLVMKit.
+
 ## Remaining trials
 
-1. Bound the folder answer vocabulary against IRBuilderFolder and real
-   non-operand replacements.
-2. Compare hand-written, declarative and generated rules across production
+1. Compare hand-written, declarative and generated rules across production
    responsibilities. Corrupt shared semantics and compare validators.
-3. Measure Rust compilation, navigation, downstream errors and update
+2. Measure Rust compilation, navigation, downstream errors and update
    behaviour before recommending a boundary.
