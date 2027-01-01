@@ -1,6 +1,11 @@
 # Instruction emission · research index
 
-Start at LLVMKit `038fed9e` on `feature-71/m6-in-progress`. The
+**Open the [recommendation](recommendation.md) first**, then the
+[instruction reference](reference.md). The [mixed caller](lab/examples/signatures.rs)
+and [application](lab/examples/application.rs) show exactly how much
+annotation reaches application code.
+
+Baseline at LLVMKit `038fed9e` on `feature-71/m6-in-progress`. The
 [stronger D17 objective](../doctrine-drafts.md#d17-validity-by-construction)
 is approved. Exact signatures, amendments to the published doctrines and
 production changes still need review. All code here is experimental.
@@ -19,7 +24,7 @@ M7 remains paused.
 - [x] Exercise PHIs, branches, switches, calls and required suffixes.
 - [x] Inspect completion, inference, hover and diagnostics in an external
   consumer with rust-analyzer.
-- [ ] Consolidate the reference, consumer examples, actual limits and
+- [x] Consolidate the reference, consumer examples, actual limits and
   implementation order. Compare alternative names and property surfaces.
 
 Read [previous trials](../validity/construction/README.md),
@@ -39,7 +44,7 @@ driver builds the isolated lab and reuses the independent M6C reader.
 `EMISSION_TARGET` separately for the lab if desired. The reader needs
 the repository's locked dependencies. Warnings in the lab are rejected.
 
-## Regular expressions and shapes
+## Arithmetic expressions and shapes
 
 [Inference and folding](arithmetic.md) and the [caller](lab/examples/arithmetic.rs)
 cover arithmetic, selected casts, comparisons and both lane count kinds.
@@ -69,7 +74,8 @@ runner exercises persistence, mismatch, foreign relations and escape.
 [Editor evidence](editor.md) records inference and diagnostics.
 Run `python3 editor.py` here. The [application](lab/examples/application.rs)
 executes shared helpers with native arithmetic and an IR builder.
-The deliberate caught application panic in the driver is expected.
+The deliberate caught panics in the application and typed issuer examples
+are expected. The test process itself must succeed.
 
 ## Internal evidence
 
@@ -100,3 +106,54 @@ and semantic validation.
 one module type. [The general return helper](ownership.md#vary-the-signature-within-the-same-loop)
 projects LLVMKit's `FunctionSignature::Ret`. The LSP driver checks
 that only the applicable return is suggested.
+
+## Checkpoint trail
+
+Use `git log --oneline 038fed9e..HEAD -- docs/design/ownership-implementation/m6c`
+from the repository root. The production source remains at the baseline.
+
+| Revision | Evidence added |
+| --- | --- |
+| `fd79ed2c` | Narrow scope and approved objective |
+| `901347d5` | Stable loop, ownership failures, direct and scoped identity |
+| `d80f6100` | Arithmetic, literal and vector constraints, folding |
+| `c0b5f554` | Memory, schemas, dynamic field selection, atomics, IDs |
+| `2301ca76` | Late PHI input, switch retry and callable constraints |
+| `1bb2bb07` | Match runtime widths once |
+| `5abcf89d` | Editor probes, backend-independent application and interruption |
+| `fea20c85` | Private typed instruction records |
+| `3ff32e76` | Reference coverage against LLVM release and main |
+| `bbeb7e19` | Mixed signatures and return projection |
+| `0d356df7` | Header projection from the actual signature, single return slot |
+
+## Reproduction and handoff
+
+Run in this directory with the Rust toolchains and Cargo dependencies
+installed. The selected toolchains here were 1.96.0 and stable 1.101.0.
+Use separate target directories for the workspace and lab if desired.
+
+```sh
+python3 run.py 1.96.0
+python3 run.py stable
+python3 editor.py
+cargo +1.96.0 fmt --manifest-path lab/Cargo.toml -- --check
+cargo +1.96.0 clippy --manifest-path lab/Cargo.toml --locked --all-targets --no-deps -- -D warnings
+cargo +1.96.0 run --locked --manifest-path lab/Cargo.toml --example signatures -- 129
+cargo +1.96.0 run --locked --manifest-path lab/Cargo.toml --example width -- 97
+```
+
+At lab revision `0d356df7`, each `python3 run.py` invocation above
+reported 51 expected compiler rejections including the separate
+production IrField bound and 10 parsed and verified emitted modules.
+The consolidated driver additionally compiles the Rust snippets from
+[the recommendation](recommendation.md) as a single external caller and
+checks its output in the same reader. The original Record program also
+uses the real module verifier. These checks cover the research workspace.
+The complete production workspace and full upstream differential suite
+are separate implementation gates.
+
+The remaining decisions and implementation gates are in
+[the recommendation](recommendation.md#suggested-implementation-order-after-approval).
+The direct identity spelling, extent of naming shortcuts and actual
+per-operation publication proofs need review. Stop before production
+work or any M7 changes.

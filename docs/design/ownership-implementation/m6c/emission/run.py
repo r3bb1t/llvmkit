@@ -21,6 +21,25 @@ def artifact(rows, target):
     result, = libraries
     return result
 
+def recommendation_caller():
+    """Exercise the actual Rust snippets in the review, including helper composition."""
+    blocks = (HERE / "recommendation.md").read_text().split("```rust\n")[1:]
+    direct, scoped, helpers = [part.split("\n```")[0] for part in blocks]
+    define, loop = direct.split("\n\nfor declaration")
+    functions, use = helpers.split("\n\nlet a = increment")
+    return "\n".join([
+        "#![forbid(unsafe_code)]", "use emission::*;", define, functions,
+        "fn main() {", "let mut storage = Storage::default();",
+        "let mut module = storage.module().unwrap();",
+        "let declarations = (0..5).map(Declaration);", "for declaration" + loop,
+        "let d = Declaration(9);", scoped,
+        "let module = module.define(d.typed::<fn(i64,i64)->i64>(), |f| {",
+        "let mut entry = f.append_block();", "let offset = entry.alloca::<i64>();",
+        "let (x, _) = entry.params();", "entry.store(x, offset);",
+        "let a = increment" + use, "entry.ret(c)", "});",
+        r'println!("; case review\n{}",module.ir());', "}",
+    ])
+
 def run():
     sp.run(["rustc", TOOLCHAIN, "-V"],check=True)
     env = dict(os.environ)
@@ -71,7 +90,14 @@ def run():
                 print(name,code,next(e["message"] for e in errors if e["code"]["code"]==code))
                 count += 1
         print("Rejected",count)
-        texts = []
+        review = Path(tmp) / "review.rs"
+        review.write_text(recommendation_caller())
+        sp.run(compiler(review, out, "--extern", "emission="+str(library),
+            *["-Ldependency="+path for path in paths]), check=True)
+        result = sp.check_output([out], text=True)
+        assert result.startswith("; case review") and "mul i64" in result
+        texts = [result]
+        print("recommendation passed")
         for name,exe in sorted(binaries.items()):
             text = sp.check_output([exe],text=True)
             if text:
