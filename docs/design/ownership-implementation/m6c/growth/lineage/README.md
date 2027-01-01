@@ -222,3 +222,30 @@ old price + 1 + argc). Assigning both swap destinations from the second
 source first diverged at argc 3, giving 51 instead of 48. A copied job
 may contain stale application intent. The graph protects IR invariants,
 not the caller's choice between two valid variables of the same type.
+
+## What reopening costs today
+
+[Warm caller](examples/visits.rs) · `python3 forward.py` at the commit
+adding that caller. In the disposable source the counter sits immediately
+before the real `predecessors_match` call inside `require_predecessors`.
+Only the delimited reads are counted, after preloading x and before
+returning it. Compare the same eight reads in each case.
+
+| Reader | Calls to compare recorded and actual incoming edges |
+|---|---:|
+| One block visit | 1 |
+| Reopen block within one lexical root each time | 8 |
+| Reopen block through a fresh scope each time | 8 |
+
+All emitted identical IR. The driver also executes it on argc 1 and 2.
+The cache belongs to the underlying writer. Reopening constructs a new
+writer in this adapter. Scope syntax alone does not explain the extra
+work. These are comparison calls, **not** per-edge counts or timings.
+
+The production check guards a genuine threat from independently writable
+state. Only after every edge writer and incoming query shares one
+authoritative graph can a new visit trust that source directly. Preserve
+admission of foreign labels, missing variables, completed bodies, closed
+destinations and interrupted state where still possible. Do not remove
+the existing check in isolation. No new predecessor comparison is
+intrinsic to arithmetic between already admitted local words.

@@ -45,3 +45,12 @@ Rust-only visibility, borrowing, generativity, forgetting, rust-analyzer
 and semantically wrong same-type substitutions. No corresponding LLVM
 C++ API checks. Use the same LLVM 22.1.4 independent execution pipeline
 and the application recurrence, including negative execution controls.
+
+### Visits
+
+`examples/visits.rs` and the delimited comparison count in `forward.py`
+are Rust-only measurements of the existing checked_predecessors cache
+in crates/llvmkit-ir/src/ssa_builder.rs. See its require_predecessors and
+the changed-edge control in crates/llvmkit-ir/tests/ssa_publication.rs.
+No upstream performance expectation. The execution oracle is the unchanged
+function argument.
