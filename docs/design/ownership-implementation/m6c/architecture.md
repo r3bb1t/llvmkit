@@ -12,6 +12,11 @@ See the [combined investigation](growth/README.md) for experiments
 following that decision. Published wording and implementation status
 remain separate.
 
+**New proposal after d606d50c.** The [SSA identity study](growth/lineage/README.md)
+refines D12, D13 and D16. Keep provisional LLVM objects private to
+automatic SSA. Permit optional typed retention of a particular operand
+across visits. Approval of the public interface remains open.
+
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
 · [Consumer API](#future-consumer-experience)
 · [Decision audit](#decision-audit) · [Composition review](#composition-review)
@@ -215,6 +220,10 @@ construction or the owner explicitly maintains the affected computation.
 Distinguish usability now from permanence of identity. An identity fold
 on a provisional input must preserve its restrictions.
 
+**Proposed clarification.** Distinguish closed incoming edges, completed
+inputs, survival of an object and a stable semantic conclusion. A complete
+PHI in a sealed join [can disappear later](growth/lineage/README.md#sealed-here-simplified-later).
+
 ### D13. Enforce the same invariants inside LLVMKit
 
 **Approved for the draft.** Both construction styles use handwritten
@@ -232,6 +241,13 @@ premises of its particular law. Existing registered uses can follow a
 maintained SSA replacement. An unrecorded application decision cannot.
 See the [capability recommendations](growth/README.md#recommendation)
 for the proposed implementation boundary.
+
+**Proposed clarification.** Block every route to a closed destination
+before publication. Keep the sole writable bindings and pending input
+records with the owner. Never restore them from copied application state.
+Use one coherent transition for registered replacement, exact retirement
+and authorized SSA forwarding. The [D13 draft](doctrine-drafts.md#d13-enforce-invariants-inside-the-implementation)
+specifies the failure boundary.
 
 Require the same structural evidence for every replacement. Attach semantic
 responsibility to the code that chooses it. **LLVMKit-recognized rewrites**
@@ -270,6 +286,12 @@ freshness need their own evidence. Copying an ID transfers none of these
 permissions. A mutable reference alone permits replacement of its referent.
 When a helper must preserve its destination, bind the destination or
 restrict the operations it can perform.
+
+**Proposed clarification.** An exact LLVM ID has one fixed referent.
+Read a typed variable at a program point to obtain the current binding.
+Resolve an optionally saved SSA definition explicitly to use the operand
+captured before a reassignment. Only this last lookup can follow SSA
+simplification on behalf of the capture. None grants mutation rights.
 
 ### D17. Construct structurally valid completed modules
 
@@ -351,7 +373,8 @@ interner, names or revision counters.
 | Reborrow the same append point | All local operands already usable there | The short writer loan only |
 | End a visit and move the owner | Exact typed identities, origin and immutable relationships saved intact | Current writer, owner and liveness for independent inputs, availability at this use |
 | Reopen a matched pair | Equality of these same immutable endpoints | New local evidence. Replacing either endpoint needs a new relation. |
-| Extend a predecessor list | PHI identity, admitted result type and recorded occurrences | Inferences depending on the predecessor set, including downstream inferences |
+| Extend an open predecessor list | Explicitly permanent PHI identity, admitted result type and previously registered edges | Inferences that depend on the predecessor set, including downstream inferences |
+| Simplify a private SSA PHI | Original capture key, exact shape and meaning through maintained uses | Resolve the representative explicitly. A retired LLVM key cannot denote it. |
 | Change an operand while keeping the result | Surviving identity and any guaranteed unchanged type | Old occurrence, old computation, dependent matches and analyses |
 | Detach, erase or clone | Detachment can preserve identity. Historical keys remain comparable. | Placement after detach. Erasure retires the ID. A clone needs a new identity and explicit correspondence. |
 | Rebuild a module from analysis | Consumer-owned knowledge and deliberate mapping | All owner-relative relationships in the destination |
@@ -657,6 +680,30 @@ error after several accepted operations must not cause blind replay.
 [Before and after termination errors](emission/refine/roots/examples/reopen.rs)
 · [Ordinary typed local keys](erasure/examples/frontend.rs).
 
+The `block.id(x)` sketch assumes permanent inputs and results throughout
+this straight-line example. A general fold that can return a provisional
+input must preserve that possibility. For automatic SSA the proposed
+alternative is to store a variable or explicitly retain the earlier
+operand as appropriate.
+
+```rust
+// Local words are ordinary arithmetic operands.
+let price = b.read(rate)?;
+let next = b.increment(price)?;
+let quote = b.retain(price)?;
+b.set(rate, next)?;
+
+// Another visit to the same open block, possibly after PHI simplification.
+let earlier = b.resolve_ssa(quote)?.value;
+let now = b.read(rate)?;
+let sum = b.int_add(earlier, now)?;
+```
+
+The [compiling receipt](growth/lineage/examples/receipt.rs) uses today's
+fallible backend. [Nested loops](growth/lineage/examples/nested.rs) need
+no captures. These examples do not add fallibility to already admitted
+arithmetic in the target design.
+
 ### Static and dynamic mathematics
 
 ```rust
@@ -936,10 +983,11 @@ even when the current writer is elsewhere. Check every parallel occurrence
 and reject contradictions before committing a batch.
 
 A provisional SSA placeholder that can disappear during sealing cannot
-also be a promised permanent definition. Either preserve a published PHI
-or expose a distinctly provisional role until an exact definition exists.
-Keep exact IDs stable across construction. Never follow a replacement
-implicitly. The choice of general SSA algorithm remains open.
+also be a promised permanent definition. Preserve deliberately published
+PHIs. For automatic SSA prefer a local operand with optional explicit
+SSA retention. Never redirect an ordinary ID. Do not infer permanent
+identity from a local seal. The [recommendation](growth/lineage/README.md#recommendation)
+defines the conditions for extracting an exact key.
 [Repeated destinations](decisions.md#repeated-destinations) ·
 [Existing PHI retirement](README.md#incoming-values-and-the-lifetime-of-a-phi).
 

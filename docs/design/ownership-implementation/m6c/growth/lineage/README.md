@@ -5,6 +5,32 @@ Research starting at `d606d50c` on feature-71/m6-in-progress. The
 by SSA from guesses that have no entry in the graph. The [state fork](../README.md#a-stale-state-can-still-publish-an-edge)
 is the regression to beat. Production and M7 remain paused.
 
+**Review checkpoint.** Start with the [recommendation](#recommendation)
+and [what a seal must protect](#where-the-seal-must-live). The
+[receipt](examples/receipt.rs) keeps an earlier operand. The
+[loop](examples/nested.rs) uses only current variables. See
+[D12, D13 and D16](../../doctrine-drafts.md) for proposed amendments.
+No replacement of a published doctrine is implied.
+
+| What to reproduce | Run here with Rust and rust-analyzer 1.96.0 and LLVM 22.1.4 |
+|---|---|
+| Current SSA definitions, references and editor navigation | `python3 navigation.py` |
+| Emitter hovers and completions | `python3 editor_check.py` |
+| Loops, late edges, retained operands, rejection and execution | `python3 cases.py` |
+| Downstream compiler and wrong-answer controls | `python3 controls.py` |
+| Forwarding links and comparison counts in a disposable copy | `python3 forward.py` |
+| Closure, alternate writers and forwarding in the same disposable build | `python3 gate.py` |
+| External crate quality checks | `cargo +1.96.0 fmt -- --check` and `cargo +1.96.0 clippy --locked --all-targets -- -D warnings` |
+
+Use the checkout at `6530abf8` for the integrated experiments.
+Set `LLVM_AS`, `LLVM_OPT`, `LLVM_USELISTORDER` and `LLVM_LLI` to
+llvm-as, opt, verify-uselistorder and lli if the defaults differ.
+Set `TMPDIR` to a writable executable filesystem with space for a clean
+build. The most recent editor runs reported watcher warnings and the
+production workspace also reported dependency cycles. Navigation
+returned the referenced definitions. Do not treat reference counts
+as an exhaustive inventory.
+
 ## Questions to test
 
 * Does keeping just a variable or a block and variable identify the
@@ -345,3 +371,103 @@ The one-variable receipt gave 86 and 87 or 86 and 89 as before in both
 execution modes. The protected caller combines the non-cloneable owner,
 graph-local closure and explicit forwarding. The raw controls intentionally
 bypass the first of these to show why the others alone cannot suffice.
+
+## Recommendation
+
+Make local arithmetic the default. Keep the LLVM identities of automatic
+placeholders private. Expose a distinct optional **typed SSA definition**
+for a caller that wants to keep an earlier operand. Neither a fresh guard
+nor a capture belongs on each arithmetic operation. The names below are
+illustrative. The receipt and loop links above are compiling Rust.
+
+| Caller wants | Keep | On return |
+|---|---|---|
+| The exact function parameter, instruction result or explicitly published PHI | The corresponding typed LLVM ID | Resolve that object only. If retired, fail. Check availability separately. |
+| Whatever value a source variable currently has at this point | Typed SSA variable | Read the current binding. Missing strict inputs can still be an error. |
+| The operand obtained before a write | Optional typed SSA definition | Explicitly resolve the capture, following only its authorized simplifications. Admit it at the intended use. |
+| The same temporary result in the next helper | Local typed operand | Pass it directly inside the same admitted visit. |
+
+The SSA definition identifies the captured operand. Its runtime bits may
+differ from one execution to the next. Saving the same underlying term twice
+need not create distinct identities. If a frontend distinguishes writes
+of the very same value, it can record that source event itself. Keep
+the original capture key stable when two distinct terms later converge.
+Compare resolved representatives explicitly for current object equality.
+No claim of mathematical equality follows from different keys.
+
+### Alternatives
+
+* **Only variables and locals** cover the entire nested example and
+  avoid provisional public handles. The receipt refutes the stronger
+  claim that the current binding recovers every earlier operand. Users
+  can introduce a distinct variable for every chosen read. The fallback
+  implements exactly this and measures its cost.
+* **Keep all published PHIs** works for deliberate block parameters.
+  Use this where the consumer asks for an actual LLVM object. Applying
+  it automatically forces the graph to keep redundant PHIs or defer
+  their removal to an edit. Simply asking for a handle must never
+  change which simplifications run.
+* **Exact ID or retirement error** preserves identity. It leaves no way
+  to find the equivalent operand after retirement. Redirecting the
+  ordinary key silently would also change worklist and equality semantics.
+* **Private placeholders plus optional explicit SSA resolution** support
+  both clients. Reuse existing links instead of allocating an application
+  callback, shadow IR or permanent alias variable per captured use.
+  Do not offer general tracking of arbitrary replacements.
+
+### Freeze only the fact needed
+
+1. A graph owns the sole mutable function state. Keep predecessor
+   occurrences, pending input work, bindings and forwarding under that
+   owner. Private indexes must agree with the structural registrar.
+   Reentry borrows this state. A move keeps the owner. An independent
+   copy has a different identity. No stale snapshot installation.
+2. Ending an instruction stream and closing incoming edges are
+   independent. Admit each whole edge operation against its source,
+   target, occurrence constraints and current closure. Statically scoped
+   rights may discharge this once if they really exclude closure until
+   used. Persistent labels alone require admission. After closure,
+   pending inputs can still exist and retries must respect prior progress.
+3. Before a provisional operand can be retired, end any loan carrying
+   its raw local identity or explicitly maintain that local interpretation.
+   Do not allow a helper, implicit completion or callback to bypass this
+   rule. During simplification, resolve incoming operands again after
+   recursive reads. Redirect registered uses and retire the original
+   coherently with the owner's same-type SSA link. Revisit affected PHIs.
+   A link goes from a newly retired incarnation to a different live
+   representative under one owner. Only live endpoints can retire next.
+   That order rules out redirect cycles even for cyclic PHIs. Do not
+   reuse retired keys while retained definitions can resolve them.
+4. Save opaque typed source keys only on request. Admit independent
+   captures against owner, function, incarnation, type relationship,
+   liveness of the winner and availability at the use. Preserve established
+   facts and amortize lookup across local reuse. Store no stale writer.
+   Repeated lookups may use path compression. No TLS or global lease.
+5. Give a permanent typed LLVM ID as soon as construction guarantees
+   that object's survival. Known permanent parameters and actual
+   non-retirable emitted instructions can qualify immediately.
+   A fold that selects an operand inherits its status. A provisional
+   automatic PHI generally needs settlement of the relevant simplifier,
+   conservatively the end of SSA construction. At that point resolve
+   to the surviving exact object before releasing history. If handles
+   must outlive construction, keep owner history or provide an explicit
+   conversion boundary. No hidden finalization step for ordinary IR.
+
+### Evidence limits
+
+This study establishes the distinction for a movable i32 caller on the
+existing engine. The adapter limits retained use to the same still-open
+block. A general use in another block needs separate dominance or edge
+evidence. The experiment does not prove arbitrary call reentrancy, slot
+reuse, dynamic shape preservation through every replacement, or coverage
+of all edge writers. The diagnostic ID checks, hop count, current
+fallible backend, and verification harness belong to this experiment.
+Production panic freedom, verifier removal and universal zero-cost
+admission do not follow. Preserve the [interruption controls](../README.md)
+and [other open defects](../../erasure/issuer.md#two-open-production-defects).
+
+**Proposed policy for review.** Start with SSA capture only for callers
+that need history. Keep direct exact IDs for permanent objects. Scope
+explicit SSA resolution to the owning construction lifetime initially.
+Choose a longer history lifetime only if a real consumer needs it.
+Keep D8 and production unchanged.

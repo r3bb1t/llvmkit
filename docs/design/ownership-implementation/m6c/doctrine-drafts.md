@@ -26,6 +26,17 @@ operation may depend only on the latter, unless the owner explicitly
 maintains the affected computation as its premises change. Expiring an
 analysis result cannot restore a discarded computation.
 
+**Proposed SSA clarification.** Establish separately the identity of
+an object, the operand available at a use, closure of the incoming edge
+multiset, completion of the required inputs, survival under permitted
+simplifications and any claim about runtime values. Closing one block
+cannot certify dependencies in another block. A complete PHI with
+distinct inputs today can still disappear. A permanent addition can
+change its registered operand and produce different bits along different
+paths. Neither event erases the established integer width. An identity
+fold inherits any provisional status of the operand it returns.
+See the [sealed join counterexample](growth/lineage/README.md#sealed-here-simplified-later).
+
 Preserve dimensions independently and bind a relationship to the exact
 objects it describes. An unknown lane count cannot erase a known i32
 element. A dynamic source cannot erase a known cast destination. Store
@@ -72,6 +83,24 @@ irreversible. Check the dependencies of the particular law. Preserve
 immediate emission and folds independent of provisional facts. A custom
 author owes refinement under permitted extensions too. Neither a fresh
 observation nor local predecessor sealing proves an arbitrary conclusion.
+
+**Proposed SSA clarification.** The graph owner alone controls predecessor
+closure, outstanding inputs, variable bindings and simplification links.
+All writers that can extend the graph must obtain that authority or
+be excluded. Admit the entire proposed edge batch against the current
+destinations before writing, including repeated targets and later switch
+cases. No cloned or restored work item can reopen a closed destination.
+Distinguish closing incoming edges from successfully completing pending
+inputs. Preserve coherent partial progress or bar further use until
+recovery. Dropping or forgetting a visitor establishes no completion.
+
+Only the authorized simplifier can publish a replacement for a tracked
+SSA operand. Bind it to the original owner, incarnation, exact type and
+affected uses. Keep registration, exact-object retirement and forwarding
+coherent across interruption. Links must terminate at a live admissible
+representative even when the PHIs themselves are cyclic. Preserve the
+original key when shortening paths. Refuse resolution if its premises
+have expired. A slot match alone cannot establish these facts.
 
 Derive the instruction, operand eligibility, properties, result projection
 and structural uses from one admitted operation. Keep public builder
@@ -232,6 +261,19 @@ For an exact published definition, the working construction contract
 preserves identity through predecessor sealing and function completion.
 An editor may retire a definition. Following replacements requires a
 separate, explicit contract. See the [current PHI behavior](README.md#incoming-values-and-the-lifetime-of-a-phi).
+
+**Proposed SSA clarification.** An exact LLVM ID resolves to the original
+object or fails. An SSA variable identifies a declaration whose binding
+is read at a program point. Where persistence of a particular earlier
+operand is useful, a distinct typed SSA definition key may identify
+that operand across authorized simplifications. Only explicit SSA
+resolution follows them. Rebinding the variable cannot change the
+capture. Equality and hashing, if offered, use the immutable source key.
+Availability at a new use is a separate premise. Keep temporary operands
+usable directly in arithmetic. Require no capture for ordinary emission.
+Copying application data neither duplicates a writer nor restores an
+earlier set of graph facts. Moving the owner preserves its identity.
+See the [consumer experiment](growth/lineage/README.md#retaining-an-earlier-read).
 
 ### Downstream design test
 

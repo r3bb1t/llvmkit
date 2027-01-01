@@ -1,7 +1,9 @@
 # Stability under incremental construction
 
-The [next investigation](lineage/README.md) tests exact identities,
+The [follow-up investigation](lineage/README.md) tests exact identities,
 SSA definitions and authoritative sealing under loops and repeated loans.
+It adds [optional capture](lineage/README.md#recommendation) when the
+caller needs an earlier binding after a reassignment.
 
 Research baseline [31f5d754](../architecture.md). D7's identity
 direction, D10's execution boundary and D12/D13's extension rule are

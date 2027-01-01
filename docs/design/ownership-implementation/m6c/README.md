@@ -1,6 +1,7 @@
 # M6C construction and ownership discussion
 
-Current investigation after d606d50c · [SSA definition identity and sealing](growth/lineage/README.md).
+After d606d50c · [SSA definition identity and sealing](growth/lineage/README.md)
+· [Recommendation for review](growth/lineage/README.md#recommendation).
 
 Follow the [combined experiment and stability review](growth/README.md)
 after the D7, D10 and D12/D13 decisions at the review of 31f5d754.
@@ -339,8 +340,10 @@ sealing retires a provisional definition.
 **Working direction for exact IDs.** Preserve published definitions
 through append-only construction, including sealing and completion.
 Reserve retirement for an explicit edit. An exact ID must never silently
-follow a replacement. Whether to offer a separate tracking handle remains
-open. This changes the proposed contract relative to the test above. The
+follow a replacement. The [later proposal](growth/lineage/README.md#recommendation)
+keeps automatic placeholders private and offers a separate typed SSA
+capture for callers that need an earlier operand. This changes the proposed
+contract relative to the test above. The
 [interactive PHI example](experiments/rax-through-a-phi.html) compares
 the choices with the current behavior. Open a local copy in a browser.
 Its register map is an application example.
