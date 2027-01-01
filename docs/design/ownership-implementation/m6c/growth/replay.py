@@ -53,6 +53,7 @@ def billing():
     for mode, bits, late, expected in [
         ("library", 37, 43, prices),
         ("custom", 137, 43, prices),
+        ("interrupt", 37, 43, prices),
         ("decline", 37, 43, prices),
         ("library", 37, 42, [(1, 89), (2, 92), (3, 95), (4, 98)]),
         ("wrong", 37, 43, [(1, 47), (2, 51)]),

@@ -175,7 +175,7 @@ impl Program {
 
     pub fn begin(
         &mut self,
-        first_line: FirstLine,
+        first_line: &FirstLine,
         left_bits: u32,
         right_bits: u32,
     ) -> IrResult<Batch> {
@@ -185,27 +185,25 @@ impl Program {
         let (argc,) = f.params();
         let mut b = SsaBuilder::for_function(&mut key, f.as_function(), &mut self.state)?;
         b.switch_to_block(self.bill)?;
-        let out = b.ins()?;
-        out.typed_store(first_line.0, self.slot)?;
-        let base = out.typed_load(self.slot, "base")?.erase_nominal();
-        let left = out.zext_dyn(
-            base.as_dyn(),
-            m.custom_width_int_type(left_bits)?,
-            "wide_base",
-        )?;
-        let right = out.zext_dyn(
-            argc.as_dyn(),
-            m.custom_width_int_type(right_bits)?,
-            "wide_step",
-        )?;
-        let lhs = out.resolve(left)?.ty();
-        let rhs = out.resolve(right)?.ty();
+        let lhs = m.custom_width_int_type(left_bits)?;
+        let rhs = m.custom_width_int_type(right_bits)?;
         if lhs != rhs {
             return Err(IrError::OperandWidthMismatch {
                 lhs: lhs.bit_width(),
                 rhs: rhs.bit_width(),
             });
         }
+        if lhs.bit_width() <= 32 {
+            return Err(IrError::OperandWidthMismatch {
+                lhs: 32,
+                rhs: lhs.bit_width(),
+            });
+        }
+        let out = b.ins()?;
+        out.typed_store(first_line.0, self.slot)?;
+        let base = out.typed_load(self.slot, "base")?.erase_nominal();
+        let left = out.zext_dyn(base.as_dyn(), lhs, "wide_base")?;
+        let right = out.zext_dyn(argc.as_dyn(), rhs, "wide_step")?;
         Ok(Batch {
             at: self.bill,
             current: left,

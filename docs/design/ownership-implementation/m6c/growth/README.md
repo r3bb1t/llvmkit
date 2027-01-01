@@ -176,3 +176,56 @@ computation through registered users. No automatic refolding of the old
 addition is required. The retired placeholder is held privately for a
 liveness assertion. The caller retains the emitted amount and batch, never
 a promise that the placeholder is permanent.
+
+### What breaks when the parts meet
+
+Run the following from this directory on the checkpoint introducing
+[compiler controls](controls.py) and [consumer navigation](consumer_lsp.py).
+Use the same tool versions as the state-fork case at `2323ca01`.
+
+```sh
+python3 replay.py
+python3 controls.py
+python3 consumer_lsp.py
+(cd ../erasure && cargo +1.96.0 clippy --locked --example billing --example seal_scope -- -D warnings)
+```
+
+* An earlier draft of the experiment compared widths **after** emitting
+  the extensions. Both destination descriptors were already present.
+  Admission now rejects differing widths and non-extensions before
+  the store and extensions. The driver checks the unchanged printed
+  prefix. This is not a guarantee about internal interner effects.
+* The compiler refused promotion from an observed edge to a settled
+  definition (E0603), early use of the closed interface (E0599), a
+  consumed return handle (E0382), cloning the writer owner (E0599),
+  an i64 store through the i32 field (E0277), escaping or exchanging
+  exact terms, replaying recognized answers and relabeling custom
+  answers (E0308). Each control changes a temporary caller that also
+  compiles and executes without the change.
+* The LSP displayed `Word<'_>`, `Batch` and `Closed<'_>`. A loop writer
+  offered add and delta, the closed receiver second_line and ret. The
+  addition request offered recognized_add_zero and custom_substitution.
+  The program owner itself still exposes checked operations independently
+  of phase. A capability limits a particular loan. Dropping it cannot
+  prove the caller returned or settled the graph.
+* In interrupt mode the actual folder unwinds before choosing a result.
+  The printed graph stays unchanged and retry succeeds. Later, the loop
+  unwinds **after** a committed charge and after recording application
+  progress. The saved batch and count allow resumption. The resulting
+  invoice again gives 89 and 94. There is no implicit transaction between
+  Rust application state and LLVM IR.
+
+The last part of `controls.py` compiles mutations in temporary files and
+executes each result through lli before and after O2. They pass verification.
+
+| Change | Direct path | Late path | Lost guarantee |
+|---|---:|---:|---|
+| Original | 89 | 94 | Baseline |
+| Believe the sole current input of the upstream PHI | 89 | 93 | The consumer block's predecessor list was already sealed. An upstream value still changed. |
+| Remove the zero check inside the trusted law | 88 | 93 | Private construction and exact types cannot prove addition by one is an identity. |
+| Forget the application increment after a successful charge, then retry | 90 | 96 | The prefix is intact. The driver repeats one step. |
+
+The distinction is practical. Keep cheap structural and algebraic rules
+available throughout construction. Deny an inference only when **its**
+premise remains open. On the late path, price plus zero still equals
+price. Price itself need not equal 42.

@@ -13,12 +13,14 @@ enum Rules {
     Library,
     Custom,
     Wrong,
+    Interrupt,
     Decline,
 }
 
 impl Policy for Rules {
     fn choose<'q>(&self, add: Add<'q>) -> Fold<'q> {
         match self {
+            Self::Interrupt => std::panic::resume_unwind(Box::new("inside rule")),
             Self::Library => add
                 .recognized_add_zero()
                 .map_or(Fold::Decline, Fold::Recognized),
@@ -49,6 +51,12 @@ impl Invoice {
     }
 }
 
+fn interrupted(at: &'static str, action: impl FnOnce() -> IrResult<()>) {
+    let event = std::panic::catch_unwind(std::panic::AssertUnwindSafe(action));
+    let reason = event.expect_err("the interruption must actually occur");
+    assert_eq!(reason.downcast_ref::<&str>(), Some(&at));
+}
+
 fn main() -> IrResult<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let mode = &*args[0];
@@ -63,8 +71,25 @@ fn main() -> IrResult<()> {
 
     let mut code = Program::start()?;
     let _edge_price = code.observe().first_incoming();
+    if mode == "interrupt" {
+        let before = code.snapshot();
+        interrupted("inside rule", || {
+            code.first_line(Rules::Interrupt).map(drop)
+        });
+        assert_eq!(code.snapshot(), before);
+    }
     let first = code.first_line(rule)?;
-    let totals = code.begin(first, bits, bits)?;
+    let before = code.snapshot();
+    assert!(matches!(
+        code.begin(&first, 37, 41),
+        Err(IrError::OperandWidthMismatch { .. })
+    ));
+    assert!(matches!(
+        code.begin(&first, 32, 32),
+        Err(IrError::OperandWidthMismatch { .. })
+    ));
+    assert_eq!(code.snapshot(), before);
+    let totals = code.begin(&first, bits, bits)?;
     let mut job = Invoice {
         code,
         totals,
@@ -80,6 +105,16 @@ fn main() -> IrResult<()> {
     assert_eq!(peer.snapshot(), before);
     let mut queue = vec![job];
     let mut invoice = queue.pop().unwrap();
+    if mode == "interrupt" {
+        interrupted("accepted step", || {
+            invoice.code.visit(&mut invoice.totals, |out| {
+                out.add(out.delta())?;
+                invoice.done += 1;
+                std::panic::resume_unwind(Box::new("accepted step"))
+            })
+        });
+        assert_eq!(invoice.done, 2);
+    }
     invoice.resume(3)?;
     let mut closed = invoice.code.close_inputs(late)?;
     let second = closed.second_line()?;
