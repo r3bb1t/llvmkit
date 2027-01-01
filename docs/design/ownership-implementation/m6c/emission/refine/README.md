@@ -76,3 +76,7 @@ the research directory.
 ## Named schemas
 
 [First-use allocation](records.md#why-the-allocation-has-a-question-mark) now uses `?` in ordinary and scoped callers. Both the production fixture and the prototype exercise a real schema conflict.
+
+## Independent owners and stored results
+
+[Two ordinary writers](session.md) share a split root without sharing operands. Save a scalar identity and re-admit it in another visit without borrowing the application for the writer lifetime.

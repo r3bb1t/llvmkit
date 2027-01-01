@@ -27,8 +27,7 @@ original place again. This is the crucial difference from the previous
 - `Point<'v, R>` is invariant in the exclusive loan and the context
   identity. While an ordinary value can still be used, opening the
   same or a different owner through that context fails with E0499.
-  Dropping and reacquiring fails with E0505. A retained ID would
-  require a separate admission at the next visit.
+  Dropping and reacquiring fails with E0505. A [retained ID](session.md) requires a separate admission at the next visit.
 - One ordinary `Local` claim per thread is checked on acquisition,
   outside all emission. All live evidence is confined to that thread.
   The ordinary model uses only safe Rust. Forgetting a context leaves
@@ -36,8 +35,9 @@ original place again. This is the crucial difference from the previous
   access failure also refuses acquisition. An application requiring
   unlimited ordinary roots cannot assume a free unique claim.
 - `Context::scope` introduces a fresh invariant root without acquisition.
-  Several owners can be live at once. Bind it around an entire driver
-  when desirable. `define` introduces the shorter function identity
+  Several owners can be live at once. A [borrowed pair](session.md)
+  also permits two ordinary contexts without another claim. Bind it around an entire driver
+  when desirable. `with_entry` introduces the shorter function identity
   itself. The callback returns the actual parent marked with that
   origin. The two entry modes share instruction code.
 - This minimal combination revealed another counterexample. Let both

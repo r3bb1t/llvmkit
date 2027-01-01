@@ -41,7 +41,10 @@ impl<const N: u32> Integer for Width<N> {
     }
 }
 
-#[diagnostic::on_unimplemented(message = "expected an operand of shape `{T}`, found `{Self}`")]
+#[diagnostic::on_unimplemented(
+    message = "expected a `{T}` operand available here, found `{Self}`",
+    note = "Use an exact literal or a value from this block. Check a saved ID with `admit` first."
+)]
 pub trait Operand<P, T: Integer>: sealed::Input {
     fn operand(self) -> Value<P, T>;
 }

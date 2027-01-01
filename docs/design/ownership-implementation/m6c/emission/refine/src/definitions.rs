@@ -73,12 +73,14 @@ enum End {
 }
 #[derive(Default)]
 struct Body {
+    home: Rc<()>,
     symbol: Option<Rc<Symbol>>,
     rows: Vec<Row>,
     end: Option<End>,
 }
 #[derive(Default)]
 pub struct Storage {
+    owner: Rc<()>,
     schemas: memory::Schemas,
     symbols: Vec<Rc<Symbol>>,
     finished: Vec<Body>,
@@ -272,6 +274,29 @@ impl<'s, S: Signature, O> FunctionBuilder<'s, S, O> {
     }
 }
 impl<'s, P, S: Signature, O> Block<'s, P, S, O> {
+    /// Persist a stable scalar identity, without its visit evidence.
+    pub fn id<T: ParameterType>(&self, v: Value<P, T>) -> Id<T> {
+        let storage = &self.module.storage;
+        Id {
+            owner: Rc::clone(&storage.owner),
+            home: Rc::clone(&storage.current.home),
+            word: v.raw,
+            stamp: PhantomData,
+        }
+    }
+    pub fn admit<T: ParameterType + Shape<Facts = ()>>(
+        &self,
+        id: &Id<T>,
+    ) -> Result<Value<P, T>, Admission> {
+        let storage = &self.module.storage;
+        if !Rc::ptr_eq(&id.owner, &storage.owner) {
+            return Err(Admission::ForeignOwner);
+        }
+        if !matches!(id.word, Word::Constant(_)) && !Rc::ptr_eq(&id.home, &storage.current.home) {
+            return Err(Admission::WrongFunction);
+        }
+        Ok(Value::new(id.word))
+    }
     pub fn params(&self) -> S::Arguments<P> {
         S::params(self)
     }
@@ -301,4 +326,16 @@ impl<'s, P, S: Signature<Ret = ()>, O> Block<'s, P, S, O> {
         self.module.storage.current.end = Some(End::Void);
         self.module
     }
+}
+
+pub struct Id<T: ParameterType> {
+    owner: Rc<()>,
+    home: Rc<()>,
+    word: Word,
+    stamp: Exact<T>,
+}
+#[derive(PartialEq, Debug)]
+pub enum Admission {
+    ForeignOwner,
+    WrongFunction,
 }

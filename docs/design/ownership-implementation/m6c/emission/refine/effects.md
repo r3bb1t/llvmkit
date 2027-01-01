@@ -46,6 +46,9 @@ failure still belongs on the effectful operation.
 | Call | Static or established fact | Remaining effect and honest result |
 | --- | --- | --- |
 | `Context::try_current()`, `Context::scope` | Private, invariant root. No new graph. | Ordinary claim can be busy or inaccessible. Return a diagnostic. Scope uses a fresh binder and returns the callback's own result. |
+| `cx.split()` | Exclusive loan of a unique root. | Direct. Disjoint left and right types borrow the parent. No additional runtime claim. |
+| `entry.id(v)`, `entry.admit(&id)` | ID retains scalar type and identity separately from availability. | Retention is a direct copy of private identity handles. Admission checks owner and local function, then restores a fresh point in this append-only body. |
+| `storage.resume::<S>()` | Recovery control for the sole unfinished body. | Requires an existing unfinished body of that signature and a coherent prefix. Returns a diagnostic on mismatch. |
 | `storage.module()`, `module.ir()` | Completed authority permits observation. | Reopening storage checks for incomplete work. The lab string printer is an observation of complete storage. Production printing must exclude concurrent publication. |
 | `declare::<S>`, `add_function::<S>` | Marker proves a supported signature. | Check actual name policy, intrinsic reservation, type materialization, target and declaration legality. Register parameters, function, uses and names together. Return a diagnostic on failure. |
 | `define(&id)` | Stored ID retains exact signature. | Check owner, existence, declaration status and definition legality. An already defined or foreign ID fails. Preserve storage on failure. |

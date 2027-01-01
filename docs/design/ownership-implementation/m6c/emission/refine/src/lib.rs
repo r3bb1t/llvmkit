@@ -32,6 +32,22 @@ impl Context {
         })
     }
 }
+pub struct Left<'root, R>(Exact<(&'root (), R)>);
+pub struct Right<'root, R>(Exact<(&'root (), R)>);
+pub type Split<'root, R> = (Context<Left<'root, R>>, Context<Right<'root, R>>);
+impl<R> Context<R> {
+    /// Two independent ordinary contexts for the duration of this loan.
+    pub fn split(&mut self) -> Split<'_, R> {
+        fn child<T>() -> Context<T> {
+            Context {
+                local: false,
+                stamp: PhantomData,
+                confinement: PhantomData,
+            }
+        }
+        (child(), child())
+    }
+}
 impl<R> Drop for Context<R> {
     fn drop(&mut self) {
         if self.local {

@@ -47,6 +47,12 @@ def probes():
         ("hover", "let product = sequence(&mut e, left", "product"),
         ("hover", "let result = e.low_word", "result"),
     ])
+    inspect("session", [
+        ("hover", "let sum = left.int_add", "sum"),
+        ("hover", "state.record(left.id", "id"),
+        ("hover", "let saved = entry.admit", "saved"),
+        ("hover", "let c = b.admit", "c"),
+    ])
     inspect("errors", [
         ("hover", "f.try_with_entry", "try_with_entry"),
         ("hover", "let f = storage.resume", "f"),
