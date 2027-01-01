@@ -146,3 +146,11 @@ after termination E0382. Unrelated brands could not be interchanged.
 Retaining from a scope worked. The well-typed same-width swap still
 returned 98 instead of 58 at argc 2. A consumer must bind an argument
 before moving a consuming receiver, as in `let x = b.argument(); b.ret(x)`.
+
+## Closed publication and callback boundaries
+
+After bebf5a3d see [the recommendation and limits](commit.md).
+Run `python3 reenter.py` on the unmodified dependency and
+`python3 inspect_kernel.py` for direct construction, negative controls,
+counter boundaries, actual capacity overflow, independent optimized-code
+checks and execution. Both use the tool environment above.
