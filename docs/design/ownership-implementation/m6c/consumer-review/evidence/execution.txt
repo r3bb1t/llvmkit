@@ -1,3 +1,4 @@
+retained debug, checked release and LLVM raw + O2 42
 frontend debug, checked release and LLVM raw + O2 32
 signatures debug, checked release and LLVM raw + O2 133
 session debug, checked release and LLVM raw + O2 42

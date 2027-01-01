@@ -49,6 +49,12 @@ impl Exact for Same<'_> {
     }
 }
 pub struct Wide<P>(Source, u32, Inv<P>);
+impl<P> Copy for Wide<P> {}
+impl<P> Clone for Wide<P> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
 pub struct Pair<P>(Wide<P>, Wide<P>);
 impl<P> Pair<P> {
     pub fn with<T>(
@@ -232,15 +238,9 @@ impl<P> Emitter<'_, P> {
         x.reduce::<D>(self.body)
     }
     pub fn zext_to(&mut self, x: IntValue<I<64>, P>, width: u32) -> Result<Wide<P>, Error> {
-        if !(65..=1 << 23).contains(&width) {
-            return Err(Error::Width);
-        }
+        let plan = Extension::from_i64(width)?;
         self.body.admissions += 1;
-        Ok(Wide(
-            self.body.emit(format!("zext i64 {} to i{width}", x.0.atom)),
-            width,
-            PhantomData,
-        ))
+        Ok(Wide(self.emit_zext(x, plan.0), width, PhantomData))
     }
     pub fn match_width(&mut self, left: Wide<P>, right: Wide<P>) -> Result<Pair<P>, Error> {
         self.body.admissions += 1;
@@ -279,5 +279,57 @@ impl<W: Static, P> IntValue<W, P> {
             self.0.atom,
             ty::<D>()
         )))
+    }
+}
+
+/// Persist the exact *relation*. No choice of endpoints or width by the reader.
+#[derive(Clone, Copy)]
+pub struct EqualIds(Source, Source, u32);
+impl<'w, P> IntValue<Same<'w>, P> {
+    pub fn retain_with(self, y: Self) -> EqualIds {
+        EqualIds(self.0, y.0, self.bits())
+    }
+    /// In this probe Same can only be introduced by two extensions from i64.
+    pub fn signed64(self, n: i64) -> Self {
+        Self(
+            Source {
+                atom: Atom::Signed(n),
+                ..self.0
+            },
+            self.1,
+            PhantomData,
+        )
+    }
+}
+impl<P> Emitter<'_, P> {
+    pub fn admit_pair(&mut self, ids: EqualIds) -> Result<Pair<P>, Error> {
+        self.body.admits(ids.0)?;
+        self.body.admits(ids.1)?;
+        Ok(Pair(
+            Wide(ids.0, ids.2, PhantomData),
+            Wide(ids.1, ids.2, PhantomData),
+        ))
+    }
+}
+
+/// One runtime choice. Reopen freely without validating the number again.
+pub struct Extension(u32);
+impl Extension {
+    pub fn from_i64(n: u32) -> Result<Self, Error> {
+        if !(65..=1 << 23).contains(&n) {
+            return Err(Error::Width);
+        }
+        Ok(Self(n))
+    }
+    pub fn with<T>(&self, run: impl for<'w> FnOnce(Same<'w>) -> T) -> T {
+        run(Same(self.0, PhantomData))
+    }
+}
+impl<P> Emitter<'_, P> {
+    fn emit_zext(&mut self, x: IntValue<I<64>, P>, width: u32) -> Source {
+        self.body.emit(format!("zext i64 {} to i{width}", x.0.atom))
+    }
+    pub fn extend<'w>(&mut self, x: IntValue<I<64>, P>, w: Same<'w>) -> IntValue<Same<'w>, P> {
+        IntValue(self.emit_zext(x, w.0), w, PhantomData)
     }
 }

@@ -19,7 +19,7 @@ fn add_literal<P>(out: &mut Emitter<'_, P>, x: Word<P>, y: i64) -> Word<P> {
 enum Abi {
     Word,
     Record,
-    Dynamic(u32, u32),
+    Dynamic(Extension),
 }
 fn generate<R>(m: &mut Bound<'_, R>, name: &str, abi: Abi) -> Result<(), Error> {
     match abi {
@@ -39,13 +39,12 @@ fn generate<R>(m: &mut Bound<'_, R>, name: &str, abi: Abi) -> Result<(), Error> 
             let sum = b.int_add(value, again);
             b.ret(sum);
         }
-        Abi::Dynamic(w1, w2) => {
+        Abi::Dynamic(plan) => {
             let mut b = m.add_function::<fn(i64, i64) -> i64>(name)?.entry();
             let (x, y) = b.params();
-            let left = b.zext_to(x, w1)?;
-            let right = b.zext_to(y, w2)?;
-            let pair = b.match_width(left, right)?;
-            let out = pair.with(|x, y| {
+            let out = plan.with(|width| {
+                let x = b.extend(x, width);
+                let y = b.extend(y, width);
                 let mut reg = b.initialized(x);
                 for _ in 0..2 {
                     let sum = b.int_add(reg.read(), y);
@@ -69,7 +68,7 @@ fn compile(input: &str) -> Result<Module, Error> {
                 "row" => Abi::Record,
                 s => {
                     let width = s.parse().map_err(|_| Error::Width)?;
-                    Abi::Dynamic(width, width)
+                    Abi::Dynamic(Extension::from_i64(width)?)
                 }
             };
             generate(&mut bound, name, abi)?;
@@ -85,7 +84,13 @@ fn main() -> Result<(), Error> {
     ));
     let mut control = Module::new()?;
     assert_eq!(
-        control.scope(|mut m| generate(&mut m, "mix", Abi::Dynamic(137, 139))),
+        control.scope(|mut m| {
+            let mut b = m.fresh::<fn(i64, i64) -> i64>().entry();
+            let (x, y) = b.params();
+            let a = b.zext_to(x, 137)?;
+            let c = b.zext_to(y, 139)?;
+            b.match_width(a, c).map(|_| ())
+        }),
         Err(Error::Unequal)
     );
     assert_eq!(control.ir(), Err(Error::Incomplete));
@@ -100,6 +105,7 @@ fn main() -> Result<(), Error> {
         .nth(1)
         .unwrap_or_else(|| "adjust word\nread row\nweighted 137".to_owned());
     let owner = compile(&text)?;
+    assert_eq!(owner.counts().2, 0);
     print!("{}", owner.ir()?);
     Ok(())
 }

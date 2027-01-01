@@ -4,6 +4,12 @@ import subprocess as sp
 from pathlib import Path
 import sys
 cases={
+"retained":("""define i32 @main() {
+    %x = call i64 @second(i64 4)
+    %r = call i64 @first(i64 31, i64 %x)
+    %n = trunc i64 %r to i32
+    ret i32 %n
+}""",42),
 "frontend":("""define i32 @main() {
     %row = alloca { i32, i64 }
     %v = getelementptr { i32, i64 }, ptr %row, i32 0, i32 1

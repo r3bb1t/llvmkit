@@ -166,3 +166,23 @@ across tuples, named schemas and list groupings, preserving additional
 nominal access contracts separately. The test only binds matching
 groupings. Large arrays by value and recursive packet formatting would
 also need replacement before D18 acceptance.
+
+## Retention and costs
+
+[Fallibility audit](fallibility.md) · [cross-visit consumer](examples/retained.rs)
+· [signed wide arithmetic IR](evidence/retained.ll) · [samples and optimized IR](evidence/costs.txt).
+
+```sh
+python3 costs.py --real  # workspace target
+python3 costs.py         # separate isolated target
+rustfmt --edition 2024 --check current.rs resumption.rs metrics.rs leaf.rs
+```
+
+The latter cost probe needs curl and tar or a local STATS_ALLOC_CRATE
+archive and tar. Results include all caller samples after one warm-up,
+rotating order across 102 public projections per compilation. Timings
+include rustc startup and metadata loading and exclude the library build.
+The nine replayed cases pass both profiles. The 53 external snippets
+include eight acceptances, 36 type rejections and nine const-evaluation
+failures requiring code generation. Earlier snapshots remain historical.
+The later editor log supersedes them for the current prototype.

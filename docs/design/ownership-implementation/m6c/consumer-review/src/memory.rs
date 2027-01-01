@@ -313,3 +313,36 @@ impl<P> Emitter<'_, P> {
         )
     }
 }
+
+/// Probe a portable schema with two independently evaluated target index limits.
+/// This particular policy needs at least one addressable i64, not just a sized array.
+pub struct Words(u64);
+pub struct Layout64;
+pub struct Layout32;
+pub struct FirstSlot<L>(u64, Inv<L>);
+impl Words {
+    pub fn new(count: u64) -> Self {
+        Self(count)
+    }
+    pub fn on64(&self) -> Result<FirstSlot<Layout64>, Error> {
+        self.prove(i64::MAX as u64)
+    }
+    pub fn on32(&self) -> Result<FirstSlot<Layout32>, Error> {
+        self.prove(i32::MAX as u64)
+    }
+    fn prove<L>(&self, limit: u64) -> Result<FirstSlot<L>, Error> {
+        if self.0 == 0 || self.0 > limit / 8 {
+            return Err(Error::Overflow);
+        }
+        Ok(FirstSlot(self.0, PhantomData))
+    }
+}
+impl<P> Emitter<'_, P> {
+    /// This transcript always targets the same 64-bit index policy with AS0 alloca.
+    pub fn buffer(&mut self, plan: &FirstSlot<Layout64>) -> Pointer<I<64>, P> {
+        Pointer(
+            self.body.emit(format!("alloca i64, i64 {}", plan.0)),
+            PhantomData,
+        )
+    }
+}

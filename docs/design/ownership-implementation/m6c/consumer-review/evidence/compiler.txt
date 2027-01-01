@@ -1,3 +1,9 @@
+two_plans type error[E0521]: borrowed data escapes outside of closure
+wrong_layout type error[E0308]: mismatched types
+retain_mixed type error[E0521]: borrowed data escapes outside of closure
+swap_points type error[E0716]: temporary value dropped while borrowed
+unbound_rhs accept
+negative_wide accept
 tail_key type error[E0277]: the trait bound `IntId<I<64>>: CallInput<Point<'_, Lexical<'_>>>` is not satisfied
 fixed_type type error[E0308]: mismatched types
 bundle type error[E0277]: the trait bound `IntId<I<64>>: CallInput<Point<'_, Lexical<'_>>>` is not satisfied

@@ -1,0 +1,69 @@
+rustc 1.96.0 (ac68faa20 2026-05-25)
+production opaque size=24 align=8
+production typed size=32 align=8
+production opaque ID size=16 align=8
+production typed ID size=24 align=8
+rustc 1.96.0 (ac68faa20 2026-05-25)
+Ptr schema size=0 align=1
+selector marker size=0 align=1
+opaque size=48 align=16
+typed size=48 align=16
+typed ID size=48 align=16
+dynamic interpretation size=64 align=16
+static int size=48 align=16
+dynamic exact size=64 align=16
+partial vector size=64 align=16
+width pair size=128 align=16
+reborrow target size=8 align=8
+block size=8 align=8
+runtime collector size=24 align=8
+reinterpret+id alloc=0 realloc=0 free=0 bytes=0
+admit pointer alloc=0 realloc=0 free=0 bytes=0
+constant sum alloc=0 realloc=0 free=0 bytes=0
+width admission alloc=0 realloc=0 free=0 bytes=0
+emit transcript alloc=2 realloc=3 free=1 bytes=57
+runtime collector alloc=1 realloc=0 free=1 bytes=256
+rounds=1 lines=5 admissions=4
+reinterpret+id alloc=0 realloc=0 free=0 bytes=0
+admit pointer alloc=0 realloc=0 free=0 bytes=0
+constant sum alloc=0 realloc=0 free=0 bytes=0
+width admission alloc=0 realloc=0 free=0 bytes=0
+emit transcript alloc=1024 realloc=1544 free=512 bytes=55498
+runtime collector alloc=1 realloc=0 free=1 bytes=256
+rounds=512 lines=516 admissions=4
+optimized host excerpts (metadata, labels and some instructions omitted)
+@_ZN5meter7project17hbfb1779e0f04beb6E = unnamed_addr alias void (ptr, ptr), ptr @_ZN5meter6retain17h5fc7bb36ec7d6167E
+@_ZN5meter9unchanged17h951dd023506ab906E = unnamed_addr alias void (ptr, ptr), ptr @_ZN5meter6retain17h5fc7bb36ec7d6167E
+; meter::retain
+define void @_ZN5meter6retain17h5fc7bb36ec7d6167E(ptr dead_on_unwind noalias noundef writable writeonly sret([48 x i8]) align 16 captures(none) dereferenceable(48) initializes((0, 48)) %_0, ptr dead_on_return noalias noundef readonly align 16 captures(none) dereferenceable(48) %p) unnamed_addr #0 {
+  tail call void @llvm.memcpy.p0.p0.i64(ptr noundef nonnull align 16 dereferenceable(48) %_0, ptr noundef nonnull align 16 dereferenceable(48) %p, i64 48, i1 false)
+  ret void
+; meter::compare
+define noundef i32 @_ZN5meter7compare17h504916142bb938e0E(ptr dead_on_return noalias noundef readonly align 16 captures(none) dereferenceable(64) %x) unnamed_addr #1 {
+  %0 = getelementptr inbounds nuw i8, ptr %x, i64 48
+  %_0 = load i32, ptr %0, align 16, !noundef !3
+  ret i32 %_0
+; meter::discover
+define void @_ZN5meter8discover17h0cec9ad05d4dcc87E(ptr dead_on_unwind noalias noundef writable writeonly sret([64 x i8]) align 16 captures(none) dereferenceable(64) initializes((0, 9)) %_0, ptr dead_on_return noalias noundef readonly align 16 captures(none) dereferenceable(48) %p, i32 noundef %n) unnamed_addr #0 {
+  %0 = add i32 %n, -1
+  %spec.select.i = icmp ult i32 %0, 8388608
+  br i1 %spec.select.i, label %bb2, label %bb3
+  %1 = getelementptr inbounds nuw i8, ptr %_0, i64 8
+  br label %bb1
+  tail call void @llvm.memcpy.p0.p0.i64(ptr noundef nonnull align 16 dereferenceable(48) %_0, ptr noundef nonnull align 16 dereferenceable(48) %p, i64 48, i1 false)
+  %_6.sroa.4.0._0.sroa_idx = getelementptr inbounds nuw i8, ptr %_0, i64 48
+  br label %bb1
+  ret void
+rustc caller trials (warm, milliseconds)
+metadata surface median 68.5 samples [47.5, 45.3, 185.6, 68.5, 116.7, 59.7, 74.4]
+metadata canonical median 76.2 samples [45.6, 462.8, 88.6, 112.0, 72.5, 61.9, 76.2]
+metadata shared median 74.5 samples [46.1, 48.1, 99.2, 74.5, 110.4, 73.6, 77.4]
+surface opt 0 slot bodies 17
+surface opt 3 slot bodies 7
+canonical opt 0 slot bodies 7
+canonical opt 3 slot bodies 7
+shared opt 0 slot bodies 1
+shared opt 3 slot bodies 1
+obj surface median 135.8 samples [125.0, 126.0, 126.2, 218.6, 207.1, 290.4, 135.8]
+obj canonical median 100.2 samples [127.4, 122.5, 83.2, 77.9, 84.2, 139.3, 100.2]
+obj shared median 103.6 samples [100.5, 121.9, 86.1, 103.6, 645.1, 95.6, 122.2]

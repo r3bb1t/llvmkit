@@ -68,3 +68,11 @@ reduction uses tools/verify-uselistorder/verify-uselistorder.cpp,
 independent of execution. Host control sums 1+sum(1..15)+3+(2+7) = 133.
 Frontend computes (16−4)+2×(5+5) = 32. The fallback and inference probes
 are Rust-only independent consumers.
+
+The retained case uses LangRef zext, sext-equivalent signed i137 constant
+−1, add, trunc and alloca. 31−1+3×4 = 42. The first-slot layout control
+uses the signed index limit for its stated fixed space and stride.
+Rejecting empty buffers applies only to first-slot eligibility.
+Host layout, counts and compiler trials are Rust-only experiments.
+costs.py pins stats_alloc 0.1.10 to the digest in the crates.io index.
+This is isolated measurement instrumentation, outside the implementation.

@@ -6,7 +6,10 @@ spec=importlib.util.spec_from_file_location('wire',here.parent/'emission/editor.
 wire=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wire)
 probes={
-"examples/frontend.rs":[("hover","y = add_literal","y"),("hover","x: Word","Word"),
+"examples/retained.rs":[("hover","plan = Words","plan"),("hover","pair = b.match_width","pair"),
+("hover","pair = b.admit_pair","pair"),("hover","adjusted = b","adjusted"),
+("definition","adjusted.retain_with","retain_with"),("completion","x.signed64","x."),("references","struct Work","Work")],
+"examples/frontend.rs":[("hover","x = b.extend","x"),("definition","let x = b.extend","extend"),("hover","y = add_literal","y"),("hover","x: Word","Word"),
 ("hover","source = b.field_gep","source"),("definition","row, Row::PAYLOAD","PAYLOAD"),
 ("definition","row, Row::VALUE","VALUE"),("completion","row, Row::VALUE","Row::"),
 ("hover","reg = b.initialized","reg"),("hover","sum = b.int_add(reg","sum"),("references","fn generate<","generate")],

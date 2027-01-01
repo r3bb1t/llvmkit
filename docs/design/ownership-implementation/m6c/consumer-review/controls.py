@@ -22,6 +22,14 @@ records="""#[derive(IrStruct)] struct A{a:i32,b:i64}
 #[derive(IrStruct)] struct B{a:i32,b:i64}
 let p=e.alloca::<A>();"""
 tests={
+"two_plans":("let x=Extension::from_i64(137)?; let y=Extension::from_i64(139)?;x.with(|w| y.with(|z|{let v=e.extend(a,w);let u=e.extend(b,z);e.int_add(v,u).bits()}));","E0521"),
+
+"wrong_layout":("let x=Words::new(4).on32()?;e.buffer(&x);","E0308"),
+"retain_mixed":(mixed.replace("e.int_add(x,y)","x.retain_with(y)"),"E0521"),
+"swap_points":("let mut m=Module::new()?; bind_module!(other=&mut m);let mut next=other.fresh::<fn(i64)->i64>().entry();std::mem::swap(&mut *e, &mut *next);","E0716"),
+"unbound_rhs":("trait T{} impl T for i64{} impl<P> T for IntValue<I<64>,P>{} fn n(_:impl T){} n(4);",""),
+"negative_wide":("let v=e.zext_to(a,137)?;e.match_width(v,v)?.with(|x,_|e.int_add(x,x.signed64(-1)).bits());",""),
+
 "tail_key":("let p=e.alloca::<i64>().opaque();let x=e.trunc::<i32>(a);e.variadic(p,x).arg(a.id());","E0277"),
 "fixed_type":("let p=e.alloca::<i64>().opaque();e.variadic(p,a);","E0308"),
 "bundle":("let p=e.alloca::<i64>().opaque();let x=e.trunc::<i32>(a);e.variadic(p,x).review_bundle((a,b.id()));","E0277"),

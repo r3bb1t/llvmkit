@@ -51,6 +51,7 @@ enum Atom {
     Param(usize),
     Temp(usize),
     Constant(u128),
+    Signed(i64),
     Global(usize),
     Null,
     Poison,
@@ -60,6 +61,7 @@ impl std::fmt::Display for Atom {
         match self {
             Self::Param(i) => write!(f, "%p{i}"),
             Self::Temp(i) => write!(f, "%t{i}"),
+            Self::Signed(n) => write!(f, "{n}"),
             Self::Constant(n) => write!(f, "{n}"),
             Self::Poison => write!(f, "poison"),
             Self::Null => write!(f, "null"),

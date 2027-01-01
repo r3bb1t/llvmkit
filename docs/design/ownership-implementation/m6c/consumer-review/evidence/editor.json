@@ -1,4 +1,164 @@
 {
+  "examples/retained.rs": {
+    "hints": [
+      [
+        12,
+        ": FirstSlot<Layout64>"
+      ],
+      [
+        13,
+        ": Module"
+      ],
+      [
+        14,
+        ": Declaration<fn(i64, i64) -> …>"
+      ],
+      [
+        14,
+        ": EqualIds"
+      ],
+      [
+        16,
+        ": Declaration<fn(i64, i64) -> …>"
+      ],
+      [
+        17,
+        ": Block<'_, fn(i64, i64) -> …, …>"
+      ],
+      [
+        18,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        18,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        19,
+        ": Pointer<I<64>, Point<'_, …>>"
+      ],
+      [
+        21,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        22,
+        ": Wide<Point<'_, Lexical<'_>>>"
+      ],
+      [
+        23,
+        ": Wide<Point<'_, Lexical<'_>>>"
+      ],
+      [
+        24,
+        ": EqualIds"
+      ],
+      [
+        24,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        24,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        25,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        39,
+        ": Bound<'_, Root<'_>>"
+      ],
+      [
+        40,
+        ": Block<'_, fn(i64) -> i64, …>"
+      ],
+      [
+        41,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        42,
+        ": Pointer<I<64>, Point<'_, …>>"
+      ],
+      [
+        45,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        47,
+        ": Block<'_, fn(i64, i64) -> …, …>"
+      ],
+      [
+        48,
+        ": Pair<Point<'_, Root<'_>>>"
+      ],
+      [
+        49,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        49,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        49,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        50,
+        ": Assigned<IntValue<Same<'_>, …>>"
+      ],
+      [
+        57,
+        "= {unknown}"
+      ],
+      [
+        65,
+        ": Words"
+      ],
+      [
+        70,
+        ": Work"
+      ],
+      [
+        71,
+        ": Module"
+      ],
+      [
+        72,
+        "Result<Result<Module, Error>, …>"
+      ],
+      [
+        71,
+        "JoinHandle<Result<Module, …>>"
+      ]
+    ],
+    "hover plan = Words": "```rust\nlet plan: FirstSlot<Layout64>\n```\n\n---\n\nsize = 8, align = 0x8, no Drop",
+    "hover pair = b.match_width": "```rust\nlet pair: EqualIds\n```\n\n---\n\nsize = 112 (0x70), align = 0x10, no Drop",
+    "hover pair = b.admit_pair": "```rust\nlet pair: Pair<Point<'_, Root<'_>>>\n```\n\n---\n\nsize = 128 (0x80), align = 0x10, no Drop",
+    "hover adjusted = b": "```rust\nlet adjusted: IntValue<Same<'_>, Point<'_, Lexical<'_>>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
+    "definition adjusted.retain_with": [
+      "src/numbers.rs:289"
+    ],
+    "completion x.signed64": [
+      "bits",
+      "clone",
+      "clone_from",
+      "clone_into",
+      "into",
+      "retain_with",
+      "signed64",
+      "to_owned",
+      "try_into",
+      "unsigned_like"
+    ],
+    "references struct Work": [
+      "examples/retained.rs:11",
+      "examples/retained.rs:30",
+      "examples/retained.rs:37"
+    ]
+  },
   "examples/frontend.rs": {
     "hints": [
       [
@@ -43,11 +203,7 @@
       ],
       [
         42,
-        ": u32"
-      ],
-      [
-        42,
-        ": u32"
+        ": Extension"
       ],
       [
         43,
@@ -63,39 +219,39 @@
       ],
       [
         45,
-        ": Wide<Point<'_, R>>"
-      ],
-      [
-        46,
-        ": Wide<Point<'_, R>>"
-      ],
-      [
-        47,
-        ": Pair<Point<'_, R>>"
-      ],
-      [
-        48,
         ": IntValue<I<64>, Point<'_, …>>"
       ],
       [
-        48,
+        45,
+        ": Same<'_>"
+      ],
+      [
+        46,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        47,
         ": IntValue<Same<'_>, Point<'_, …>>"
       ],
       [
         48,
-        ": IntValue<Same<'_>, Point<'_, …>>"
-      ],
-      [
-        49,
         ": Assigned<IntValue<Same<'_>, …>>"
       ],
       [
-        51,
+        50,
         ": IntValue<Same<'_>, Point<'_, …>>"
       ],
       [
-        62,
+        61,
         ": Module"
+      ],
+      [
+        64,
+        ": &str"
+      ],
+      [
+        65,
+        ": &str"
       ],
       [
         65,
@@ -103,56 +259,52 @@
       ],
       [
         66,
-        ": &str"
-      ],
-      [
-        66,
-        ": &str"
-      ],
-      [
-        67,
         ": Abi"
       ],
       [
-        70,
+        69,
         ": &str"
       ],
       [
-        71,
+        70,
         ": u32"
       ],
       [
-        86,
+        85,
         ": Module"
       ],
       [
-        93,
+        98,
         ": Bound<'_, Root<'_>>"
       ],
       [
-        94,
+        99,
         ": Block<'_, fn(i8) -> i8, Point<'_, …>>"
       ],
       [
-        95,
+        100,
         ": IntValue<I<8>, Point<'_, …>>"
       ],
       [
-        99,
+        104,
         ": String"
       ],
       [
-        100,
+        105,
         "Option<String>"
       ],
       [
-        99,
+        104,
         "Args"
       ],
       [
-        102,
+        107,
         ": Module"
       ]
+    ],
+    "hover x = b.extend": "```rust\nlet x: IntValue<Same<'_>, Point<'_, R>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
+    "definition let x = b.extend": [
+      "src/numbers.rs:332"
     ],
     "hover y = add_literal": "```rust\nlet y: IntValue<I<64>, Point<'_, R>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
     "hover x: Word": "```rust\nfrontend\n```\n\n```rust\ntype Word<P> = IntValue<I<<expr>>, P>\n```",
@@ -180,8 +332,7 @@
     "hover reg = b.initialized": "```rust\nlet mut reg: Assigned<IntValue<Same<'_>, Point<'_, R>>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
     "hover sum = b.int_add(reg": "```rust\nlet sum: IntValue<Same<'_>, Point<'_, R>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
     "references fn generate<": [
-      "examples/frontend.rs:75",
-      "examples/frontend.rs:88"
+      "examples/frontend.rs:74"
     ]
   },
   "examples/signatures.rs": {
@@ -345,8 +496,8 @@
   },
   "src/lists.rs": {
     "implementation pub trait CallInput": [
-      "src/lists.rs:96",
-      "src/lists.rs:90"
+      "src/lists.rs:90",
+      "src/lists.rs:96"
     ]
   },
   "examples/session.rs": {
@@ -844,6 +995,7 @@
     "hover first = block.call": "```rust\nlet first: IntValue<I<32>, Point<'_, Root<'_>>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
     "completion callee = block.bind": [
       "admit",
+      "admit_pair",
       "admit_pointer",
       "alloca",
       "arguments",
@@ -851,10 +1003,12 @@
       "back_to_i64",
       "bind_callee",
       "br",
+      "buffer",
       "call",
       "call_runtime",
       "destination",
       "emit_call",
+      "extend",
       "extend_to_i64",
       "extract",
       "fadd",
@@ -982,13 +1136,13 @@
       "src/memory.rs:199"
     ],
     "references pub fn field_gep": [
-      "examples/frontend.rs:35",
-      "examples/frontend.rs:36",
       "examples/records.rs:31",
       "examples/records.rs:32",
       "examples/records.rs:38",
       "examples/records.rs:62",
-      "examples/records.rs:64"
+      "examples/records.rs:64",
+      "examples/frontend.rs:35",
+      "examples/frontend.rs:36"
     ]
   },
   "examples/program.rs": {
@@ -1117,6 +1271,7 @@
     "hover entry.int_add(x, y)": "```rust\nsurface::numbers::Emitter\n```\n\n```rust\nimpl<P> Emitter<'_, P>\npub fn int_add<L>(&mut self, l: L, r: impl Operand<P, W = L::W>) -> IntValue<L::W, P>\nwhere\n    L: Operand<P>,\n```\n\n---\n\n`P` = `Point<'_, R>`, `L` = `IntValue<I<32>, Point<'_, …>>`",
     "completion entry.int_add(x, y)": [
       "admit",
+      "admit_pair",
       "admit_pointer",
       "alloca",
       "arguments",
@@ -1124,10 +1279,12 @@
       "back_to_i64",
       "bind_callee",
       "br",
+      "buffer",
       "call",
       "call_runtime",
       "destination",
       "emit_call",
+      "extend",
       "extend_to_i64",
       "extract",
       "fadd",
@@ -1157,15 +1314,18 @@
     ],
     "completion out.int_add(x, x)": [
       "admit",
+      "admit_pair",
       "admit_pointer",
       "alloca",
       "arguments",
       "array_gep",
       "back_to_i64",
       "bind_callee",
+      "buffer",
       "call",
       "call_runtime",
       "emit_call",
+      "extend",
       "extend_to_i64",
       "extract",
       "fadd",
@@ -1192,7 +1352,7 @@
       "zext_to"
     ],
     "definition wide.zext::<i64>": [
-      "src/numbers.rs:228"
+      "src/numbers.rs:234"
     ],
     "references fn twice<": [
       "examples/program.rs:21",
@@ -1318,12 +1478,6 @@
       "src/numbers.rs:46"
     ],
     "references pub fn int_add": [
-      "examples/session.rs:20",
-      "examples/program.rs:6",
-      "examples/program.rs:12",
-      "examples/program.rs:14",
-      "examples/program.rs:34",
-      "examples/program.rs:41",
       "examples/signatures.rs:34",
       "examples/records.rs:22",
       "examples/records.rs:40",
@@ -1331,11 +1485,19 @@
       "examples/records.rs:48",
       "examples/frontend.rs:17",
       "examples/frontend.rs:39",
-      "examples/frontend.rs:51",
+      "examples/frontend.rs:50",
+      "examples/retained.rs:25",
+      "examples/retained.rs:52",
       "examples/calls.rs:16",
       "examples/calls.rs:22",
       "examples/symbols.rs:32",
-      "examples/symbols.rs:41"
+      "examples/symbols.rs:41",
+      "examples/session.rs:20",
+      "examples/program.rs:6",
+      "examples/program.rs:12",
+      "examples/program.rs:14",
+      "examples/program.rs:34",
+      "examples/program.rs:41"
     ]
   }
 }
