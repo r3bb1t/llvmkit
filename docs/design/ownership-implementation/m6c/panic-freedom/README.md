@@ -61,3 +61,10 @@ experiment are different artifacts. The latter is a feasibility test.
 Run `python3 capacity.py` for [PF-1 and PF-2](capacity.md).
 Both mask helpers panic on safe inputs before allocation. The independent
 alternative checks only the lane and materialization boundaries.
+
+## Enforcement and transitive paths
+
+Run `python3 lint.py --workspace`, `python3 origins.py` and
+`VERBOSE=1 python3 gate.py`. Use the pinned Clippy, rust-src and
+LLVM_OPT. [Results and residuals](enforcement.md) include source
+counts, child processes, negative mutations and transitive paths.

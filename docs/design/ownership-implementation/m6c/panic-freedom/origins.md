@@ -56,3 +56,24 @@ caller does not inline every cleanup or allocation callee. The new
 experiment should remove both tree insertion and dependency on a
 rollback destructor from the critical interval, then inspect the
 whole reachable path.
+
+## Additional edges missed by the original four-reference metric
+
+The original count matched calls to `core::panicking::panic*`. It
+misses **six more direct sites** in this very body. The second pass
+in `origins.py` matches all six debug chains back to kernel.rs:148.
+`gate.py` follows a further hazard through cleanup. These are separate
+from the four reported sites.
+
+| Site on Rust 1.96.0 | Failure test and reachability |
+|---|---|
+| `slice_index_fail` × 3, node.rs:1232 via :1259 and :1295, then :1299 | New key slice on leaf and internal split and new edge slice on internal split. With the full 11-key node, middle 4, 5 or 6 implies 4–6 right keys, 5–7 edges. These fit 11 and 12 respectively. |
+| `Option::unwrap_failed`, map/entry.rs:416 | The split callback is reached through the occupied-tree handle under exclusive access. It cannot observe an absent root. |
+| `Option::unwrap_failed`, node.rs:240 | New internal height is child height + 1. A height of usize::MAX would already require more live nonzero nodes on a single path than could coexist in this address space. |
+| `llvm.trap`, btree/mem.rs:22 via node.rs:602 | std's replacement guard aborts on unwind while transferring the old root. It needs a prior unwind in the closed root change (including allocation). Ordinary allocation failure on this target terminates separately. Do not promise recovery if allocation failure unwinds on a different runtime. |
+| `panic_fmt` via Tail::drop → remove_leaf_kv → node.rs:1360 | Choosing a sibling after ascending found neither left nor right key in the parent. A valid internal parent at this point has at least one key. Root collapse is handled separately, and the root itself cannot ascend. The path also requires entry into rollback. |
+
+The old model's closed order and payload types matter to these
+arguments. They do not prove general BTreeMap panic freedom. In
+particular, Ord implementations can contain downstream code. The new
+write removes this set of operations entirely.

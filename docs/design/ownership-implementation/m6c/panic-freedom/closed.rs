@@ -256,3 +256,9 @@ impl<'p> Block<'p> {
         *self.result = Some((v.source(), previous));
     }
 }
+
+// Force teardown to be a separately inspected root in the rlib.
+#[inline(never)]
+pub fn release(body: Body) {
+    drop(body);
+}

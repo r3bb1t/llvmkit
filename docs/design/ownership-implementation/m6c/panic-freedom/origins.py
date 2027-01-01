@@ -60,6 +60,35 @@ def trace(ir):
     return answer
 
 
+def additional(ir):
+    body = ir.split("; kernel::Body::publish\n")[1].split("\n}")[0]
+    frames = dict(re.findall(r"^!(\d+) = (.+)$", ir, re.M))
+    rows = body.splitlines()
+    extra = []
+    for i, row in enumerate(rows):
+        if not re.search(r"^ +.*(?:@llvm\.trap\(|unwrap_failed|slice_index_fail)", row):
+            continue
+        at = re.search(r"!dbg !(\d+)", row + rows[i+1])
+        stack = []
+        while at:
+            node = frames[at.group(1)]
+            stack.append(int(re.search(r"line: (\d+)", node).group(1)))
+            at = re.search(r"inlinedAt: !(\d+)", node)
+        if "slice_index_fail" in row:
+            site = next(n for n in (1259,1295,1299) if n in stack)
+            assert site == 1299 or 1232 in stack
+        elif "unwrap_failed" in row:
+            site = next(n for n in (416,240) if n in stack)
+        else:
+            assert 22 in stack and 602 in stack
+            site = "abort"
+        assert stack[-1]==148
+        extra.append(site)
+        print("additional",site,stack)
+    assert len(extra)==6 and set(extra)=={1259,1295,1299,416,240,"abort"}
+    assert "empty internal node" in ir and "empty internal node" in NODE.read_text().splitlines()[1359]
+
+
 def check_bounds():
     source = NODE.read_text()
     assert "const B: usize = 6;" in source
@@ -81,4 +110,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
         tmp = Path(work)
         assert trace(build(tmp, 0)) == trace(build(tmp, 1))
+        additional((tmp/"old1.ll").read_text())
         check_bounds()

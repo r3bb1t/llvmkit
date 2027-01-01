@@ -42,3 +42,12 @@ equivalent. No production tests or test registry entries are added.
   controls. C++ SmallVector has no identical Rust layout contract.
   See [Vec::with_capacity](https://doc.rust-lang.org/1.96.0/std/vec/struct.Vec.html#method.with_capacity)
   and [Layout::array](https://doc.rust-lang.org/1.96.0/std/alloc/struct.Layout.html#method.array).
+
+* `gate.py`, `lint.py`, `controls.rs`, `trip.rs`, the allocation
+  mutation and the teardown root are Rust-specific enforcement
+  experiments. No LLVM test has Rust panic/drop semantics. See
+  [LLVM CallGraph](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/Analysis/CallGraph.cpp),
+  [B-tree replacement guard](https://github.com/rust-lang/rust/blob/1.96.0/library/alloc/src/collections/btree/mem.rs)
+  and [Rust GlobalAlloc contract](https://doc.rust-lang.org/1.96.0/std/alloc/trait.GlobalAlloc.html).
+  Run the inventory against the root Cargo.lock. Counts depend on
+  enabled features, target and Clippy version.
