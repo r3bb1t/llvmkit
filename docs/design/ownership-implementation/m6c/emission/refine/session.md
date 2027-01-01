@@ -43,7 +43,9 @@ first module, different function        └── refuse local from mix
   fails at the operand bound. The diagnostic now mentions availability.
 * The fixture uses retained allocation identity for the owner and
   the single-block body. An ID copies these handles and the scalar
-  identity. No graph access or publication is needed to retain one.
+  identity. This models a shared brand such as DynBrand. Preserve the
+  invariant brand on statically distinct production IDs as required by
+  D7. No graph access or publication is needed to retain one.
   Reopening validates the owner and, for local values, the defining
   function. Append-only storage keeps the prefix available in that
   same body. Rust does not establish those relationships for arbitrary

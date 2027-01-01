@@ -1,5 +1,10 @@
 # Instruction emission · research index
 
+**[Current API refinement](refine/recommendation.md)** · [Compiling callers](refine/examples)
+· [Evidence and reproduction](refine/README.md). The direction at
+`e36aadf8` is approved. The following handouts describe the earlier
+trial and retain its original spellings.
+
 **[Open the mobile review](mobile.md)** to see Rust and the emitted IR
 directly on GitHub. [Read the full PDF](llvmkit-emission.pdf) for an
 offline copy with every example expanded.
