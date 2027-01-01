@@ -5,6 +5,10 @@ Return the actual parent at the last irreversible transition when the
 writer owns the remaining work. Runtime size alone does not require a
 fallible finish. A separately abandoned sibling can still prevent completion.
 
+[Try the two paths](last-block.html) by opening a downloaded copy.
+Run `node walkthrough.mjs` here to check the button transitions without
+a browser. This tests the illustration, independently of the Rust trials.
+
 Work on `feature-71/m6-in-progress`, starting at `e9b0f0af`. Research
 and isolated compiler experiments only. M7 stays paused. Production
 changes and adoption of [doctrine drafts](../../doctrine-drafts.md)
@@ -140,6 +144,7 @@ from the root to include the consolidation and any later corrections.
 | `984dabf1` | Dynamic chain, no allocation at ret, substituted callback |
 | `ee6c229f` | Backend-independent session with persistent typed results |
 | `a050da99` | Symbol lookup driver and warnings-denied timing rerun |
+| `c65815b4` | Consolidated recommendation, proposed doctrine changes and research handoff |
 
 ## Reproduce together
 
@@ -188,3 +193,34 @@ total to the chain total as independent evidence. The stored numbers in
   parameter discrepancies, and require revision-specific evidence for
   alternative writer paths before claiming a verified production result.
   Production work and adoption of doctrine changes await review. M7 stays paused.
+
+## Verification record
+
+At `c65815b4`, the `trial.py` loop above on Rust 1.96.0 and 1.101.0
+exercised 33 compiler rejections per compiler. Count the lines matching
+`^[a-z_]+ (E0|lifetime|not general enough)` in the combined caller output
+for one compiler. The intentionally rejected direct function item in the
+sum experiment needs a forwarding closure. See [sum](sum.md).
+The parser/verifier inputs comprise 24 module cases per compiler when
+the repeated chain run is excluded. Sum the reported module totals from
+`sum`, `discover`, `split` and `client` only. Some cases deliberately
+produce identical text. The negative mutations have a [separate tally](predicates.md).
+
+The following checks passed against the unchanged production tree at
+`e9b0f0af` from the repository root. The last command reported 84
+passes when summing the passed column of its `test result: ok` lines.
+
+```sh
+cargo +1.96.0 fmt --all -- --check
+cargo +1.96.0 check --locked --workspace --bins
+cargo +1.96.0 clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo +1.96.0 test --locked --workspace --doc --all-features
+```
+
+See [the production selections](publication.md#production-rerun) for the
+targeted tests. This is not a full all-target workspace test run.
+`RUSTDOCFLAGS="-D warnings" cargo +1.96.0 doc --workspace --no-deps --all-features`
+hits the existing redundant explicit `SpaceDyn` link on `PointerPhiInst`
+in `crates/llvmkit-ir/src/instructions.rs`. Production files were left
+alone. Cargo audit and LLVM FileCheck were unavailable. LLVM comparisons
+are source comparisons. No upstream binary was linked or executed.

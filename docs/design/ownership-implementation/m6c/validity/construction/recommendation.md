@@ -9,6 +9,10 @@ verifier stays in service until each production route earns that guarantee.
 [Research index](README.md) · [Doctrine proposals](../../doctrine-drafts.md) ·
 [Baseline rule inventory](../rules.md) · [Experiments](#evidence-and-reproduction)
 
+**[Interactive walkthrough](last-block.html)** · Download and open locally.
+Return from A, forget B's writer and then borrow B again. Try closing B
+first. The local operation on A stays the same.
+
 ## Start here
 
 ```rust

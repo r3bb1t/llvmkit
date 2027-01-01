@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LLVMKit · What did ret complete?</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f6f0;--panel:#fff;--text:#172d34;--quiet:#4b646c;--line:#c8d3d0;--good:#006454;--wash:#e1f5eb;--amber:#904710;--warm:#fff2dc;--code:#142c35;--on:#f7faf9}
+@media(prefers-color-scheme:dark){:root{--bg:#0c181e;--panel:#162931;--text:#edf5f4;--quiet:#abc0c4;--line:#47616a;--good:#80ebc3;--wash:#183c36;--amber:#ffcb8f;--warm:#44311e;--code:#09181e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+main{max-width:970px;padding:clamp(15px,4vw,48px);margin:auto}
+header,nav,.row,.actions,footer{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+header,footer{justify-content:space-between;color:var(--quiet);font-size:.86rem}
+b,button{font-weight:650}
+h1{font-size:clamp(1.85rem,5vw,3.25rem);letter-spacing:-.055em;line-height:1.06;margin:26px 0 10px}
+h2{font-size:1.15rem;line-height:1.2;margin:0}
+p{margin:8px 0 18px;max-width:68ch}
+nav{margin:22px 0 16px}
+button{font:inherit;font-weight:600;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:9px;padding:10px 15px;cursor:pointer}
+button:hover{border-color:var(--good)}
+button:focus-visible{outline:3px solid var(--amber);outline-offset:3px}
+button[aria-pressed=true],.primary{background:var(--text);color:var(--bg);border-color:var(--text)}
+button:disabled{cursor:default;opacity:.53;border:1px dashed var(--line)}
+#reset{margin-left:auto}
+article{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+section,aside{padding:clamp(16px,3vw,28px)}
+section{background-image:radial-gradient(var(--line) .75px,transparent .75px);background-size:15px 15px}
+.node{border:1.5px solid var(--line);background:var(--panel);padding:14px 18px;border-radius:12px;min-width:0}
+.node span{display:block;color:var(--quiet);font-size:.86em;margin-top:5px}
+.node.closed{background:var(--wash);color:var(--good);border-color:var(--good)}
+.node.wait{background:var(--warm);color:var(--amber);border-color:var(--amber)}
+.node code{display:block;font-size:clamp(.75em,2.5vw,.95em);margin-top:9px}
+code,pre{font: .94em/1.55 ui-monospace,monospace}
+.root{margin:auto;width:fit-content;text-align:center}
+.fork{display:block;width:100%;height:46px;color:var(--quiet)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+aside{border-top:1px solid var(--line)}
+aside p{min-height:3em}
+pre{background:var(--code);color:var(--on);border-radius:9px;white-space:pre-wrap;overflow-wrap:anywhere;padding:16px;margin:10px 0 18px}
+footer{padding:16px 0}
+small{font-size:.86rem;color:var(--quiet)}
+@media(max-width:530px){.pair{gap:6px}.node{padding:11px}button{padding:10px;font-size:.88rem}#reset{margin-left:0}}
+</style>
+</head>
+<body>
+<main>
+<header><b>LLVMKit / D17</b><span>Construction · Design experiment</span></header>
+<h1>What did <code>ret</code> complete?</h1>
+<p>A return closes its own block. Try it once with a single block and once with a second block still open.</p>
+<nav aria-label="Choose the graph">
+<button id="one" aria-pressed="true">One block</button>
+<button id="two" aria-pressed="false">Two paths</button>
+<button id="reset">Start again</button>
+</nav>
+<article>
+<section id="graph" aria-label="Current blocks"></section>
+<aside>
+<small>Rust sketch · Latest action</small>
+<pre id="code"></pre>
+<div aria-live="polite"><h2 id="status"></h2><p id="reason"></p></div>
+<div class="actions">
+<button id="left" class="primary">Return from entry</button>
+<button id="right">Return from B</button>
+<button id="lose">Forget B's writer</button>
+<button id="resume">Borrow B again</button>
+</div>
+</aside>
+</article>
+<footer><b id="tip"></b><span>Illustration only · No LLVM execution</span></footer>
+<noscript>Enable JavaScript to try the two paths. A forgotten writer leaves an open block in the owner's graph.</noscript>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+function start(split) {
+    return { split, a:false, b:split ? "open" : "absent",
+        code:split ? "entry.cond_br(c, a_label, b_label);" :
+            "let sum = entry.int_add(x, y);" };
+}
+function ready(s) { return s.a && (!s.split || s.b === "closed"); }
+function step(s, action) {
+    if (action === "left" && !s.a)
+        return {...s, a:true, code:s.split ? "a.ret(x);" : "let module = entry.ret(sum);"};
+    if (action === "lose" && s.b === "open")
+        return {...s, b:"waiting", code:"std::mem::forget(b);"};
+    if (action === "resume" && s.b === "waiting")
+        return {...s, b:"open", code:"let b = function.open_block(b_label)?;"};
+    if (action === "right" && s.b === "open")
+        return {...s, b:"closed", code:"b.ret(y);"};
+    return s;
+}
+function node(title, state, content, root=false) {
+    const label = {open:"Open writer",waiting:"Open body · no writer",closed:"Terminated"}[state];
+    const tone = state === "waiting" ? "wait" : state;
+    return '<div class="node '+tone+(root?" root":"")+'"><b>'+title+'</b><span>'+label+
+        '</span><code>'+content+'</code></div>';
+}
+function describe(s) {
+    if (ready(s) && !s.split) return ["The module came back from ret",
+        "This writer owned the only unfinished block. Writing the return completed the graph. Rust prevents another instruction through entry."];
+    if (ready(s)) return ["Both bodies are complete",
+        "The owner can now report completion on the next visit. Neither local writer alone could prove the other one had finished."];
+    if (s.b === "waiting") return ["B still needs a terminator",
+        "Forgetting a writer ends access to it. B remains in the graph. Borrow B again through the owner to finish its body."];
+    if (s.a) return ["A is closed. B is still open.",
+        "A second return through A would be a compile error. B still needs its own return, even if the application has lost its writer."];
+    if (s.b === "closed") return ["B is closed. A is still open.",
+        "The order is yours. Finish A to complete the graph."];
+    if (s.split) return ["The branch is complete. Its destinations are open.",
+        "Try returning from A and forgetting B. Then start again and close B first. The same return from A has different consequences."];
+    return ["One writer has the remaining work",
+        "The addition has already been emitted. This example needs only the real return instruction."];
+}
+let state = start(false);
+function render(s) {
+    $("one").setAttribute("aria-pressed",String(!s.split));
+    $("two").setAttribute("aria-pressed",String(s.split));
+    const left = s.a ? "closed" : "open";
+    $("graph").innerHTML = !s.split ?
+       node("entry",left,"sum = add x, y"+(s.a?"<br>ret sum":""),true) :
+       node("entry","closed","br c, A, B",true)+
+       '<svg viewBox="0 0 100 46" preserveAspectRatio="none" class="fork" aria-hidden="true"><path d="M50 0 V21 H25 V46 M50 21 H75 V46" stroke="currentColor" stroke-width="1.7" vector-effect="non-scaling-stroke" fill="none"/></svg>'+
+       '<div class="pair">'+node("A",left,s.a?"ret x":"…")+node("B",s.b,s.b==="closed"?"ret y":"…")+'</div>';
+    $("code").textContent=s.code;
+    const [status,reason]=describe(s);
+    $("status").textContent=status;
+    $("reason").textContent=reason;
+    $("left").textContent=s.split?"Return from A":"Return from entry";
+    $("left").disabled=s.a;
+    $("right").hidden=!s.split;
+    $("right").disabled=s.b!=="open";
+    $("lose").hidden=s.b!=="open";
+    $("resume").hidden=s.b!=="waiting";
+    $("tip").textContent=ready(s)?"This restricted graph is complete.":"The owner retains accepted work.";
+}
+for (const id of ["one","two","reset","left","right","lose","resume"]) {
+    $(id).onclick = () => {
+        state = id==="one" ? start(false) : id==="two" ? start(true) :
+            id==="reset" ? start(state.split) : step(state,id);
+        render(state);
+    };
+}
+render(state);
+</script>
+</body>
+</html>
