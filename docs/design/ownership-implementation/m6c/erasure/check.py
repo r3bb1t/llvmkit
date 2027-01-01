@@ -29,7 +29,8 @@ for row in map(json.loads, report.stdout.splitlines()):
         if row["executable"]:
             programs[name] = row["executable"]
 report.check_returncode()
-assert {"graph", "baseline", "arguments", "frontend", "types", "owner", "registers", "bytes"} <= programs.keys()
+assert {"graph", "baseline", "arguments", "frontend", "types", "owner", "registers", "bytes",
+        "domain", "identity", "reuse"} <= programs.keys()
 for name, program in sorted(programs.items()):
     text = sp.check_output([program], text=True)
     if name == "graph":

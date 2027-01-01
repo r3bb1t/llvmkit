@@ -12,8 +12,10 @@ rules with consumers.
 1. Updated published D3, D4, D6 and the internal reach of D7. Strengthened
    the separate D12–D16 drafts, superseded the classified-erasure exception
    and preserved the historical examples. D5, D8, D11 and D17 still apply.
-2. Pending. Exercise moves, copying, cloning, erasure, reissue and reuse.
-   Prevent the DemandedBits lookup mistake inside a bound query.
+2. [Identity and internal admission](identity.md). Two observed wrong
+   answers in production. Verified clone, erasure, reissue, generation
+   stress, admitted rows and six compiler controls. Run
+   `python3 precision_lsp.py` for production symbol queries.
 3. Pending. Exercise independent shape dimensions, conversion rejection
    and operation-specific Type eligibility.
 4. Pending. Audit result precision across instruction families and record

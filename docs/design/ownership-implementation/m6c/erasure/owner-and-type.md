@@ -27,8 +27,7 @@ checks owner, current occurrence and function. The distinction explains
 the different results. Compare the pointer-keyed AliveBits lookup in
 LLVM lib/Analysis/DemandedBits.cpp DemandedBits::getDemandedBits. Replacing
 a global pointer identity with a module-local slot needs an owner premise.
-The nearby is_instruction_dead uses a similar trusted lookup. It merits
-a separate check. Only the mask mismatch was demonstrated.
+The nearby is_instruction_dead uses a similar trusted lookup. The [follow-up](identity.md) also demonstrates a deadness mismatch.
 
 This is a correctness problem in the existing lookup contract.
 The erased handle actually retained its tag. A typed wrapper around

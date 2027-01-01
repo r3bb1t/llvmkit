@@ -27,6 +27,10 @@ pub fn instruction_id<B: ModuleBrand, C: Capability>(
 }
 
 impl<B: ModuleBrand> InstructionId<B> {
+    pub fn key(self) -> Identity<B> {
+        Identity { raw: self.raw }
+    }
+
     pub fn observe(self, owner: ModuleView<'_, B>) -> IrResult<InstructionView<'_, B, ReadOnly>> {
         owner.resolve(self.raw)?.try_into()
     }

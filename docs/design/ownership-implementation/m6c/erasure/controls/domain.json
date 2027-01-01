@@ -1,0 +1,8 @@
+[
+  ["internal lookup by comparison key",".get(&id)",".get(&id.key())","E0308","Identity"],
+  ["internal lookup by local integer",".get(&id)",".get(&0_usize)","E0308","InstructionId"],
+  ["query by function instead of instruction","let row = q.row(here)?;","let row = q.row(a.function_dyn(\"first\").unwrap())?;","E0308","InstructionId"],
+  ["pass a different owner into a bound read","assert_eq!(row.count(), 2);","assert_eq!(row.count(there), 2);","E0061","count"],
+  ["mix admitted rows","left.sum(&x, &x)","left.sum(&x, &y)","E0521","escapes"],
+  ["escape local row","let row = q.row(here)?;","let _ = q.bind(|bound| bound.admit(here)); let row = q.row(here)?;","lifetime","lifetime may not live long enough"]
+]

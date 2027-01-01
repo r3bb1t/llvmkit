@@ -27,7 +27,8 @@ fn main() -> IrResult<()> {
     let ix = u.int_add(x.params().0, 5_i32, "add")?;
     let iy = v.int_add(y.params().0, 5_i64, "add")?;
     u.ret(ix)?;
-    v.ret(iy)?;
+    // Same index, different width and opposite liveness.
+    v.ret(y.params().0)?;
     let foreign: IntValue<'_, i64, DynBrand> = r.resolve(iy)?;
     assert!(matches!(l.resolve(iy), Err(IrError::ForeignValueId)));
     let mut fam = FunctionAnalysisManager::new();
@@ -59,6 +60,9 @@ fn main() -> IrResult<()> {
     let independent =
         rhs.result::<DemandedBitsAnalysis, _>(b.analysis_read(), rf.as_function().as_dyn())?;
     let proper = independent.demanded_bits(foreign.as_erased())?;
+    assert!(!query.is_instruction_dead(l.resolve(ix)?.as_erased()));
+    assert!(independent.is_instruction_dead(foreign.as_erased()));
+    assert!(!query.is_instruction_dead(foreign.as_erased()));
     assert_eq!(proper.bit_width(), foreign.ty().bit_width());
     assert_eq!(answer.bit_width(), same.bit_width());
     assert_ne!(proper.bit_width(), answer.bit_width());
