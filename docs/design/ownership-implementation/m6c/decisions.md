@@ -16,7 +16,7 @@ describe possible interfaces. The production library has not adopted them.
 | [Function configuration](#function-configuration) | Destructure the signature's typed parameter views through ordinary mutable access or a scoped closure. Keep function body construction separate. |
 | [Direct typed calls](#direct-typed-calls) | Use the known callee's calling convention and ABI attributes for arguments and returns. Other call options cannot reset them. |
 | [Starting a function body](#starting-a-function-body) | The first attached block starts a definition. Before that, a callable declaration is enough where LLVM permits one. |
-| [Function completion](#function-completion) | Check outstanding work through a shared borrow. On success consume the writer. On refusal return it unchanged. |
+| [Function completion](#function-completion) | Return the actual parent at the final transition when the writer owns all remaining construction. Preserve genuinely unfinished graphs in the owner. |
 | [Availability while adding paths](#availability-while-adding-paths) | Prove a value reaches its actual use through future appends. A current dominator tree alone is insufficient. |
 | [Module admission](#module-admission) | Successful construction guarantees structural validity. Preserve unverified import and explicit verification. Public naming remains open. |
 | [Same-brand writers](#same-brand-writers) | Keep owned state independent of loans. Use distinct proof identities for simultaneous owners, including when both use the same Rust brand. |
@@ -371,6 +371,13 @@ contract still needs a demonstration.
 
 ## Function completion
 
+**Revised direction.** See [D17](validity/construction/recommendation.md).
+The ordinary route has no separate completion step. A consuming terminator
+can return the surrounding graph when its authority proves completion.
+For independently discovered blocks, the next visit can report completion.
+The following earlier proposal is limited to an explicit request for
+publication at an arbitrary point in a free-order build.
+
 Automatic closure can be an ownership transition. The final traversal
 need not seal blocks one by one.
 
@@ -556,8 +563,8 @@ of a computation and its updated value for the application.
 
 **Updated scope.** [D17](doctrine-drafts.md#d17-validity-by-construction)
 governs builder output. The naming proposal below is provisional. Keep
-unverified parsing available independently. Test eliminating the explicit
-completion call before settling the public signatures.
+unverified parsing available independently. See the
+[completion experiments](validity/construction/recommendation.md).
 
 Reserve the convenient public type `Module<B>` for a verified graph.
 Keep the proof inside the implementation and make each transition
@@ -565,14 +572,15 @@ visible in the method's contract. This is a working proposal for D8,
 pending doctrine review.
 
 ```text
-parse_verified(text) ──┐
-                       │
-ModuleBuilder.finish ──┼──► verified Module ── inspect ──► same Module
-                       │           │
-ModuleEditor.finish ───┘           └── into_editor ──► draft again
+parse(text) ──► unverified ──► verify ──┐
+                                        │
+completed construction ── D8 today ─────┼──► verified access
+                                        │        │
+edited graph ──► verify ────────────────┘        └── edit consumes access
 ```
 
-* Parsing is a one-call verified import by default. Keep the distinction
+* Parsing can return a structurally unverified graph. An explicit
+  verified convenience call can compose both steps. Keep the distinction
   between malformed input, a violated IR rule, a recognized unsupported
   feature and an explicit input limit. Report the stage and source location
   where possible. Early detection of a malformed PHI should keep its
@@ -600,9 +608,9 @@ ModuleEditor.finish ───┘           └── into_editor ──► draft
 // Proposed spellings. Both readers consume a shared source view.
 let source = Module::parse_verified(text)?;
 let facts = analyze(&source)?;
-let mut output = ModuleBuilder::new(name)?;
-rebuild(&source, &facts, &mut output)?;
-let result = output.finish()?;
+let output = ModuleBuilder::new(name)?;
+let completed = rebuild(&source, &facts, output)?;
+let result = completed.verify()?; // Current D8 boundary
 ```
 
 [bin_lift checks its completed output](https://github.com/r3bb1t/bin_lift/blob/63be22cbf5a6e2227308f5351af5df85f5d85167/crates/lift-llvmkit/tests/end_to_end.rs#L92-L136).

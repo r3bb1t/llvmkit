@@ -1,5 +1,10 @@
 # D17 construction research index
 
+**Read the [consolidated recommendation](recommendation.md) first.**
+Return the actual parent at the last irreversible transition when the
+writer owns the remaining work. Runtime size alone does not require a
+fallible finish. A separately abandoned sibling can still prevent completion.
+
 Work on `feature-71/m6-in-progress`, starting at `e9b0f0af`. Research
 and isolated compiler experiments only. M7 stays paused. Production
 changes and adoption of [doctrine drafts](../../doctrine-drafts.md)
@@ -36,7 +41,7 @@ controls beside the successful experiments.
   and invalidation of analyses. Audit ordinary, scoped and alternative writes.
 - [x] Classify which verifier predicates can be discharged constructively.
   Keep independent verification under D8 until the full route is justified.
-- [ ] Compare costs, no-panic obligations, public examples and alternatives.
+- [x] Compare costs, no-panic obligations, public examples and alternatives.
   Consolidate decisions, open risks, doctrine language and implementation order.
 
 ## Reproduction
@@ -52,7 +57,7 @@ the current branch and is checked against the remote head.
 
 [Sum and the borrowed-parent counterexample](sum.md) compare a final
 statement with a returned module. Run `python3 trial.py sum` and
-`python3 trial.py sum stable` here. Next test runtime-sized construction.
+`python3 trial.py sum stable` here. Compare the runtime-sized chain below.
 
 ## Dynamic discovery
 
@@ -60,7 +65,7 @@ statement with a returned module. Run `python3 trial.py sum` and
 next-block decision can return a complete view. Run `python3 trial.py discover`
 and `python3 trial.py discover stable`. Open arbitrary input still needs a
 real end signal. The probe checks independent loans interleaved over time.
-Simultaneous disjoint writers and owner identity need separate treatment.
+See the split trial below for simultaneous writers.
 
 ## Storage and simultaneous writes
 
@@ -74,8 +79,7 @@ with and without `stable`. D13 remains an acceptance condition.
 [Authority audit](publication.md) and [source inventory](sites.md) cover
 write guards, edit matches, analysis reuse and recovery. Reproduce with
 `python3 gates.py` and `python3 trial.py publication` on both compilers
-as documented. Keep M5 protection. Next determine where a smaller
-construction grammar can discharge real verifier predicates.
+as documented. Keep M5 protection. See the verifier controls below.
 
 ## Repeated functions
 
@@ -114,3 +118,73 @@ Run `python3 lookups.py` here with the repository's `ra` rust-analyzer
 helper on PATH. It finds each call from its enclosing method and expression.
 The inventory uses file and symbol names, including separate dispatch
 and test implementations. See [publication sites](sites.md).
+
+## Checkpoint trail
+
+The branch is `feature-71/m6-in-progress`. The production source throughout
+these trials is `e9b0f0af`. For the research itself use the final checkout,
+which also contains corrections to earlier trials. Run
+`git log --reverse --oneline e9b0f0af..HEAD -- docs/design/ownership-implementation/m6c`
+from the root to include the consolidation and any later corrections.
+
+| Commit | Reason to revisit |
+| --- | --- |
+| `e354cb8d` | Initial clarification and open investigations |
+| `c8faa860` | Sum and borrowed-parent counterexample |
+| `dda693d1` | Discovery, forward calls and growing switch |
+| `66f0f682` | Disjoint arms and imported owner experiment |
+| `82fbb720` | Interrupted publication, analysis and edit identity |
+| `290e585c` | Repeated-function lifetime counterexample |
+| `49ede698` | Verifier predicate controls |
+| `a32387c6` | Comparative caller and index measurements |
+| `984dabf1` | Dynamic chain, no allocation at ret, substituted callback |
+| `ee6c229f` | Backend-independent session with persistent typed results |
+| `a050da99` | Symbol lookup driver and warnings-denied timing rerun |
+
+## Reproduce together
+
+Run from this directory. The scripts assume the checkout's pinned Cargo
+dependencies and the guard experiment under `../../experiments/d13-probe`.
+No LLVM binary is necessary. For upstream inspection use the source tag
+`llvmorg-22.1.4` and main `37a0e59ee72492276934be3e9fa1963fff570b6f`.
+The repository commit does not pin the local vendored LLVM source.
+
+```sh
+set -e
+for compiler in 1.96.0 stable
+do
+    for caller in sum discover split sealed publication chain client
+    do
+        python3 trial.py "$caller" "$compiler"
+    done
+    python3 mutants.py "$compiler"
+    python3 measure.py "$compiler"
+done
+python3 gates.py
+python3 lookups.py
+```
+
+At `a050da99` these caller commands exercise the same source tree as
+`e9b0f0af`. Inspect expected diagnostics in [trial.py](trial.py).
+The client run also invokes the chain controls. Do not add its module
+total to the chain total as independent evidence. The stored numbers in
+[measure.md](measure.md) are observations of the model under load.
+
+## What the next session should pick up
+
+* **Storage and owner issuance.** Cross-owner and imported mismatches
+  are rejected in the restricted interfaces. Raw reconstruction and
+  unrestricted implementation access remain risks. Require proof of
+  issuance for the general operand families and revisit schema invariance.
+* **Interrupted publication.** Keep the existing M5 barrier. Independently
+  reconstructed uses, edges and names must agree after every reachable
+  successful transition. Exercise recovery and callback unwinds across
+  the alternate write paths in [the inventory](sites.md).
+* **Edit premises and analysis freshness.** Keep the check of the exact
+  edit target separate from cache invalidation. Continue with retained
+  matches, constant uses and existing SSA writers. See the
+  [publication trial](publication.md) and [implementation order](recommendation.md#order-of-work-if-approved).
+* **Beyond the three tracks.** Keep D8, resolve the declaration and
+  parameter discrepancies, and require revision-specific evidence for
+  alternative writer paths before claiming a verified production result.
+  Production work and adoption of doctrine changes await review. M7 stays paused.

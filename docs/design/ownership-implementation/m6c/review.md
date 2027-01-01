@@ -1,5 +1,10 @@
 # M6C design review
 
+Read the [subsequent D17 investigation](validity/construction/recommendation.md)
+for the current recommendation on completion, identity, publication and
+the outstanding research below. Jobs and explicit completion in the
+earlier trials are experimental alternatives, never a caller requirement.
+
 **Keep exclusive graph ownership and short observations.** Store typed
 identities and any facts that remain true. Make ordinary writers and
 scoped helpers share one set of emission rules. Control flow, source

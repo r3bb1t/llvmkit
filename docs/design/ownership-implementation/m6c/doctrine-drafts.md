@@ -198,6 +198,39 @@ Never gain infallibility by panicking, discarding work, inventing a
 terminator, or renaming a final check. Both exclusive and scoped
 construction must obey the same rule. See the [investigation](validity/construction/README.md).
 
+### Proposed stronger wording after the construction trials
+
+* **D1 and D2.** An irreversible operation consumes the unique authority
+  for that transition. Return the completed object or the actual next
+  builder. A valid prefix may still need input. Drop, unwind and forgetting
+  a handle never supply that input. Keep accepted work with its owner.
+* **D4, D7, D12 and D13.** Preserve exact type, role and origin through
+  storage, folding, use registration and scoped returns. Require evidence
+  of availability at the use. Check only missing facts when admitting
+  external or dynamic operands. A matching Rust type or lifetime alone
+  cannot establish identity across independent owners.
+* **D5 and D17.** Admit a change at the earliest point its preconditions
+  are known. Publish related definitions, uses, edges and invalidations
+  coherently. Preserve a valid state on refusal. A late predecessor may
+  extend a PHI without reopening the body. It cannot invalidate a fact
+  already promised permanent.
+* **D14 through D17.** A caller constructing ordinary IR owes no extra
+  ceremony once the terminal operation establishes completion. The owner
+  holds genuinely pending work. An infallible transition must be total
+  on admitted inputs under the documented resource model. No hidden
+  panic, implicit repair, discarded prefix, invented IR, callback during
+  partial publication or deferred substitute check. The same bar applies
+  inside the implementation and to ordinary and scoped writers.
+* **D8.** Keep verification for unsupported proofs, including arbitrary
+  edits and unverified imports entering verified-only operations. Exempt
+  a construction route only after accounting for the supported LLVM
+  revision, every relevant predicate and every path that can break it.
+  Retain independent differential checks.
+
+These are proposed amendments. See the [rationale and acceptance
+criteria](validity/construction/recommendation.md). The existing public
+doctrines still govern production.
+
 ## Related question for D8
 
 External IR can parse into an unverified module for inspection. Verification

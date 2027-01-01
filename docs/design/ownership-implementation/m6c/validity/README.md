@@ -1,5 +1,9 @@
 # Can construction guarantee a valid module?
 
+The [subsequent construction experiments](construction/README.md) and
+[recommendation](construction/recommendation.md) test the stronger goal
+of ordinary emission with no explicit completion call.
+
 **M6C research for review.** [Rule-by-rule investigation](rules.md) ·
 [Working decision log](../decisions.md) · [D17 draft](../doctrine-drafts.md#d17-validity-by-construction)
 
