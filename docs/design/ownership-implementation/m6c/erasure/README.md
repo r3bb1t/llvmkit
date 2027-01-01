@@ -1,5 +1,7 @@
 # Can LLVMKit remove public universal values?
 
+[Next investigation — D13 typed result issuance and open defects](issuer.md)
+
 **[Recommendation and discussion](recommendation.md)** ·
 [Approved direction](doctrine.md) · [Migration matrix](migration.md)
 
