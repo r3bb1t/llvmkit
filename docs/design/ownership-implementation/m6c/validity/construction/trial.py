@@ -8,7 +8,8 @@ import tempfile
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-name = sys.argv.pop(1)
+if __name__ == '__main__':
+    name = sys.argv.pop(1)
 from check import TOOLCHAIN, compiler, link
 
 
@@ -62,21 +63,22 @@ def check(source, flags, controls, reader=True):
             print(result.strip())
 
 
-sp.run(["rustc", TOOLCHAIN, "-V"], check=True)
-if name == "sum":
-    check("loans.rs", [], dict(reborrow="E0499"), reader=False)
-    check("borrow.rs", [], {}, reader=False)
-    check("sum.rs", guard(), dict(after="E0382", twice="E0382", width="E0308", foreign="E0716", direct_item="not general enough", stale="E0716",scoped_stale="E0521",
-                                 previous="E0308", premature="E0599", escape="lifetime"))
-elif name == "discover":
-    check("discover.rs", [], dict(reuse="E0382", block_closed="E0382", ordinary="E0599"))
-elif name == "sealed":
-    check("sealed.rs", link("llvmkit-asmparser","llvmkit-ir"),
-          dict(raw="E0596", mixed="E0521", owner="E0521", escape="E0521", fabricate="E0308", field="E0609"), reader=False)
-elif name == "split":
-    check("split.rs", [], dict(reversed="E0308",swapped="E0521",cross="E0521",unreturned="E0308"))
-elif name == "publication":
-    check("publication.rs", [], dict(live="E0505"),reader=False)
-    check("../../experiments/publication.rs", [], {},reader=False)
-else:
-    raise SystemExit("Unknown trial")
+if __name__ == '__main__':
+    sp.run(["rustc", TOOLCHAIN, "-V"], check=True)
+    if name == "sum":
+        check("loans.rs", [], dict(reborrow="E0499"), reader=False)
+        check("borrow.rs", [], {}, reader=False)
+        check("sum.rs", guard(), dict(after="E0382", twice="E0382", width="E0308", foreign="E0716", direct_item="not general enough", stale="E0716",scoped_stale="E0521",
+                                     previous="E0308", premature="E0599", escape="lifetime"))
+    elif name == "discover":
+        check("discover.rs", [], dict(reuse="E0382", block_closed="E0382", ordinary="E0599"))
+    elif name == "sealed":
+        check("sealed.rs", link("llvmkit-asmparser","llvmkit-ir"),
+              dict(raw="E0596", mixed="E0521", owner="E0521", escape="E0521", fabricate="E0308", field="E0609"), reader=False)
+    elif name == "split":
+        check("split.rs", [], dict(reversed="E0308",swapped="E0521",cross="E0521",unreturned="E0308"))
+    elif name == "publication":
+        check("publication.rs", [], dict(live="E0505"),reader=False)
+        check("../../experiments/publication.rs", [], {},reader=False)
+    else:
+        raise SystemExit("Unknown trial")

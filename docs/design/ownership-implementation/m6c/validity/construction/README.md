@@ -88,3 +88,9 @@ one module type across a runtime loop. A raw loan can mix function locals.
 [Rule mechanisms and mutated controls](predicates.md) distinguish parser
 checks, verifier checks and preservation of meaning. Run `python3 mutants.py`
 on both compilers. Use the direct callee's signature. Retain D8.
+
+## Comparative timings
+
+[Measured callers and incoming-index control](measure.md). Run
+`python3 measure.py` and `python3 measure.py stable`. A corrupted index
+passed an empty-frontier test and failed the independent reconstruction.
