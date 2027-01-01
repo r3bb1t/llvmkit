@@ -1,13 +1,17 @@
 # Proposed release gates for host panic freedom
 
-[Draft D18](../doctrine-drafts.md#d18-panic-freedom-across-safe-calls) is
+**Historical gate study.** The [consolidated gates](../architecture.md#ci-acceptance-gates)
+now govern the proposed migration. The old approval step is complete.
+The workspace inventory and implementation steps remain outstanding.
+
+[Approved D18](../architecture.md#d18-panic-freedom-across-safe-calls) is
 an independent requirement. D10 covers the semantics being modeled.
 D13 concerns what an implementer may express. D17 governs valid
 construction. A compiler can satisfy all three locally yet panic on
 a capacity calculation, an error path, a foreign ID, a sink or Drop.
 This is why a separate rule is useful.
 
-## What to approve
+## Original recommendation
 
 Keep direct emission as the goal. Require a **total operation for the
 admitted domain** before advertising a direct signature. Reconcile
@@ -81,7 +85,7 @@ production guarantee. Retire a record only after replacement and
 regression coverage. Repeat after rustc, std, dependency or upstream
 changes. These are proposed CI requirements. No workflow was modified.
 
-## Remaining work in order
+## Work identified before adoption
 
 1. **Before promoting the rule**, agree on the failure boundary,
    retire the obsolete exceptions and establish a migration inventory

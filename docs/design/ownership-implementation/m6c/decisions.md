@@ -2,9 +2,9 @@
 
 [Short review and choices](review.md) · [Interactive example](experiments/late-branch.html)
 
-These are working design decisions on `feature-71/m6-in-progress`.
-They are open to revision with evidence. The [published doctrines](../../../../README.md#type-safety-doctrine)
-remain authoritative. The [design journal](README.md) and
+These are historical working decisions on `feature-71/m6-in-progress`.
+Use the [consolidated specification](architecture.md) and its
+[decision audit](architecture.md#decision-audit) to resolve conflicts. The [design journal](README.md) and
 [doctrine drafts](doctrine-drafts.md) give the earlier context. Examples
 describe possible interfaces. The production library has not adopted them.
 

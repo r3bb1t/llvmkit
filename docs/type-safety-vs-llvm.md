@@ -1,5 +1,10 @@
 # Type Safety: llvmkit vs. LLVM C++
 
+This guide illustrates the published D1–D11 baseline and existing
+tests. For the migration, use the [D1–D18 specification](design/ownership-implementation/m6c/architecture.md).
+Its owner, typed family, execution and panic requirements take precedence
+over older examples. Test assertions do not authorize production panics.
+
 `llvmkit` tracks LLVM's IR semantics, printer forms, verifier rules, and source
 layout. The deliberate difference is the public API shape: where upstream LLVM C++
 often lets callers build malformed IR and asks a later verifier pass to reject it,

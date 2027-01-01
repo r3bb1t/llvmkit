@@ -2,6 +2,9 @@
 
 llvmkit's long-term goal is a complete, independent LLVM replacement in pure Rust. The current roadmap schedules IR construction and analysis, transformations, and pass infrastructure. Common inkwell usage and lifting workloads help exercise that infrastructure. Code generation, target backends and object emission have no scheduled milestone here.
 
+For implementation decisions use the [D1–D18 specification](docs/design/ownership-implementation/m6c/architecture.md).
+The baseline and version history below describe earlier API shapes.
+
 ## Current baseline
 
 In development toward **0.0.4**, tracking LLVM 22.1.4 (`llvmorg-22.1.4`). The
@@ -22,9 +25,9 @@ Shipped today:
   instead (`append_basic_block`, `append_block_with_params`), and `.id()` on one
   gives the storable `BlockId`; terminator builders consume the builder and hand
   back the terminated block alongside the new instruction, not an id. Borrowing
-  handles are minted per operation from `m.view(id)` / `m.try_view(id)`. A
-  module's identity is the `B: ModuleBrand` *type*, in three rungs —
-  `module_new!`, `Module::branded::<B>`, `Module::dynamic`. `Module::with_new`
+  handles come from `m.resolve(id)?` or optional `m.try_view(id)`. Separate
+  each runtime owner tag from the static `B: ModuleBrand` in all three forms —
+  `module_new!`, `Module::branded::<B, _>`, `Module::dynamic`. `Module::with_new`
   and the generative lifetime brand `Brand<'id>` no longer exist.
 - Textual `.ll` lexer and constructive-subset parser, with closure-free entry
   points (`parse_dynamic`, `parse_into`) that return the owned `Module`. The
@@ -1215,8 +1218,8 @@ not frozen, since the crate is pre-1.0. The planned bindings will expose llvmkit
 
 Keeping the surface wrappable was a standing constraint on the 0.0.4 redesign,
 which is why the shape already fits: nothing is reachable only from inside a
-closure (`module_new!` / `Module::branded::<B>` / `Module::dynamic` all return
-an owned module), no lifetime appears in a storable type (every id is
+closure (`module_new!` / `Module::branded::<B, _>` / `Module::dynamic` all yield
+an owned module on success), no lifetime appears in a storable type (every id is
 `Copy + Send + 'static`), and `Module::dynamic`'s `DynBrand` is the rung a
 dynamic language uses — registry-exempt, so many live modules are legal, with
 `IrError::ForeignValueId` as the separation verdict a wrapper raises as an

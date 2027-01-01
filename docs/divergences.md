@@ -1,5 +1,9 @@
 # Known divergences from LLVM
 
+The D numbers here identify divergences. The [type-safety doctrines](design/ownership-implementation/m6c/architecture.md#proposed-doctrine)
+have an independent numbering scheme. Older resolutions concern LLVM
+behavior. They grant no exception to host panic freedom.
+
 Places where llvmkit's **observable behaviour** differs from the vendored
 reference tree (`orig_cpp/llvm-project-llvmorg-22.1.4/llvm/`). Each entry says
 what LLVM does, what llvmkit does instead, why, and what closing it takes.
@@ -90,8 +94,13 @@ a data occurrence. Successors are a separate relationship reached through
 the classified terminator or CFG. The serializer continues to account for
 LLVM's interleaving when reconstructing use-list order. LLVM's operand
 order is `br` = `[cond, else, then]`,
-`switch` = `[cond, default, (val, dest)*]`, and
+`switch` = `[cond, default, dest*]`, and
 `invoke` = `[args…, normal, unwind, callee]`.
+In llvmorg-22.1.4, `SwitchInst::addCase` adds a destination operand
+and `CaseHandleImpl::getCaseValue` reads a separate case value array.
+Keep the case key associated with its destination. LLVMKit's visitor
+includes the key for traversal. `HungOffOperands::require_room` counts
+one additional LLVM operand per case.
 
 ### D3 — `GlobalValueRef` is an interned wrapper LLVM does not have
 
@@ -1423,7 +1432,12 @@ no `Option` on a query whose answer always exists once its precondition holds: r
 empty layout's numbers folded loads to the wrong constant and filled alignments that went wrong
 once the opaque struct got a body.
 
-**Fix:** none owed; this is hardening of an assert, as D17 and D18 are.
+**Disposition.** Retain sizedness admission and the existing parity tests.
+The production `reached_unsized` branch remains a migration obligation
+under [doctrine D18](design/ownership-implementation/m6c/architecture.md#d18-panic-freedom-across-safe-calls).
+Carry sized decomposition through the walk and remove the explicit panic.
+A passing guard test alone cannot establish closure of every descendant,
+representable layout arithmetic or stack-bounded traversal.
 
 **Guarded by:**
 `crates/llvmkit-ir/tests/data_layout_round_trip.rs::struct_layout_of_an_opaque_field_is_refused_and_not_cached`

@@ -1,12 +1,14 @@
 # Panic freedom before consolidation
 
 **Investigation baseline** [23ae5804](../publication/README.md).
-The prior readiness recommendation is on hold. Research only. No
-production, published doctrine, CI configuration or M7 changes.
+This investigation led to [mandatory D18](../architecture.md#d18-panic-freedom-across-safe-calls).
+Use the [consolidated gates](../architecture.md#ci-acceptance-gates) for
+implementation review. The evidence below predates adoption and changes
+no production behavior.
 
 ## Start here
 
-[Proposed D18](../doctrine-drafts.md#d18-panic-freedom-across-safe-calls)
+[D18 history](../doctrine-drafts.md#d18-panic-freedom-across-safe-calls)
 · [Acceptance criteria](acceptance.md)
 · [Failure boundaries](boundary.md)
 · [Open defects](../production-findings.md)

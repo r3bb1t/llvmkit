@@ -30,6 +30,10 @@ and full KnownBits / ValueTracking parity are not claimed here.
 
 ## Ids, views, and handles
 
+This section describes the migration baseline. Follow the
+[D1–D18 specification](../../docs/design/ownership-implementation/m6c/architecture.md)
+for the proposed typed ID and construction boundary.
+
 A `Module<B, S>` has no lifetime parameter. It owns its storage, is `Send`, and
 can be moved into a struct, a `Vec`, or another thread — so a lifter can suspend,
 change threads, and resume.
@@ -40,8 +44,8 @@ and an arena slot (`ValueId<B>`, `IntValueId<W, B>`, `FunctionId<R, B>`,
 builders hand them back, and each lookup returns the same currency its `add_*`
 twin does — lookups are bare nouns (`m.global(name)`, `m.function::<R>(name)`),
 with `get_` reserved for the `get_or_insert_*` entry points. Resolve an id into a
-short-lived borrowing **view** with `m.view(id)`, or `m.try_view(id)` for the
-fallible form.
+short-lived borrowing **view** with `m.resolve(id)?`. Use `m.try_view(id)`
+only when any failure is intentionally treated as absence.
 
 Not everything is an id, by design. Appending a block gives you a linear,
 non-`Copy` `BasicBlock` insertion token (call `.id()` for the storable
@@ -83,12 +87,15 @@ does not compile. Any runtime `Type` goes through `vector_type` /
 ```rust
 use llvmkit_ir::{IrError, Module, VectorType, lanes};
 
-let m = Module::dynamic("types");
-let v4i32 = VectorType::of(m.i32_type(), lanes::<4>()); // <4 x i32>
-// `lanes::<0>()` and `VectorType::of(m.void_type(), …)` do not compile.
+fn main() -> Result<(), llvmkit_ir::ModuleIdExhausted> {
+    let m = Module::dynamic("types")?;
+    let _v4i32 = VectorType::of(m.i32_type(), lanes::<4>()); // <4 x i32>
+    // `lanes::<0>()` and `VectorType::of(m.void_type(), …)` do not compile.
 
-let refused = m.vector_type(m.void_type(), lanes::<4>());
-assert!(matches!(refused, Err(IrError::InvalidTypeComponent { .. })));
+    let refused = m.vector_type(m.void_type(), lanes::<4>());
+    assert!(matches!(refused, Err(IrError::InvalidTypeComponent { .. })));
+    Ok(())
+}
 ```
 
 The array, struct and function-type constructors do not check their
@@ -99,7 +106,7 @@ the builder makes and the parser refuses.
 
 Every module carries a compile-time brand — a `'static` type that names it.
 `module_new!("name")` mints a fresh one per expansion site,
-`Module::branded::<B>` takes a brand you name, and `Module::dynamic` opts out in
+`Module::branded::<B, _>` takes a brand you name, and `Module::dynamic` opts out in
 favour of the runtime module tag alone. A brand you declare yourself is a
 bare unit struct plus an empty impl — `ModuleBrand` requires nothing but
 `'static`:
@@ -116,8 +123,8 @@ caught by Rust with no runtime check involved. Where two modules deliberately
 share a brand (every `Module::dynamic` module is `DynBrand`, and a named brand
 is re-issued once the previous module drops), the compile-time half cannot
 apply, and the runtime module tag every id carries is the backstop:
-`IrError::ForeignValueId`, `None` from `try_view`, or a deterministic panic from
-`view`. Metadata is covered on the same terms: `MetadataId<B>` and
+`IrError::ForeignValueId` from `resolve` or `None` from `try_view`.
+Metadata is covered on the same terms. `MetadataId<B>` and
 `NamedMetadataId<B>` each carry a brand and a `ModuleId` tag, so mixing two
 named brands is a type error and the same-brand case is caught at runtime.
 

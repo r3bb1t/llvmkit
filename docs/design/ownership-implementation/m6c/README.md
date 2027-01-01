@@ -13,6 +13,10 @@ passing experiment.
 
 ## Research chronology
 
+At 036b399c the D18 investigation concluded. Its adoption and the
+consolidation are recorded in the [mandatory panic rule](architecture.md#d18-panic-freedom-across-safe-calls)
+and [migration gates](architecture.md#before-implementation).
+
 After 23ae5804 · [Panic freedom](panic-freedom/README.md)
 · [D18](architecture.md#d18-panic-freedom-across-safe-calls)
 · [Enforcement experiments](panic-freedom/enforcement.md)
@@ -46,10 +50,7 @@ After d606d50c · [SSA definition identity and sealing](growth/lineage/README.md
 Follow the [combined experiment and stability review](growth/README.md)
 after the D7, D10 and D12/D13 decisions at the review of 31f5d754.
 
-**Start at the [consolidated doctrine and architecture proposal](architecture.md).**
-This index and the linked studies preserve the earlier decisions, competing
-designs, executable controls and limitations. The consolidation is the review
-reference. The published doctrines still govern production.
+The following notes preserve the earlier review sequence.
 
 The [typed value boundary](erasure/README.md) and optional equality and
 hash key are approved. Follow the [remaining precision research](erasure/precision.md).
@@ -72,7 +73,7 @@ They supersede the earlier universal completion step, including older
 examples and diagrams that require `finish()` for ordinary construction.
 External parsing can produce an unverified module independently.
 
-Start with the [design review](review.md) for the decisions, open
+The [original design review](review.md) records decisions, then-open
 choices and verification results. The [decision log](decisions.md)
 contains the research and the limits of the isolated experiments.
 
@@ -86,8 +87,8 @@ This checkpoint preserves a design discussion against
 Read the [auxiliary doctrine drafts](doctrine-drafts.md) alongside the
 [construction safety investigation](../../m6c-construction-safety.md).
 The [implementation checklist](../../ownership-implementation.md) stays in
-force. The examples below explore possible contracts. M6 is open and the
-persistent SSA design remains a separate decision.
+force. The examples below explore possible contracts. The [milestone boundaries](architecture.md#milestone-boundaries)
+now separate safety requirements in M6 from persistent SSA migration in M7.
 
 ## What we want to keep
 
@@ -506,8 +507,8 @@ cache policy remain separate questions.
 The isolated models are independent Cargo workspaces. Their small traces
 test Rust ownership contracts. They do not model a complete LLVM verifier,
 arbitrary editing, the production folder or interruption-safe publication.
-The guards use `generativity` in the experiments. Adopting that dependency
-or a mandatory guard in the library remains undecided.
+The guards use `generativity` in the experiments. The [root decision](architecture.md#ownership-and-identity)
+subsequently ruled out a mandatory consumer guard.
 
 | Experiment | Observation | Boundary exposed |
 | --- | --- | --- |

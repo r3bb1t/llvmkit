@@ -524,8 +524,7 @@ has undefined behavior for that input. A frontend preserving x86 faults
 must account for the difference. llvmkit should never infer the source
 language or machine from an LLVM instruction.
 
-This would narrow the existing D10 claim about generated code. The
-published doctrine has not changed.
+This historical proposal led to the [approved D10 clarification](architecture.md#d10-define-the-boundary-of-execution-guarantees).
 
 ## D18. Panic freedom across safe calls
 

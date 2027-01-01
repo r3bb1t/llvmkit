@@ -1,5 +1,11 @@
 # Publication recommendation for consolidation
 
+**Historical recommendation at 23ae5804.** Follow the
+[consolidated contracts](../architecture.md#instruction-and-fallibility-contracts)
+for names, owner issuance, admission and publication. The later
+[D18 gates](../architecture.md#ci-acceptance-gates) supersede earlier
+readiness assessments.
+
 [Signature matrix](matrix.md) · [Current method index](methods.md)
 · [Reproduce the evidence](README.md) · [Proposed doctrine wording](../doctrine-drafts.md#publication-totality)
 

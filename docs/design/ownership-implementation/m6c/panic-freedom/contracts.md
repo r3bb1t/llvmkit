@@ -1,10 +1,12 @@
 # Which contract is actually in force?
 
-This is a research reconciliation at 23ae5804. The workspace README
-publishes D1–D11. The [drafts](../doctrine-drafts.md) and
-[architectural interpretation](../architecture.md) record proposals
-and approvals for the direction only. AGENTS.md governs this checkout.
-Changing that file and the shipped library is outside this experiment.
+The table records the research baseline at
+[23ae5804](https://github.com/r3bb1t/llvmkit/blob/23ae5804/AGENTS.md).
+Its references to AGENTS.md and line numbers describe that revision.
+The [current instructions](../../../../../AGENTS.md) retire the exceptions.
+[Mandatory D18](../architecture.md#d18-panic-freedom-across-safe-calls)
+governs the migration. The historical analysis below preserves the
+original conflicts and reproductions.
 
 | Tension | Evidence | Recommended resolution |
 |---|---|---|

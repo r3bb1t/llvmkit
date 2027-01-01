@@ -133,6 +133,15 @@ context and multiplicity. Distinguish an operand occurrence from its
 resolved definition. A checker may independently reconstruct expected
 relationships. It has no second write path.
 
+Distinguish LLVM User operands from other relationships LLVMKit must
+track. Give each occurrence its domain and ordinal. Keep switch case keys
+paired with destinations and PHI labels paired with incoming values.
+Preserve metadata and debug references for maintenance without counting
+them as ordinary LLVM uses. Resolve a global reference to its referent
+for reverse queries. Consult the [divergence ledger](../../../divergences.md#use-lists)
+for historical differences in order, filtering and multiplicity. Its
+numbering is independent of doctrine IDs.
+
 ### D6. Preserve independent dimensions
 
 **Published.** Carry known element, count, fixed or scalable form, width,

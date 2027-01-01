@@ -4,6 +4,11 @@ Start with the [repository README](../README.md) for a quick tour. The
 guides below describe current usage. The ledgers contain current status
 alongside dated evidence, and the design records preserve earlier decisions.
 
+For the intended implementation, start with the
+[authoritative proposed D1–D18 specification](design/ownership-implementation/m6c/architecture.md).
+It consolidates the earlier design records, open defects, acceptance gates
+and approval boundary. D18 is mandatory. Production work awaits approval.
+
 ## User guides
 
 | Document | What it is |
@@ -33,7 +38,7 @@ alongside dated evidence, and the design records preserve earlier decisions.
 |---|---|
 | [IR ownership feasibility slice](design/ownership-feasibility.md) | Revision 3.3, immediate construction, scoped availability, and acceptance criteria. |
 | [Ownership implementation checklist](design/ownership-implementation.md) | Gates for M5, semantic instruction APIs and persistent SSA. |
-| [Semantic instructions and persistent operands](design/semantic-instructions.md) | Approved M6–M7 contracts for classified instruction roles, access schemas, ordinary emission and owned SSA. |
+| [Semantic instructions and persistent operands](design/semantic-instructions.md) | Original M6–M7 design record for classified roles, access schemas, ordinary emission and owned SSA. |
 | [Classified instruction operands](design/classified-instruction-operands.md) | Decision to remove `User`, preserve semantic roles, and require classification at public operand boundaries. |
 | [Memory and alias analysis architecture](design/memory-alias-architecture.md) | Approved architectural direction and staged API sketches. See the [pass guide](pass-authoring.md#analyze-memory-and-calls) for the APIs that have landed. |
 | [Pass-facing type safety](design/pass-facing-type-safety.md) | The four capability rungs, the pattern-matcher DSL, pass ergonomics, and framework-witnessed analysis preservation. Also the index for the three below. |
