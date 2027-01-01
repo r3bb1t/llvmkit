@@ -9,7 +9,14 @@ the D13 approval recorded at `eeb43625`. Production changes and M7 remain paused
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
 · [Consumer API](#future-consumer-experience)
 · [Decision audit](#decision-audit) · [Composition review](#composition-review)
-· [Evidence and limits](#evidence-and-limits)
+· [Evidence and limits](#evidence-and-limits) · [Before implementation](#before-implementation)
+
+**Review conclusion.** Keep the shared emitter and operation-driven result.
+Require an irreversible fold to remain correct under permitted future
+appends. Start with the [late PHI example](#1-a-fold-can-outlive-its-premise)
+and the [public folder contract](#custom-folders). Retain verification,
+owner admission and interruption protection. The combined architecture
+still needs a demonstration in a single downstream program.
 
 **The design in one example.** A caller asks for an integer sum. The builder
 returns the exact integer result. A constant, an earlier definition or a new
@@ -115,8 +122,9 @@ that a particular access is valid.
 
 ### D7. Admit the actual owner before lookup
 
-**Published.** Preserve static separation between distinct brands and
-check the actual instance when types can coincide. Include metadata,
+**Published.** Carry the owning module's invariant static brand on
+handles, IDs and builders. Preserve static separation between distinct
+brands and check the actual instance when types can coincide. Include metadata,
 constants, local caches and function-specific queries. Check the live
 incarnation and applicable function before indexing or interpreting a
 miss. Moving preserves identity. Cloning an object creates a fresh one.
@@ -124,7 +132,10 @@ Erasure, brand reissue and slot reuse must never redirect an old handle.
 
 **Proposed amendment.** Separate this invariant from the published
 implementation contract for a process registry, named brand admission
-and finite module tags. Preserve the current rules while they are public.
+and finite module tags. Today named registration can refuse an in-use
+or retired brand. Dynamic owners are exempt from exclusive registration.
+Both require fresh instance tags and report exhaustion. Preserve the
+current rules while they are public.
 A replacement may use a movable owner with durable instance identity
 and a fresh borrowed construction domain. Retain the static distinction
 for statically distinct owners and an explicit answer to identity exhaustion.
@@ -284,6 +295,12 @@ or a short internal visit. No mandatory TLS, one-context-per-thread rule,
 per-function macro or current global owner. A separately typed brand can
 still distinguish libraries' modules statically. A binder is temporary.
 It cannot be the sole identity carried by an ID returned from a library.
+
+A [fully ordinary ID-based call](emission/refine/roots/boundary.md)
+can hide the binder. Independent arguments can change on each call,
+so the call must admit those arguments. Use this at real boundaries.
+Within a loop, keep the already admitted operands on the same writer.
+There is no need to duplicate the full instruction API for IDs.
 
 ```text
 module instance
@@ -789,6 +806,19 @@ combines [separate compiled policy controls](erasure/trust/client.rs)
 and [real downstream evidence](erasure/trust.md). The combined trait and
 its failure handling still need a production proof.
 
+| What the caller selects | Who justifies the computation? |
+|---|---|
+| Default folder or a successful `request.recognized().cancel_zext()` | LLVMKit checks the law against the requested operation and its actual operands. |
+| A candidate checked against a specific LLVMKit law | LLVMKit for that law only. A successful check can yield the same private recognized answer. A wrong candidate fails the check. Prefer deriving the answer directly when possible. |
+| `request.custom_substitution(value)`, including a new constant | The custom author. Passing structural checks alone never promotes this answer to recognized. |
+| `Fold::Decline` or `NoFolder` for an ordinary truncation | The writer emits the requested operation. The callback has no insertion authority. |
+
+Use one custom extension trait by default. Code with access to
+`custom_substitution` has the power to choose an incorrect result even
+when it usually selects library rules. Delegate only the recognized
+surface when that power must be withheld. In either case the writer
+admits the same structural facts. Reuse evidence already present.
+
 ## Decision audit
 
 Use the [published rules](../../../../README.md#type-safety-doctrine) for
@@ -1036,3 +1066,96 @@ change as the fix and exercise neighbouring valid cases.
 
 The replay reused existing fixtures. It did not run workspace-wide CI,
 type-check the combined sketches or implement the proposed API.
+
+## Before implementation
+
+### Decisions for doctrine review
+
+1. **D7.** Recommend defining the guarantee by static brand separation,
+   durable non-aliasing object identity and admission at the first uncertain
+   boundary. Retain the current named-brand registry as an explicit service
+   for callers that require uniqueness by brand type. Ordinary
+   independent owners need no process-wide uniqueness claim on their
+   *brand*. Keep a real instance identity, including exhaustion handling,
+   wherever their types can coincide. A fresh lexical binding solves a
+   different problem. It separates temporary operands. The alternative
+   is to retain the published registry contract as a permanent requirement
+   for every named brand. Neither option requires TLS.
+2. **D10.** Recommend adopting the execution wording above. This records
+   the working choice to model LLVM behaviour directly. The alternative
+   of guaranteeing defined execution for arbitrary inputs would restrict
+   ordinary operations or require extra program logic. The structural
+   builder cannot infer a frontend's trap semantics.
+3. **D12–D17.** Review the consolidated wording as a unit. In particular
+   apply D12 to D13's recognized and custom replacements for as long as
+   D17 permits the graph to grow. The proposed explicit answer names can
+   change without changing the approved responsibility split. Keep D8's
+   current admission route.
+
+**Narrower API policy.** Confirm the local-name NUL exception before
+specifying exact name preservation. Keep explicit errors for genuinely
+invalid external input. Defer naming the root binding and any additional
+fallible policy surface until the combined example demonstrates a need.
+The treatment of a failed lookup must be visible to the choosing policy.
+
+### Proposed acceptance exercise
+
+Use **one external caller and one authoritative graph per owner**. Combine
+the archived [peer library](emission/refine/roots/boundary.md),
+[stored pair](emission/refine/roots/relation.md), [record paths](emission/refine/records.md)
+and [replacement controls](erasure/trust.md). This is an LLVMKit-specific
+integration criterion. The separate experiments above do not establish it.
+
+1. Open independent owners with coincident Rust types. Declare a function,
+   build its body ordinarily and run a scoped helper while the other owner
+   is live. Attempt both a cross-owner and a same-owner cross-function
+   substitution. Require rejection before any affected graph write.
+2. Establish exact runtime equality once. Use the matched values in a
+   helper loop. Store the endpoints, move the session and resume under
+   fresh authority. Reacquire placement where needed. Retain width and
+   the relationship to the original endpoints. Replace one endpoint and
+   require a fresh equality premise.
+3. Use a typed array and nested field path. Exercise a recognized inverse,
+   explicit custom reuse and normal insertion on separate requests.
+   Observe actual result identities, instruction presence, names, ordered
+   operands and reverse multiplicity. Include an intentionally incorrect
+   same-type answer. Use independent semantic expectations to catch it.
+4. Repeat with unfinished incoming edges. Check that the [late input](#1-a-fold-can-outlive-its-premise)
+   cannot invalidate an already chosen recognized replacement. Lose a
+   writer, reopen the recorded prefix and test refusal and interruption
+   around publication. Demonstrate that success on one body cannot grant
+   verified access to an incomplete sibling.
+5. Check the same compiled callers through both interfaces. Compare
+   original upstream expectations, requested dispatch, actual computed
+   results and independently verified IR separately. Inspect compiler
+   rejections, hover, completions and navigation. Record the supported
+   grammar, unsupported cases, runtime admission points and residual
+   private assumptions. Preserve D11 provenance for any future fixtures.
+
+### Remaining engineering obligations
+
+**First protect the current boundary.** Track and eventually correct the
+[reproduced defects](#replayed-during-consolidation) with their failing
+controls. Recheck schema variance and function configuration. Resolve the
+[existing availability gap](erasure/fold-coverage.md) where an unknown
+answer can still get through. No direct signature may rely on that path.
+
+**Then demonstrate composition.** Prove the combined issuer, registration
+and publication path above, including the interaction of user callbacks
+with reborrows, error handling and pending edges. Establish the exact
+ownership and transfer properties of production storage. Keep the
+[interruption barrier](validity/construction/publication.md) until a
+stronger mechanism covers its failure modes. Treat the absence of a
+`Result` in a prototype as a design constraint to justify.
+
+**Finally establish coverage before broadening guarantees.** Account for
+semantic attributes, callable ABI and `musttail`, atomic domains, bit and
+byte quantities, tuple limits, metadata, exceptional control flow and
+alternative writers. Track analysis preservation and recoverable pipelines
+in the existing [M6 checklist](../../ownership-implementation.md).
+Keep arbitrary editing, parser changes, intrinsics-specific design and M7
+outside this review. A successful integrated example would justify its
+own supported subset. It could not by itself discharge D8 for production.
+
+This reference proposes the next review criteria. It authorizes no
+production migration, doctrine publication or M7 work.
