@@ -92,4 +92,5 @@ The inverse-cast experiment exercises non-operand reuse against LLVMKit.
 ## Operation inventory and independent checks
 
 [Closed catalog, client and twelve injected faults](catalog/README.md).
-Next compare source layouts, editor behaviour, costs and irregular operands.
+[Four source layouts, LSP, diagnostics and compilation measurements](catalog/layouts.md).
+Next check structural registration on irregular instructions.
