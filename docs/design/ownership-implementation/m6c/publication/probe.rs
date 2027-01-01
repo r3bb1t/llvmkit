@@ -16,6 +16,9 @@ fn main() -> IrResult<()> {
     if phase == "phi" {
         return edges();
     }
+    if phase == "early" {
+        return early();
+    }
     let mut s = Session::new()?;
     let entry = s.plain("entry")?;
     let first = s.at(entry, |mut b| {
@@ -37,6 +40,13 @@ fn main() -> IrResult<()> {
     }
     s.inject(&phase);
     match phase.as_str() {
+        "forget" => {
+            s.forget_edit()?;
+            assert!(matches!(s.snapshot(), Err(IrError::MutationInterrupted)));
+            assert!(s.at(entry, |_| Ok(())).is_err());
+            assert!(s.verified().is_err());
+            return Ok(());
+        }
         "claim" => {
             let before = s.snapshot()?;
             assert!(matches!(
@@ -125,6 +135,77 @@ fn main() -> IrResult<()> {
         }
     );
     print!("{ir}");
+    Ok(())
+}
+
+// Both orders of learning that an incoming occurrence needs PHI space.
+fn early() -> IrResult<()> {
+    for pending in [false, true] {
+        let mut t = Session::new()?;
+        t.inject("early");
+        let entry = t.plain("entry")?;
+        let left = t.plain("left")?;
+        let right = t.plain("right")?;
+        let join = t.plain("join")?;
+        let v = t.variable("total")?;
+        t.at(entry, |mut b| {
+            let z = b.int_add(b.argument(), -1)?;
+            b.if_zero(z, left, right)
+        })?;
+        if pending {
+            t.at(join, |mut b| {
+                let x = b.use_var(v)?;
+                b.ret(x)
+            })?;
+        }
+        t.at(left, |mut b| {
+            let n = b.argument();
+            b.assign(v, n)?;
+            b.if_zero(n, join, join)
+        })?;
+        let before = t.at(right, |mut b| {
+            let y = b.int_add(b.argument(), 1)?;
+            b.assign(v, y)?;
+            let before = b.snapshot()?;
+            let result = b.br(join);
+            if pending {
+                assert!(matches!(
+                    result,
+                    Err(IrError::TooManyInstructionOperands { .. })
+                ));
+            } else {
+                result?;
+            }
+            Ok(before)
+        })?;
+        if pending {
+            assert_eq!(before, t.snapshot()?);
+            // The caller deliberately chooses another terminator after refusal.
+            t.at(right, |mut b| {
+                let x = b.use_var(v)?;
+                b.ret(x)
+            })?;
+        } else {
+            t.at(join, |mut b| {
+                let before = b.snapshot()?;
+                assert!(matches!(
+                    b.use_var(v),
+                    Err(IrError::TooManyInstructionOperands { .. })
+                ));
+                assert_eq!(before, b.snapshot()?);
+                let x = b.argument();
+                b.ret(x)
+            })?;
+        }
+        t.seal(join)?;
+        let ir = t.verified()?;
+        assert!(!ir.contains(" = phi "));
+        if pending {
+            print!("{ir}");
+        } else {
+            eprint!("{ir}");
+        }
+    }
     Ok(())
 }
 

@@ -97,6 +97,46 @@ impl Block<'_, '_, '_> {
         lab.replace(src / (unit + ".rs"), anchor, anchor + ' crate::module::cut_lab("' + phase + '");')
     lab.replace(src / "llvm_context.rs", ".or_insert_with(append)",
                 '.or_insert_with(|| { let v=append(); crate::module::cut_lab("leaf"); v })')
+    enhance(src)
+
+
+def enhance(src):
+    # Compare against the late-only control within the very same binary.
+    lab.replace(src / "instr_types.rs", 'crate::module::active_lab("phi")',
+                '(crate::module::active_lab("phi") || crate::module::active_lab("early"))')
+    ssa = src / "ssa_builder.rs"
+    anchor = "        for &target in &targets {\n            self.require_predecessors(target)?;\n        }"
+    lab.replace(ssa, anchor, anchor + """
+        if crate::module::active_lab("early") {
+            let mut deltas=std::collections::HashMap::<_,usize>::new();
+            for &dst in &targets {
+                if self.state.incomplete_phis.contains_key(&dst) {
+                    *deltas.entry(dst).or_default()+=1;
+                }
+            }
+            for (dst,n) in deltas {
+                let used=self.state.preds.get(&dst).map_or(0, |p| p.len());
+                crate::instr_types::HungOffOperands::Phi.require_room(used,n)?;
+            }
+        }""")
+    anchor = "fn emit_operandless_phi(&mut self, var: VarIndex, block: ValueSlot) -> IrResult<ValueSlot> {"
+    lab.replace(ssa, anchor, anchor + """
+        if crate::module::active_lab("early") {
+            let used=self.state.preds.get(&block).map_or(0, |p| p.len());
+            crate::instr_types::HungOffOperands::Phi.require_room(used,0)?;
+        }""")
+    with (src / "experiment.rs").open("a") as out:
+        out.write("""
+impl Session {
+    pub fn forget_edit(&mut self)->IrResult<()> {
+        let k=self.module.layout_token();
+        let authority=k.publication_authority();
+        let armed=authority.begin_semantic_edit()?;
+        std::mem::forget(armed);
+        Ok(())
+    }
+}
+""")
 
 
 def build(tmp):
@@ -109,12 +149,16 @@ def build(tmp):
 
 def probes(tmp):
     exe = build(tmp)
-    for phase in ("normal", "phi", "claim", "revision", "names", "slot", "use", "uses", "link",
+    for phase in ("normal", "phi", "early", "forget", "claim", "revision", "names", "slot", "use", "uses", "link",
                   "name", "completed", "constant-use", "constant-key", "leaf"):
         result = sp.run([exe], env=dict(os.environ, FAULT=phase, PAIR_CUT=""),
                         capture_output=True, timeout=20)
         assert not result.returncode, (phase, result.stderr.decode()[-1500:])
-        if phase == "phi":
+        if phase == "early":
+            labs = (1, 2, 9, 17)
+            lab.execute("pending", result.stdout, [(x, x + int(x != 1)) for x in labs])
+            lab.execute("new", result.stderr, [(x, x) for x in labs])
+        elif phase == "phi":
             lab.execute(phase, result.stdout, [(x, 2*x) for x in (1, 2, 9, 17)])
         elif phase in ("normal", "completed", "names", "leaf"):
             lab.execute(phase, result.stdout, [(x, 3 * (x + 1)) for x in (1, 2, 9, 17)])
@@ -127,6 +171,9 @@ def run(tmp):
     lab.tools()
     probes(tmp)
     exercise.run(tmp)
+    sys.path.insert(0, str(lab.HERE))
+    import checks
+    checks.run(tmp)
 
 
 if __name__ == "__main__":

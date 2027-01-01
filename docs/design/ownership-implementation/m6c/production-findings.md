@@ -1,5 +1,12 @@
 # Open production findings
 
+**Publication gate after da1ce562.** The current SSA capacity check
+can first refuse at sealing after a pending PHI has acquired too many
+predecessor occurrences. [Reduced-bound reproduction and earlier admission](publication/README.md#a-deferred-failure-at-sealing).
+This is an architectural gap under the stronger D17 objective. It is
+separate from the production defects below. The reproduction uses a
+modified bound. No claim of an observed full-size failure.
+
 Research baseline `8d8d7715`. These characterizations must change when fixed.
 The experimental wrappers do not close any production finding.
 

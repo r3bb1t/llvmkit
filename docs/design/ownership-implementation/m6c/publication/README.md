@@ -108,3 +108,41 @@ late PHI, i37/i137 and policy caller returned 89, 94, 97, 100 in recognized,
 custom, caught interrupt and decline modes. A deliberately wrong,
 structurally admissible substitution returned 47, 51 instead of 89, 94
 on the first two inputs. Verification does not certify custom semantics.
+
+## Move the PHI bound to the first real obligation
+
+Same command, `early` and `forget` controls added after da1ce562. The
+counterexample remains executable in the same binary. Use `enhance` in
+[laboratory.py](laboratory.py) to locate the two isolated changes.
+
+| Order | At the first event | At the second event |
+|---|---|---|
+| A pending PHI, then more edges | Check existing multiplicity on creation | Check total delta for that destination before changing either side |
+| More edges, then a new PHI | Keep the legal PHI-free graph | Refuse an unrepresentable new PHI before allocating, naming or installing it |
+| Existing definition suffices | No new PHI | No PHI capacity admission |
+
+The pending case refuses a third edge without losing the source's earlier
+arithmetic or assignment. The caller deliberately emits a different
+terminator after reentry. Outputs were 1, 3, 10, 18. The other graph
+accepts three edges, refuses a new PHI and explicitly returns its existing
+argument. Outputs were 1, 2, 9, 17. Both passed raw and O2 checks.
+A deliberately forgotten **armed internal edit** left the module closed to
+observation, verification and reentry. Compare the harmless forgotten
+public visit. Users must never receive the armed transition.
+
+**Scope of conclusion.** An open PHI is a commitment to represent the
+incoming edges even if its inputs might later simplify. A proof that
+no PHI is needed can avoid that commitment. Audit transitive variable
+reads too. Resolving a pending read may demand a different PHI in an
+already wide predecessor. Propagate demand before committing a dependent
+edge or read, or retain an honest fallible SSA operation when demand is
+first discovered. The two local checks do not prove transitive closure,
+all-cycle simplification or total sealing. No graph-wide edge quota follows.
+
+The script reruns [downstream controls](../mixed/checks.py) on this same
+copy. Wrong families and direct saved operands gave E0308, session cloning
+E0599, reading private state E0616, a second active loan E0499 and reuse
+after termination E0382. Unrelated brands could not be interchanged.
+Retaining from a scope worked. The well-typed same-width swap still
+returned 98 instead of 58 at argc 2. A consumer must bind an argument
+before moving a consuming receiver, as in `let x = b.argument(); b.ret(x)`.
