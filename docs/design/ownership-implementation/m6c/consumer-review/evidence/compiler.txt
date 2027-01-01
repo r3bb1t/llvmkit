@@ -1,0 +1,47 @@
+tail_key type error[E0277]: the trait bound `IntId<I<64>>: CallInput<Point<'_, Lexical<'_>>>` is not satisfied
+fixed_type type error[E0308]: mismatched types
+bundle type error[E0277]: the trait bound `IntId<I<64>>: CallInput<Point<'_, Lexical<'_>>>` is not satisfied
+extract_any type error[E0599]: no method named `get` found for struct `surface::Arguments<P>` in the current scope
+large_arg type error[E0308]: mismatched types
+production_like_tuple type error[E0277]: the trait bound `fn(i64, i64, i64, i64) -> i64: surface::Signature` is not satisfied
+unique_impl accept
+ambiguous type error[E0277]: the trait bound `i32: main::Right<surface::I<64>>` is not satisfied
+associated_native accept
+uninit type error[E0599]: no method named `read` found for struct `surface::Empty<K, P>` in the current scope
+assign type error[E0308]: mismatched types
+edge type error[E0308]: mismatched types
+branch_after type error[E0382]: use of moved value: `e`
+opaque type error[E0277]: the trait bound `Opaque: Fixed` is not satisfied
+bad_space mono error[E0080]: evaluation panicked: assertion failed: A < 1 << 24
+bad_ref mono error[E0080]: evaluation panicked: LLVM integer width out of range
+field type error[E0271]: type mismatch resolving `<Field<B, 0> as Path>::From == Struct<A>`
+field_order type error[E0271]: type mismatch resolving `<Field<A, 1> as Path>::From == I<32>`
+field_index type error[E0599]: the associated function or constant `new` exists for struct `surface::Field<A, 2>`, but its trait bounds were not satisfied
+store type error[E0271]: type mismatch resolving `<I<32> as Kind>::Value<Point<'_, Lexical<'_>>> == IntValue<I<64>, Point<'_, Lexical<'_>>>`
+store_ptr type error[E0271]: type mismatch resolving `<Ptr<I<32>> as Kind>::Value<Point<'_, Lexical<'_>>> == Pointer<I<64>, Point<'_, Lexical<'_>>>`
+space type error[E0271]: type mismatch resolving `<Ptr<I<32>, 3> as Kind>::Value<...> == Pointer<I<32>, ...>`
+nominal type error[E0308]: mismatched types
+vector_record type error[E0277]: the trait bound `surface::Struct<A>: Lane` is not satisfied
+vector_zero mono error[E0080]: evaluation panicked: empty vector
+callee type error[E0308]: mismatched types
+vector_mix type error[E0308]: mismatched types
+ordinary accept
+unsigned accept
+natural type error[E0271]: type mismatch resolving `<i32 as Operand<Point<'_, Lexical<'_>>>>::W == I<64>`
+wrong_typed type error[E0271]: type mismatch resolving `<i32 as Operand<Point<'_, Lexical<'_>>>>::W == I<64>`
+narrow mono error[E0080]: evaluation panicked: zext must increase width
+equal mono error[E0080]: evaluation panicked: trunc must decrease width
+zero mono error[E0080]: evaluation panicked: LLVM integer width out of range
+maximum accept
+large mono error[E0080]: evaluation panicked: LLVM integer width out of range
+pattern accept
+negative_overflow mono error[E0080]: evaluation panicked: signed literal out of range
+literal_overflow mono error[E0080]: evaluation panicked: unsigned literal out of range
+reuse type error[E0382]: borrow of moved value: `e`
+helper_ret type error[E0599]: no method named `ret` found for mutable reference `&mut surface::Emitter<'_, P>` in the current scope
+reposition type error[E0599]: no method named `position_at_end` found for mutable reference `&mut surface::Emitter<'_, P>` in the current scope
+retarget type error[E0499]: cannot borrow value as mutable more than once at a time
+root type error[E0716]: temporary value dropped while borrowed
+mixed type error[E0521]: borrowed data escapes outside of closure
+broad type error[E0277]: the trait bound `Wide<Point<'_, Lexical<'_>>>: Operand<Point<'_, Lexical<'_>>>` is not satisfied
+constwhere type error: generic parameters may not be used in const operations

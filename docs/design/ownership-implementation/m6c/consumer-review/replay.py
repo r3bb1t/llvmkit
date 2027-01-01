@@ -4,6 +4,30 @@ import subprocess as sp
 from pathlib import Path
 import sys
 cases={
+"frontend":("""define i32 @main() {
+    %row = alloca { i32, i64 }
+    %v = getelementptr { i32, i64 }, ptr %row, i32 0, i32 1
+    store i64 5, ptr %v
+    %a = call i64 @read(ptr %row)
+    %b = call i64 @adjust(i64 16)
+    %r = call i64 @weighted(i64 %b, i64 %a)
+    %n = trunc i64 %r to i32
+    ret i32 %n
+}""",32),
+"signatures": ("""define i32 @take(i32 %x, ...) {ret i32 %x}
+define i32 @typed(i32 %x, i64 %y) {
+  %z = trunc i64 %y to i32
+  %s = add i32 %x, %z
+  ret i32 %s
+}
+define i32 @main() {
+    %a = call i32 @forward(ptr null, """+", ".join("i64 "+str(i) for i in range(1,16))+""", i32 1)
+    %b = call i32 @tail(ptr @take, i32 3, i64 12)
+    %c = call i32 @runtime(ptr @typed, i32 2, i64 7)
+    %d = add i32 %a, %b
+    %e = add i32 %c, %d
+    ret i32 %e
+}""",133),
 "session": ("""define i32 @main() {
     %p = alloca i64
     %q = call ptr @edge(ptr %p)
@@ -67,6 +91,11 @@ def test():
             check(ir)
             # Do not JIT scalable vectors or target-specific declarations on x86.
             host=ir.split("define <vscale",1)[0] if name=="vectors" else ir
+            if name=="signatures":
+                # A separate invocation chooses the plain ABI at emission. No invented bundle semantics.
+                host=sp.check_output(["cargo","run","--locked","--quiet",*profile,"--example",name,"--","plain"],text=True)
+                assert '"review"' in ir and '"review"' not in host
+                check(host)
             check(host+main,answer)
             if name=="records":
                 assert "bitcast" not in ir and "inbounds" not in ir

@@ -133,3 +133,36 @@ grammar has one guaranteed predecessor and one declared parameter. Its
 join has no second incoming route. It rejects reopening as a plain entry
 after an abandoned join. General resumption needs existing graph-owned
 point and seal evidence.
+
+## Frontend, large signatures and variadics
+
+[Runtime declarations](examples/frontend.rs) · [large and runtime call sites](examples/signatures.rs)
+· [emitted call IR](evidence/signatures.ll) · [all editor requests](evidence/editor.json)
+· [compiler controls](evidence/compiler.txt) · [oracle results](evidence/execution.txt).
+
+Replay the earlier commands plus `python3 order.py` on POSIX. The real
+16-element tuple compiled and the 17th failed E0277. The alternative
+uses a type list of runs flattened into **separate** LLVM parameters.
+The named projection hovers as PacketArgs. Compare it to the expanded
+tuple or the growing More<More<…>> chain. The latter is a useful internal
+implementation, a poor public vocabulary. Runtime lists accept only
+admitted call inputs and offer no universal getter. The demonstration
+fixes i32 as the return of the discovered signature. The frontend parses
+runtime names, selects one of three supported ABIs and chooses an
+arbitrary legal extension width. It is not a general ABI parser.
+
+LLVM 22.1.4 accepts the custom bundle in the verifier. On this host lli
+reports "cannot lower calls with arbitrary operand bundles: review".
+The 133 execution uses the separately emitted `-- plain` variant. The
+bundled example is verified only. Independently, [order.py](order.py)
+reduces a use-list tool failure. Using %arg succeeds, repeating %callee
+as the bundle input assembles and verifies but the order tool aborts
+with "use-list order changed". Both are legitimate roles. Preserve both
+occurrences. Do not special-case the operand away.
+
+The benchmark list implementation identifies different groupings by
+different Rust types. Production must canonicalize the flattened signature
+across tuples, named schemas and list groupings, preserving additional
+nominal access contracts separately. The test only binds matching
+groupings. Large arrays by value and recursive packet formatting would
+also need replacement before D18 acceptance.

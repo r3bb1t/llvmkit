@@ -6,6 +6,15 @@ spec=importlib.util.spec_from_file_location('wire',here.parent/'emission/editor.
 wire=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wire)
 probes={
+"examples/frontend.rs":[("hover","y = add_literal","y"),("hover","x: Word","Word"),
+("hover","source = b.field_gep","source"),("definition","row, Row::PAYLOAD","PAYLOAD"),
+("definition","row, Row::VALUE","VALUE"),("completion","row, Row::VALUE","Row::"),
+("hover","reg = b.initialized","reg"),("hover","sum = b.int_add(reg","sum"),("references","fn generate<","generate")],
+"examples/signatures.rs":[("hover","args = unpack","args"),("hover","args = b.params","args"),
+("hover","call = b.variadic","call"),("hover","args = b.arguments","args"),
+("completion","call.review_bundle","call."),("completion","args.push(a)","args."),
+("definition","b.call_runtime(p, &wrong","call_runtime"),("references","type Packet =","Packet")],
+"src/lists.rs":[("implementation","pub trait CallInput","CallInput")],
 "examples/session.rs":[("hover","reg = out.var","reg"),("hover","head = b.destination","head"),
 ("hover","join = b.br","join"),("hover","previous = entry.admit","previous"),
 ("definition","join = b.br","br"),("definition","saved.assign","assign"),("completion","head.with_args","head."),("completion","join.param","join.")],

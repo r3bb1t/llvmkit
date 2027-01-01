@@ -1,0 +1,1341 @@
+{
+  "examples/frontend.rs": {
+    "hints": [
+      [
+        27,
+        ": Block<'_, fn(i64) -> i64, …>"
+      ],
+      [
+        28,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        29,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        33,
+        ": Block<'_, fn(Ptr<Row>) -> …, …>"
+      ],
+      [
+        34,
+        ": Pointer<Struct<Row>, Point<'_, …>>"
+      ],
+      [
+        35,
+        ": Pointer<I<64>, Point<'_, …>>"
+      ],
+      [
+        36,
+        ": Pointer<I<64>, Point<'_, …>>"
+      ],
+      [
+        37,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        38,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        39,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        42,
+        ": u32"
+      ],
+      [
+        42,
+        ": u32"
+      ],
+      [
+        43,
+        ": Block<'_, fn(i64, i64) -> …, …>"
+      ],
+      [
+        44,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        44,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        45,
+        ": Wide<Point<'_, R>>"
+      ],
+      [
+        46,
+        ": Wide<Point<'_, R>>"
+      ],
+      [
+        47,
+        ": Pair<Point<'_, R>>"
+      ],
+      [
+        48,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        48,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        48,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        49,
+        ": Assigned<IntValue<Same<'_>, …>>"
+      ],
+      [
+        51,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        62,
+        ": Module"
+      ],
+      [
+        65,
+        ": &str"
+      ],
+      [
+        66,
+        ": &str"
+      ],
+      [
+        66,
+        ": &str"
+      ],
+      [
+        67,
+        ": Abi"
+      ],
+      [
+        70,
+        ": &str"
+      ],
+      [
+        71,
+        ": u32"
+      ],
+      [
+        86,
+        ": Module"
+      ],
+      [
+        93,
+        ": Bound<'_, Root<'_>>"
+      ],
+      [
+        94,
+        ": Block<'_, fn(i8) -> i8, Point<'_, …>>"
+      ],
+      [
+        95,
+        ": IntValue<I<8>, Point<'_, …>>"
+      ],
+      [
+        99,
+        ": String"
+      ],
+      [
+        100,
+        "Option<String>"
+      ],
+      [
+        99,
+        "Args"
+      ],
+      [
+        102,
+        ": Module"
+      ]
+    ],
+    "hover y = add_literal": "```rust\nlet y: IntValue<I<64>, Point<'_, R>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover x: Word": "```rust\nfrontend\n```\n\n```rust\ntype Word<P> = IntValue<I<<expr>>, P>\n```",
+    "hover source = b.field_gep": "```rust\nlet source: Pointer<I<64>, Point<'_, R>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "definition row, Row::PAYLOAD": [
+      "examples/frontend.rs:12"
+    ],
+    "definition row, Row::VALUE": [
+      "fields/src/lib.rs:8",
+      "examples/frontend.rs:5"
+    ],
+    "completion row, Row::VALUE": [
+      "KEY",
+      "PAYLOAD",
+      "VALUE",
+      "clone",
+      "clone_from",
+      "clone_into",
+      "from",
+      "into",
+      "to_owned",
+      "try_from",
+      "try_into"
+    ],
+    "hover reg = b.initialized": "```rust\nlet mut reg: Assigned<IntValue<Same<'_>, Point<'_, R>>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
+    "hover sum = b.int_add(reg": "```rust\nlet sum: IntValue<Same<'_>, Point<'_, R>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
+    "references fn generate<": [
+      "examples/frontend.rs:75",
+      "examples/frontend.rs:88"
+    ]
+  },
+  "examples/signatures.rs": {
+    "hints": [
+      [
+        11,
+        ": Pointer<Opaque, P>"
+      ],
+      [
+        11,
+        ": [IntValue<I<64>, P>; 15]"
+      ],
+      [
+        11,
+        ": IntValue<I<32>, P>"
+      ],
+      [
+        19,
+        ": Module"
+      ],
+      [
+        22,
+        ": Declaration<Routine<Run<Ptr, 1, …>, …>>"
+      ],
+      [
+        23,
+        ": Block<'_, Routine<Run<Ptr, 1, …>, …>, …>"
+      ],
+      [
+        24,
+        ": PacketArgs<Point<'_, Lexical<'_>>>"
+      ],
+      [
+        26,
+        ": Pointer<Opaque, Point<'_, …>>"
+      ],
+      [
+        27,
+        ": [IntValue<I<64>, Point<'_, …>>; 15]"
+      ],
+      [
+        28,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        31,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        32,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        33,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        37,
+        ": Block<'_, Routine<Run<Ptr, 1, …>, …>, …>"
+      ],
+      [
+        38,
+        ": Callee<'_, Routine<Run<Ptr, 1, …>, …>, …>"
+      ],
+      [
+        39,
+        ": ([Pointer<Opaque, Point<'_, …>>; 1], …)"
+      ],
+      [
+        40,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        42,
+        ": Block<'_, fn(Ptr, i32, i64) -> …, …>"
+      ],
+      [
+        43,
+        ": Pointer<Opaque, Point<'_, …>>"
+      ],
+      [
+        43,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        43,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        44,
+        ": Variadic<Point<'_, Lexical<'_>>, …>"
+      ],
+      [
+        45,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        51,
+        ": Block<'_, fn(Ptr, i32, i64) -> …, …>"
+      ],
+      [
+        52,
+        "Function<'_, fn(Ptr, i32, …) -> …, …>"
+      ],
+      [
+        51,
+        "Bound<'_, Lexical<'_>>"
+      ],
+      [
+        54,
+        ": Pointer<Opaque, Point<'_, …>>"
+      ],
+      [
+        54,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        54,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        55,
+        ": Arguments<Point<'_, Lexical<'_>>>"
+      ],
+      [
+        58,
+        ": [Param; 2]"
+      ],
+      [
+        63,
+        ": [Param; 2]"
+      ],
+      [
+        64,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ]
+    ],
+    "hover args = unpack": "```rust\nlet args: PacketArgs<Point<'_, Lexical<'_>>>\n```\n\n---\n\nsize = 816 (0x330), align = 0x10, no Drop",
+    "hover args = b.params": "```rust\nlet args: ([Pointer<Opaque, Point<'_, Lexical<'_>>>; 1], ([IntValue<I<64>, Point<'_, Lexical<'_>>>; 15], ([IntValue<I<32>, Point<'_, Lexical<'_>>>; 1], ())))\n```\n\n---\n\nsize = 816 (0x330), align = 0x10, no Drop",
+    "hover call = b.variadic": "```rust\nlet call: Variadic<Point<'_, Lexical<'_>>, More<More<(), IntValue<I<64>, Point<'_, Lexical<'_>>>>, Pointer<Opaque, Point<'_, Lexical<'_>>>>>\n```\n\n---\n\nsize = 192 (0xC0), align = 0x10, no Drop",
+    "hover args = b.arguments": "```rust\nlet mut args: Arguments<Point<'_, Lexical<'_>>>\n```\n\n---\n\nneeds Drop",
+    "completion call.review_bundle": [
+      "arg",
+      "into",
+      "review_bundle",
+      "try_into"
+    ],
+    "completion args.push(a)": [
+      "into",
+      "push",
+      "try_into"
+    ],
+    "definition b.call_runtime(p, &wrong": [
+      "src/lists.rs:144"
+    ],
+    "references type Packet =": [
+      "examples/signatures.rs:10",
+      "examples/signatures.rs:22",
+      "examples/signatures.rs:37"
+    ]
+  },
+  "src/lists.rs": {
+    "implementation pub trait CallInput": [
+      "src/lists.rs:96",
+      "src/lists.rs:90"
+    ]
+  },
+  "examples/session.rs": {
+    "hints": [
+      [
+        19,
+        ": Assigned<IntValue<I<64>, …>>"
+      ],
+      [
+        20,
+        ": IntValue<I<64>, P>"
+      ],
+      [
+        26,
+        ": Module"
+      ],
+      [
+        27,
+        ": Declaration<fn(i64, i64) -> …>"
+      ],
+      [
+        27,
+        ": Bound<'_, Root<'_>>"
+      ],
+      [
+        38,
+        ": Block<'_, fn(i64, i64) -> …, …>"
+      ],
+      [
+        39,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        39,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        40,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        44,
+        ": IntId<I<64>>"
+      ],
+      [
+        45,
+        ": Block<'_, fn(i64, i64) -> …, …>"
+      ],
+      [
+        46,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        47,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        57,
+        ": Session"
+      ],
+      [
+        60,
+        ": Session"
+      ],
+      [
+        64,
+        "Result<Result<Session, Error>, …>"
+      ],
+      [
+        63,
+        "JoinHandle<Result<Session, …>>"
+      ],
+      [
+        62,
+        "= {unknown}"
+      ],
+      [
+        68,
+        ": Bound<'_, Root<'_>>"
+      ],
+      [
+        69,
+        ": Block<'_, fn(Ptr<i64>) -> …, …>"
+      ],
+      [
+        70,
+        ": Pointer<I<64>, Point<'_, …>>"
+      ],
+      [
+        71,
+        ": Destination<Ptr<I<64>>, Point<'_, …>>"
+      ],
+      [
+        72,
+        ": Assigned<Pointer<I<64>, Point<'_, …>>>"
+      ],
+      [
+        74,
+        ": Join<'_, fn(Ptr<i64>) -> …, …, …>"
+      ],
+      [
+        75,
+        ": Pointer<I<64>, Point<'_, …>>"
+      ],
+      [
+        77,
+        "= {unknown}"
+      ]
+    ],
+    "hover reg = out.var": "```rust\nlet mut reg: Assigned<IntValue<I<64>, P>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover head = b.destination": "```rust\nlet head: Destination<Ptr<I<64>>, Point<'_, Root<'_>>>\n```\n\n---\n\nsize = 0, align = 0x1, no Drop",
+    "hover join = b.br": "```rust\nlet join: Join<'_, fn(Ptr<i64>) -> Ptr<i64>, Ptr<I<64>>, Point<'_, Root<'_>>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
+    "hover previous = entry.admit": "```rust\nlet previous: IntValue<I<64>, Point<'_, Lexical<'_>>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "definition join = b.br": [
+      "src/session.rs:43"
+    ],
+    "definition saved.assign": [
+      "src/session.rs:9"
+    ],
+    "completion head.with_args": [
+      "into",
+      "try_into",
+      "with_args"
+    ],
+    "completion join.param": [
+      "into",
+      "param",
+      "ret",
+      "try_into"
+    ]
+  },
+  "examples/records.rs": {
+    "hints": [
+      [
+        21,
+        ": IntValue<I<64>, P>"
+      ],
+      [
+        22,
+        ": IntValue<I<64>, P>"
+      ],
+      [
+        27,
+        ": Block<'_, fn(i64, i64) -> …, …>"
+      ],
+      [
+        28,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        28,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        29,
+        ": Pointer<[Struct<RecordData>; 256], …>"
+      ],
+      [
+        30,
+        ": Pointer<Struct<RecordData>, …>"
+      ],
+      [
+        31,
+        ": Pointer<Struct<Header>, Point<'_, …>>"
+      ],
+      [
+        32,
+        ": Pointer<I<64>, Point<'_, …>>"
+      ],
+      [
+        34,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        35,
+        ": PointerId<I<64>, 0>"
+      ],
+      [
+        36,
+        ": Pointer<I<64>, Point<'_, …>>"
+      ],
+      [
+        37,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        38,
+        ": Pointer<I<64>, Point<'_, …>>"
+      ],
+      [
+        39,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        40,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        41,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        44,
+        ": Function<'_, fn(Ptr<i32>) -> …, …>"
+      ],
+      [
+        45,
+        ": Pointer<I<32>, Point<'_, …>>"
+      ],
+      [
+        46,
+        ": Block<'_, fn(Ptr<i32>) -> …, …>"
+      ],
+      [
+        47,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        48,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        52,
+        ": Block<'_, fn(Ptr<Ptr<i32>>, …) -> …, …>"
+      ],
+      [
+        53,
+        "Function<'_, fn(Ptr<Ptr<i32>>, …) -> …, …>"
+      ],
+      [
+        52,
+        "&mut Bound<'_, R>"
+      ],
+      [
+        55,
+        ": Pointer<Ptr<I<32>>, Point<'_, …>>"
+      ],
+      [
+        55,
+        ": Pointer<I<32>, Point<'_, …>>"
+      ],
+      [
+        57,
+        ": Pointer<I<32>, Point<'_, …>>"
+      ],
+      [
+        60,
+        ": Block<'_, fn(Ptr<Node>) -> …, …>"
+      ],
+      [
+        61,
+        ": Pointer<Struct<Node>, Point<'_, …>>"
+      ],
+      [
+        62,
+        ": Pointer<Ptr<Struct<Node>>, …>"
+      ],
+      [
+        63,
+        ": Pointer<Struct<Node>, Point<'_, …>>"
+      ],
+      [
+        64,
+        ": Pointer<I<37>, Point<'_, …>>"
+      ],
+      [
+        65,
+        ": IntValue<I<37>, Point<'_, …>>"
+      ],
+      [
+        68,
+        ": Block<'_, fn(Ptr<i64, 3>) -> …, …>"
+      ],
+      [
+        69,
+        ": Pointer<I<64>, Point<'_, …>, 3>"
+      ],
+      [
+        70,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        73,
+        ": Block<'_, fn(Ptr) -> i32, …>"
+      ],
+      [
+        74,
+        ": Pointer<Opaque, Point<'_, …>>"
+      ],
+      [
+        75,
+        ": Pointer<I<32>, Point<'_, …>>"
+      ],
+      [
+        76,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        77,
+        ": Pointer<I<8>, Point<'_, R>>"
+      ],
+      [
+        78,
+        ": IntValue<I<8>, Point<'_, …>>"
+      ],
+      [
+        80,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        83,
+        ": Block<'_, fn(Ptr) -> i64, …>"
+      ],
+      [
+        84,
+        ": Pointer<Opaque, Point<'_, …>>"
+      ],
+      [
+        85,
+        ": IntAccess<Point<'_, R>, 0>"
+      ],
+      [
+        86,
+        ": RuntimeInt<Point<'_, R>>"
+      ],
+      [
+        87,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        92,
+        ": Module"
+      ],
+      [
+        97,
+        ": Module"
+      ],
+      [
+        98,
+        ": Bound<'_, Root<'_>>"
+      ]
+    ],
+    "expand derive(IrStruct)]\npub struct Header": "impl ::surface::Record for Header {\n    type Fields = (i32, i64);\n}\nimpl ::surface::Type for Header {\n    type Key = ::surface::Struct<Self>;\n}\nimpl Header {\n    pub const VERSION: ::surface::Field<Self, 0usize> = ::surface::Field::new();\n    pub const OFFSET: ::surface::Field<Self, 1usize> = ::surface::Field::new();\n}",
+    "hover records = entry": "```rust\nlet records: Pointer<[Struct<RecordData>; 256], Point<'_, R>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover record = entry.array_gep": "```rust\nlet record: Pointer<Struct<RecordData>, Point<'_, R>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover header = entry.field": "```rust\nlet header: Pointer<Struct<Header>, Point<'_, R>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover offset = entry.field": "```rust\nlet offset: Pointer<I<64>, Point<'_, R>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover next = entry.int_add(old, 4": "```rust\nlet next: IntValue<I<64>, P>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover tail = list": "```rust\nlet tail: Pointer<Struct<Node>, Point<'_, R>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover loaded = pick": "```rust\nlet loaded: Pointer<I<32>, Point<'_, R>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover access = p.interpret": "```rust\nlet access: IntAccess<Point<'_, R>, 0>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
+    "hover input = dynamic": "```rust\nlet input: RuntimeInt<Point<'_, R>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
+    "completion header = entry.field_gep(record, Record::HEADER)": [
+      "COUNT",
+      "HEADER",
+      "clone",
+      "clone_from",
+      "clone_into",
+      "from",
+      "into",
+      "to_owned",
+      "try_from",
+      "try_into"
+    ],
+    "completion let word = p.interpret": [
+      "as_callee",
+      "clone",
+      "clone_from",
+      "clone_into",
+      "id",
+      "interpret",
+      "interpret_integer",
+      "into",
+      "opaque",
+      "to_owned",
+      "try_into"
+    ],
+    "definition offset = entry.field_gep(header, Header::OFFSET)": [
+      "fields/src/lib.rs:8",
+      "examples/records.rs:4"
+    ],
+    "references pub struct Header": [
+      "examples/records.rs:11",
+      "examples/records.rs:32",
+      "examples/records.rs:38"
+    ],
+    "definition header = entry.field_gep": [
+      "src/memory.rs:216"
+    ]
+  },
+  "examples/calls.rs": {
+    "hints": [
+      [
+        5,
+        ": Module"
+      ],
+      [
+        6,
+        ": Bound<'_, Root<'_>>"
+      ],
+      [
+        7,
+        ": Global"
+      ],
+      [
+        8,
+        ": Declaration<fn(Ptr<i32>) -> …>"
+      ],
+      [
+        9,
+        ": Block<'_, fn(Ptr) -> i32, …>"
+      ],
+      [
+        10,
+        ": Pointer<Opaque, Point<'_, …>>"
+      ],
+      [
+        11,
+        ": Pointer<I<32>, Point<'_, …>>"
+      ],
+      [
+        12,
+        ": Callee<'_, fn(Ptr<i32>) -> …, …>"
+      ],
+      [
+        13,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        14,
+        ": Callee<'_, fn(Ptr<i32>) -> …, …>"
+      ],
+      [
+        15,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        16,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        19,
+        ": Block<'_, fn(Ptr<i32>) -> …, …>"
+      ],
+      [
+        20,
+        ": Pointer<I<32>, Point<'_, …>>"
+      ],
+      [
+        21,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        22,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        26,
+        ": Block<'_, fn(bool, Ptr<i32>) -> …, …>"
+      ],
+      [
+        27,
+        "Function<'_, fn(bool, Ptr<…>) -> …, …>"
+      ],
+      [
+        26,
+        "Bound<'_, Root<'_>>"
+      ],
+      [
+        29,
+        ": IntValue<I<1>, Point<'_, …>>"
+      ],
+      [
+        29,
+        ": Pointer<I<32>, Point<'_, …>>"
+      ],
+      [
+        30,
+        ": Pointer<I<32>, Point<'_, …>>"
+      ],
+      [
+        31,
+        ": Pointer<I<32>, Point<'_, …>>"
+      ],
+      [
+        32,
+        ": Pointer<I<32>, Point<'_, …>>"
+      ],
+      [
+        34,
+        "= {unknown}"
+      ]
+    ],
+    "hover indirect = target": "```rust\nlet indirect: Callee<'_, fn(Ptr<i32>) -> i32, Point<'_, Root<'_>>>\n```\n\n---\n\nsize = 32 (0x20), align = 0x10, no Drop",
+    "hover first = block.call": "```rust\nlet first: IntValue<I<32>, Point<'_, Root<'_>>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "completion callee = block.bind": [
+      "admit",
+      "admit_pointer",
+      "alloca",
+      "arguments",
+      "array_gep",
+      "back_to_i64",
+      "bind_callee",
+      "br",
+      "call",
+      "call_runtime",
+      "destination",
+      "emit_call",
+      "extend_to_i64",
+      "extract",
+      "fadd",
+      "field_gep",
+      "global",
+      "initialized",
+      "int_add",
+      "int_mul",
+      "into",
+      "load",
+      "load_integer",
+      "match_width",
+      "null",
+      "params",
+      "plain",
+      "ret",
+      "select_pointer",
+      "store",
+      "trunc",
+      "try_into",
+      "var",
+      "variadic",
+      "vector_add",
+      "vector_eq",
+      "zext",
+      "zext_to"
+    ],
+    "definition second = block.call": [
+      "src/symbols.rs:247"
+    ]
+  },
+  "examples/vectors.rs": {
+    "hints": [
+      [
+        4,
+        ": Module"
+      ],
+      [
+        7,
+        ": Block<'_, fn(Vector<i32, 4>, …) -> …, …>"
+      ],
+      [
+        8,
+        "Function<'_, fn(Vector<i32, 4>, …) -> …, …>"
+      ],
+      [
+        7,
+        "Bound<'_, Lexical<'_>>"
+      ],
+      [
+        10,
+        ": VectorValue<Vector<I<32>, 4>, …>"
+      ],
+      [
+        10,
+        ": VectorValue<Vector<I<32>, 4>, …>"
+      ],
+      [
+        10,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        11,
+        ": VectorValue<Vector<I<32>, 4>, …>"
+      ],
+      [
+        12,
+        ": PartialVector<I<32>, Point<'_, …>>"
+      ],
+      [
+        13,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        16,
+        ": Block<'_, fn(Scalable<I<37>, 8>, …) -> …, …>"
+      ],
+      [
+        19,
+        "Function<'_, fn(Scalable<…, 8>, …) -> …, …>"
+      ],
+      [
+        16,
+        "Bound<'_, Lexical<'_>>"
+      ],
+      [
+        21,
+        ": VectorValue<Scalable<I<37>, 8>, …>"
+      ],
+      [
+        21,
+        ": VectorValue<Scalable<I<37>, 8>, …>"
+      ],
+      [
+        22,
+        ": VectorValue<Scalable<I<1>, 8>, …>"
+      ],
+      [
+        25,
+        ": Block<'_, fn(f32, f32) -> …, …>"
+      ],
+      [
+        26,
+        ": FloatValue<f32, Point<'_, …>>"
+      ],
+      [
+        26,
+        ": FloatValue<f32, Point<'_, …>>"
+      ],
+      [
+        27,
+        ": FloatValue<f32, Point<'_, …>>"
+      ]
+    ],
+    "hover runtime = sum": "```rust\nlet runtime: PartialVector<I<32>, Point<'_, Lexical<'_>>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
+    "hover mask = s.vector": "```rust\nlet mask: VectorValue<Scalable<I<1>, 8>, Point<'_, Lexical<'_>>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover lane = f.extract": "```rust\nlet lane: IntValue<I<32>, Point<'_, Lexical<'_>>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "definition result = real.fadd": [
+      "src/vectors.rs:139"
+    ]
+  },
+  "src/memory.rs": {
+    "implementation pub trait Path:": [
+      "src/memory.rs:188",
+      "src/memory.rs:199"
+    ],
+    "references pub fn field_gep": [
+      "examples/frontend.rs:35",
+      "examples/frontend.rs:36",
+      "examples/records.rs:31",
+      "examples/records.rs:32",
+      "examples/records.rs:38",
+      "examples/records.rs:62",
+      "examples/records.rs:64"
+    ]
+  },
+  "examples/program.rs": {
+    "hints": [
+      [
+        9,
+        ": Function<'_, fn(i32, u32) -> …, …>"
+      ],
+      [
+        10,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        10,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        11,
+        ": Block<'_, fn(i32, u32) -> …, …>"
+      ],
+      [
+        12,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        13,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        14,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        17,
+        ": Block<'_, fn(i32) -> u32, …>"
+      ],
+      [
+        18,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        19,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        20,
+        ": IntValue<I<137>, Point<'_, …>>"
+      ],
+      [
+        21,
+        ": IntValue<I<137>, Point<'_, …>>"
+      ],
+      [
+        22,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        25,
+        ": Block<'_, fn(i64, i64) -> …, …>"
+      ],
+      [
+        26,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        26,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        27,
+        ": Wide<Point<'_, R>>"
+      ],
+      [
+        28,
+        ": Wide<Point<'_, R>>"
+      ],
+      [
+        29,
+        ": Pair<Point<'_, R>>"
+      ],
+      [
+        30,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        30,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        30,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        31,
+        ": Assigned<IntValue<Same<'_>, …>>"
+      ],
+      [
+        33,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        40,
+        ": Block<'_, fn() -> i32, Point<'_, …>>"
+      ],
+      [
+        41,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        46,
+        ": Module"
+      ],
+      [
+        51,
+        ": Module"
+      ],
+      [
+        52,
+        ": Bound<'_, Root<'_>>"
+      ]
+    ],
+    "hover a = entry.int_add": "```rust\nlet a: IntValue<I<32>, Point<'_, R>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover b = wide.zext": "```rust\nlet b: IntValue<I<137>, Point<'_, R>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover pair = dyn_math": "```rust\nlet pair: Pair<Point<'_, R>>\n```\n\n---\n\nsize = 128 (0x80), align = 0x10, no Drop",
+    "hover t = twice(&mut dyn_math": "```rust\nlet t: IntValue<Same<'_>, Point<'_, R>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
+    "hover entry.int_add(x, y)": "```rust\nsurface::numbers::Emitter\n```\n\n```rust\nimpl<P> Emitter<'_, P>\npub fn int_add<L>(&mut self, l: L, r: impl Operand<P, W = L::W>) -> IntValue<L::W, P>\nwhere\n    L: Operand<P>,\n```\n\n---\n\n`P` = `Point<'_, R>`, `L` = `IntValue<I<32>, Point<'_, …>>`",
+    "completion entry.int_add(x, y)": [
+      "admit",
+      "admit_pointer",
+      "alloca",
+      "arguments",
+      "array_gep",
+      "back_to_i64",
+      "bind_callee",
+      "br",
+      "call",
+      "call_runtime",
+      "destination",
+      "emit_call",
+      "extend_to_i64",
+      "extract",
+      "fadd",
+      "field_gep",
+      "global",
+      "initialized",
+      "int_add",
+      "int_mul",
+      "into",
+      "load",
+      "load_integer",
+      "match_width",
+      "null",
+      "params",
+      "plain",
+      "ret",
+      "select_pointer",
+      "store",
+      "trunc",
+      "try_into",
+      "var",
+      "variadic",
+      "vector_add",
+      "vector_eq",
+      "zext",
+      "zext_to"
+    ],
+    "completion out.int_add(x, x)": [
+      "admit",
+      "admit_pointer",
+      "alloca",
+      "arguments",
+      "array_gep",
+      "back_to_i64",
+      "bind_callee",
+      "call",
+      "call_runtime",
+      "emit_call",
+      "extend_to_i64",
+      "extract",
+      "fadd",
+      "field_gep",
+      "global",
+      "initialized",
+      "int_add",
+      "int_mul",
+      "into",
+      "load",
+      "load_integer",
+      "match_width",
+      "null",
+      "plain",
+      "select_pointer",
+      "store",
+      "trunc",
+      "try_into",
+      "var",
+      "variadic",
+      "vector_add",
+      "vector_eq",
+      "zext",
+      "zext_to"
+    ],
+    "definition wide.zext::<i64>": [
+      "src/numbers.rs:228"
+    ],
+    "references fn twice<": [
+      "examples/program.rs:21",
+      "examples/program.rs:33"
+    ],
+    "expand bind_module!(m": "let branded_place = unsafe { generativity::Id::new() };\n#[allow(unused)]\nlet lifetime_brand = unsafe { generativity::LifetimeBrand::new(&branded_place) };\nlet g = unsafe { generativity::Guard::new(branded_place) };\nif let generativity::__private::Some(x) = generativity::__private::None {\n    return x;\n};\nlet mut m = surface::bind((&mut first), g);\n"
+  },
+  "examples/symbols.rs": {
+    "hints": [
+      [
+        5,
+        ": Name<'_>"
+      ],
+      [
+        9,
+        ": Declaration<fn(i32, u32) -> …>"
+      ],
+      [
+        30,
+        ": Block<'_, fn(i32, u32) -> …, …>"
+      ],
+      [
+        31,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        31,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        32,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        33,
+        ": IntId<I<32>>"
+      ],
+      [
+        36,
+        ": Block<'_, fn(i64) -> i64, …>"
+      ],
+      [
+        38,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        39,
+        ": IntId<I<64>>"
+      ],
+      [
+        40,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        41,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        46,
+        ": Module"
+      ],
+      [
+        47,
+        ": Declaration<fn(i32, u32) -> …>"
+      ],
+      [
+        47,
+        ": Bound<'_, Root<'_>>"
+      ],
+      [
+        49,
+        ": Module"
+      ],
+      [
+        50,
+        ": Bound<'_, Root<'_>>"
+      ],
+      [
+        52,
+        ": Vacant<'_, Root<'_>>"
+      ],
+      [
+        53,
+        ": Block<'_, fn(i32, u32) -> …, …>"
+      ],
+      [
+        55,
+        "= {unknown}"
+      ]
+    ],
+    "hover key = v.id": "```rust\nlet key: IntId<I<64>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover slot = m.vacant": "```rust\nlet slot: Vacant<'_, Root<'_>>\n```\n\n---\n\nneeds Drop",
+    "definition m.declare::<Sum>": [
+      "src/symbols.rs:104"
+    ],
+    "completion Name::new(\"decl\")": [
+      "clone",
+      "clone_from",
+      "clone_into",
+      "from",
+      "into",
+      "new",
+      "to_owned",
+      "try_from",
+      "try_into"
+    ],
+    "completion m.declare::<Sum>": [
+      "add_function",
+      "declare",
+      "define",
+      "fresh",
+      "fresh_global",
+      "into",
+      "lookup",
+      "resume",
+      "try_into",
+      "vacant"
+    ]
+  },
+  "src/numbers.rs": {
+    "implementation pub trait Exact:": [
+      "src/numbers.rs:22",
+      "src/numbers.rs:46"
+    ],
+    "references pub fn int_add": [
+      "examples/session.rs:20",
+      "examples/program.rs:6",
+      "examples/program.rs:12",
+      "examples/program.rs:14",
+      "examples/program.rs:34",
+      "examples/program.rs:41",
+      "examples/signatures.rs:34",
+      "examples/records.rs:22",
+      "examples/records.rs:40",
+      "examples/records.rs:41",
+      "examples/records.rs:48",
+      "examples/frontend.rs:17",
+      "examples/frontend.rs:39",
+      "examples/frontend.rs:51",
+      "examples/calls.rs:16",
+      "examples/calls.rs:22",
+      "examples/symbols.rs:32",
+      "examples/symbols.rs:41"
+    ]
+  }
+}

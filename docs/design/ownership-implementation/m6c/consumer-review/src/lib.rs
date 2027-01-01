@@ -13,8 +13,10 @@ pub use numbers::*;
 pub use vectors::*;
 mod memory;
 pub use memory::*;
+mod lists;
 mod session;
 mod symbols;
+pub use lists::*;
 pub use session::*;
 pub use symbols::*;
 

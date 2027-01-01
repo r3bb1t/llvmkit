@@ -22,6 +22,16 @@ records="""#[derive(IrStruct)] struct A{a:i32,b:i64}
 #[derive(IrStruct)] struct B{a:i32,b:i64}
 let p=e.alloca::<A>();"""
 tests={
+"tail_key":("let p=e.alloca::<i64>().opaque();let x=e.trunc::<i32>(a);e.variadic(p,x).arg(a.id());","E0277"),
+"fixed_type":("let p=e.alloca::<i64>().opaque();e.variadic(p,a);","E0308"),
+"bundle":("let p=e.alloca::<i64>().opaque();let x=e.trunc::<i32>(a);e.variadic(p,x).review_bundle((a,b.id()));","E0277"),
+"extract_any":("let mut args=e.arguments();args.push(a);args.get(0);","E0599"),
+"large_arg":("let p=e.alloca::<i64>().opaque().as_callee::<Routine<Run<i64,17>,i64>>();e.call(&p,([a;16],()));","E0308"),
+"production_like_tuple":("fn typed<S:Signature>(){} typed::<fn(i64,i64,i64,i64)->i64>();","E0277"),
+"unique_impl":("trait Right<W>{} impl Right<I<64>> for i64{} fn n(_:impl Right<I<64>>){ } n(4);",""),
+"ambiguous":("trait Right<W>{} impl Right<I<64>> for i64{} impl Right<I<64>> for u64{} fn n(_:impl Right<I<64>>){ } n(4);","E0277"),
+"associated_native":("trait Has{type V;} impl Has for I<64>{type V=i64;} fn n<W:Has>(_:IntValue<W,impl Sized>,_:W::V){} n(a,4);",""),
+
 "uninit":("let v=e.var::<i64>();v.read();","E0599"),
 "assign":("let mut v=e.var::<i32>().poison();v.assign(a);","E0308"),
 "edge":("let d=e.destination::<i32>();e.br(d.with_args(a));","E0308"),

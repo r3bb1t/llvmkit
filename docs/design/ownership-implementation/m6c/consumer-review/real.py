@@ -13,6 +13,13 @@ def rust(d,src,lib,extra=()):
     cmd=["rustc","--edition=2024","-C","overflow-checks=yes",src,"-L","dependency="+str(lib["llvmkit_ir"].parent/"deps")]
     for name in ("llvmkit_ir","llvmkit_asmparser"): cmd+=["--extern",name+"="+str(lib[name])]
     if src=="current.rs":
+        for size in (16,17):
+            code='fn check<S:llvmkit_ir::FunctionSignature>(){} fn main(){ check::<fn('+','.join(["i32"]*size)+')->i32>(); }'
+            args=Path(d)/"args.rs"
+            args.write_text(code)
+            r=sp.run([*cmd[:4],args,*cmd[5:],"--emit=metadata","--out-dir",d],text=True,capture_output=True)
+            assert (size==16 and r.returncode==0) or (size==17 and r.returncode and "E0277" in r.stderr and "FunctionSignature" in r.stderr),r.stderr[:400]
+            print("actual tuple",size,"accepted" if size==16 else "E0277")
         for tag,replace,expected in [
             ("verified","let _=checked::resolve(&imported,rebuilt);","E0308"),
             ("instruction","add(observed.result());","E0308"),

@@ -1,0 +1,13 @@
+frontend debug, checked release and LLVM raw + O2 32
+signatures debug, checked release and LLVM raw + O2 133
+session debug, checked release and LLVM raw + O2 42
+records debug, checked release and LLVM raw + O2 55
+calls debug, checked release and LLVM raw + O2 125
+vectors debug, checked release and LLVM raw + O2 18
+program debug, checked release and LLVM raw + O2 94
+symbols debug, checked release and LLVM raw + O2 42
+actual tuple 16 accepted
+actual tuple 17 E0277
+verified E0308
+instruction E0308
+Verified concrete, generic and imported roles plus commuted pair

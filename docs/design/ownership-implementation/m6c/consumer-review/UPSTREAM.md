@@ -59,3 +59,12 @@ answer is the unmodified PROGRAM sum 5+4+3+2+1. The transactional notification,
 resume and compile-fail checks are original Rust controls. The session
 example returns (15+6)×2 through a single predecessor PHI. Use the LangRef
 for br, phi and poison, and the earlier mixed study for multiple edges.
+
+The 17-parameter control in real.py uses the real FunctionParamList
+implementation list. The static-list and runtime call probes use LangRef
+"call" and "Operand Bundles", User.h NumUserOperandsBits and the
+CallBase verifier. The review tag is synthetic. The repeated-callee
+reduction uses tools/verify-uselistorder/verify-uselistorder.cpp,
+independent of execution. Host control sums 1+sum(1..15)+3+(2+7) = 133.
+Frontend computes (16−4)+2×(5+5) = 32. The fallback and inference probes
+are Rust-only independent consumers.

@@ -5,7 +5,7 @@ use surface::*;
 fn twice<W: Exact, P>(out: &mut Emitter<'_, P>, x: IntValue<W, P>) -> IntValue<W, P> {
     out.int_add(x, x)
 }
-fn compile<R>(m: &mut Bound<'_, R>) -> Result<(), Error> {
+fn compile<R>(m: &mut Bound<'_, R>, widths: [u32; 2]) -> Result<(), Error> {
     let f = m.add_function::<fn(i32, u32) -> I<32>>("sum")?;
     let (x, y) = f.params();
     let mut entry = f.entry();
@@ -24,8 +24,8 @@ fn compile<R>(m: &mut Bound<'_, R>) -> Result<(), Error> {
 
     let mut dyn_math = m.add_function::<fn(i64, i64) -> i64>("dyn_math")?.entry();
     let (x, y) = dyn_math.params();
-    let left = dyn_math.zext_to(x, 137)?;
-    let right = dyn_math.zext_to(y, 137)?;
+    let left = dyn_math.zext_to(x, widths[0])?;
+    let right = dyn_math.zext_to(y, widths[1])?;
     let pair = dyn_math.match_width(left, right)?;
     let result = pair.with(|a, b| {
         let mut reg = dyn_math.initialized(a);
@@ -46,10 +46,10 @@ fn main() -> Result<(), Error> {
     let mut first = Module::new()?;
     {
         bind_module!(m = &mut first);
-        compile(&mut m)?;
+        compile(&mut m, [137, 137])?;
     }
     let mut other = Module::new()?;
-    other.scope(|mut m| compile(&mut m))?;
+    other.scope(|mut m| compile(&mut m, [137, 137]))?;
     assert_eq!(first.ir()?, other.ir()?);
     print!("{}", first.ir()?);
     Ok(())
