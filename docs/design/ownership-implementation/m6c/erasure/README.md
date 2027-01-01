@@ -1,5 +1,7 @@
 # Can LLVMKit remove public universal values?
 
+[Current D13 follow-up — exact relations, folding and operation definitions](rules.md)
+
 [D13 typed result recommendation](issuer-recommendation.md) · [Experiments and open defects](issuer.md)
 
 **[Recommendation and discussion](recommendation.md)** ·
