@@ -30,7 +30,7 @@ controls beside the successful experiments.
 - [x] Try multiple live blocks, late edges, PHI completeness, loops,
   persistent definitions, declarations and mutual calls. Probe which
   facts can become permanent at the last instruction.
-- [ ] Test independent owners of the same Rust type inside storage.
+- [x] Test independent owners of the same Rust type inside storage.
   Preserve direct helpers, imported type equality and normal folding.
 - [ ] Trace interrupted publication, write authority, edit target freshness
   and invalidation of analyses. Audit ordinary, scoped and alternative writes.
@@ -61,3 +61,10 @@ next-block decision can return a complete view. Run `python3 trial.py discover`
 and `python3 trial.py discover stable`. Open arbitrary input still needs a
 real end signal. The probe checks independent loans interleaved over time.
 Simultaneous disjoint writers and owner identity need separate treatment.
+
+## Storage and simultaneous writes
+
+[Typed split and imported identities](storage.md) demonstrate disjoint
+loans and immutable opening. A constructor that accepts raw fields can
+still forge equality. Run `python3 trial.py split` and `python3 trial.py sealed`
+with and without `stable`. D13 remains an acceptance condition.

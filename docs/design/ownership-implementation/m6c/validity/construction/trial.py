@@ -35,6 +35,8 @@ def check(source, flags, controls, reader=True):
         result = sp.run([exe], check=True, text=True, stdout=sp.PIPE, stderr=sp.PIPE if source=="borrow.rs" else None).stdout
         if reader:
             assert result.startswith("; case ")
+            if name == "split":
+                assert result.split("; case direct\n")[1].split("; case scoped\n")[0] == result.split("; case scoped\n")[1]
             if name == "sum":
                 assert result.count("  %v0 = add i64 %x, %y") == 4
                 assert result.count("ret i64 %v0") == 4
@@ -67,5 +69,10 @@ if name == "sum":
                                  previous="E0308", premature="E0599", escape="lifetime"))
 elif name == "discover":
     check("discover.rs", [], dict(reuse="E0382", block_closed="E0382", ordinary="E0599"))
+elif name == "sealed":
+    check("sealed.rs", link("llvmkit-asmparser","llvmkit-ir"),
+          dict(raw="E0596", mixed="E0521", owner="E0521", escape="E0521", fabricate="E0308", field="E0609"), reader=False)
+elif name == "split":
+    check("split.rs", [], dict(reversed="E0308",swapped="E0521",cross="E0521",unreturned="E0308"))
 else:
     raise SystemExit("Unknown trial")
