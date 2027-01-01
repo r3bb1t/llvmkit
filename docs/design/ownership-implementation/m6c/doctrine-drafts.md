@@ -51,7 +51,7 @@ exclusively retained local point. Keep the point fixed and exclude every
 operation that could invalidate it. Shared uses and publication health
 can change on that same turn. Assess each premise separately.
 
-**Proposed retention rule.** Retain an end position under its permitted
+**Approved retention rule after 9247ef3b.** Retain an end position under its permitted
 operations. Replacing a definition can change a registered occurrence
 or the representative of a saved read without changing that position.
 Track dependencies through replacement chains. Preserve previously
@@ -136,7 +136,7 @@ See the [three interruption controls](functions/README.md#two-live-functions-and
 
 ### Observation purity
 
-**Required after f7ede016.** An observation, including one that refuses
+**Approved after 9247ef3b.** An observation, including one that refuses
 its input, must preserve the graph, construction authority, established
 evidence, pending work and the set of legal next construction steps. It
 must never implicitly fill, seal, simplify, repair, assign, allocate a

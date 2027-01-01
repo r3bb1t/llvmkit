@@ -30,6 +30,10 @@ The [retained-position study](positions/decision.md) tests their composition
 with simplification. See the [subsequent architectural review](positions/review.md)
 for the remaining boundaries on mixed PHIs and direct-return methods.
 
+**Approved after 9247ef3b.** Preserve established evidence across
+compatible construction, reborrow the internal publisher briefly and
+require observation purity. See the [mixed PHI study](mixed/README.md).
+
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
 · [Consumer API](#future-consumer-experience)
 · [Decision audit](#decision-audit) · [Composition review](#composition-review)
