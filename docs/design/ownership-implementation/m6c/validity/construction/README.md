@@ -34,7 +34,7 @@ controls beside the successful experiments.
   Preserve direct helpers, imported type equality and normal folding.
 - [x] Trace interrupted publication, write authority, edit target freshness
   and invalidation of analyses. Audit ordinary, scoped and alternative writes.
-- [ ] Classify which verifier predicates can be discharged constructively.
+- [x] Classify which verifier predicates can be discharged constructively.
   Keep independent verification under D8 until the full route is justified.
 - [ ] Compare costs, no-panic obligations, public examples and alternatives.
   Consolidate decisions, open risks, doctrine language and implementation order.
@@ -82,3 +82,9 @@ construction grammar can discharge real verifier predicates.
 [Returning the same mutable borrow is insufficient](sum.md#a-runtime-number-of-functions).
 Run `python3 trial.py sum` or add `stable`. Fresh-function entry allows
 one module type across a runtime loop. A raw loan can mix function locals.
+
+## Verifier evidence
+
+[Rule mechanisms and mutated controls](predicates.md) distinguish parser
+checks, verifier checks and preservation of meaning. Run `python3 mutants.py`
+on both compilers. Use the direct callee's signature. Retain D8.
