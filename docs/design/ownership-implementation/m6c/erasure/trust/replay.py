@@ -77,3 +77,34 @@ for file, expectations in [
         if expected.startswith("!"):
             assert "call float @llvm.experimental.constrained.fadd.f32" in body and "ret float %ret" in body
         print(file,name,expected)
+
+# The original common_sub_operand is the independent expectation. The paired
+# swap changes both calls and still computes x. Check structure separately.
+add = sp.check_output([OPT,"-passes=instsimplify,verify","-S","-o","-",
+                       llvm/"test/Transforms/InstSimplify/add.ll"],text=True)
+assert "ret i32 %X" in add.split("@common_sub_operand(")[1].split("}")[0]
+sample = (root/"trust/arithmetic.rs").read_text()
+with tempfile.TemporaryDirectory() as tmp:
+    path, executable = Path(tmp)/"routes.rs", Path(tmp)/"routes"
+    for label,first,last,simplifies in [
+        ("reference","sub","add",True),
+        ("wrong add","sub","sub",False),
+        ("wrong sub","add","add",False),
+        ("both interchanged","add","sub",True),
+    ]:
+        program = once(sample,'b.int_sub(x, y, "Z")',f'b.int_{first}(x, y, "Z")')
+        program = once(program,'b.int_add(diff, y, "Q")',f'b.int_{last}(diff, y, "Q")')
+        path.write_text(program)
+        sp.run(["rustc","+1.96.0","--edition=2024","-Dwarnings","-Ldependency="+str(lib.parent),
+                "--extern","llvmkit_ir="+str(lib),path,"-o",executable],check=True)
+        ir = sp.check_output([executable],text=True)
+        verify(label,ir)
+        assert "%add = add i32 1, 2" in ir
+        route = "%Z = sub i32 %0, %1" in ir and "%Q = add i32 %Z, %1" in ir
+        assert route==(label=="reference")
+        reduced = sp.check_output([OPT,"-passes=instsimplify,verify","-S","-o","-","-"],
+                                  input=ir,text=True)
+        body = reduced.split("@common_sub_operand(")[1].split("}")[0]
+        returns_x = "ret i32 %0" in body
+        assert returns_x==simplifies,body
+        print(label,"right route:",route,"simplifies to x:",returns_x)

@@ -155,3 +155,26 @@ implementation to rely on custom mathematics for memory safety or IR
 structural validity. A checker for one rewrite can establish its precise
 premises. Equality of types, sampling concrete inputs and module verification
 cannot certify arbitrary callback logic.
+
+## Why a semantic regression needs a dispatch assertion
+
+[Actual consumer](trust/arithmetic.rs) · [Replay](trust/replay.py).
+The same command as the first experiment now includes LLVM's
+common_sub_operand and IRBuilderTest.NoFolderNames. The first computes
+(x − y) + y. After InstSimplify the reference returns x. The second keeps
+the requested name on an unfolded literal add. Both pass through the
+current Rust library. Temporary copies change only the consumer calls
+to simulate misrouting. No production method is edited.
+
+| Requested sequence delivered | Stored opcodes as expected | InstSimplify returns x |
+|---|---|---|
+| sub then add | yes | yes |
+| sub then sub | no | no |
+| add then add | no | no |
+| add then sub | no | yes |
+
+All four verify. Swapping both operations gives (x + y) − y, which also
+returns x with these wrapping operations. Checking only the final answer
+misses a real routing error. Preserve original expected instructions
+and operand positions independently of the optimizer and the operation
+inventory. Separately test the outcome on folded inputs.
