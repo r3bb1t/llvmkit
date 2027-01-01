@@ -14,7 +14,9 @@ compatibility or migration shim is required for pre-0.1 APIs.
 · [Writing Rust](#future-consumer-experience)
 · [Instruction contracts](#instruction-and-fallibility-contracts)
 · [Superseded choices](#decision-audit) · [Counterexamples](#composition-review)
-· [Evidence](#evidence-and-limits) · [Delivery](#before-implementation)
+· [Defects](#production-defect-register) · [Evidence](#evidence-and-limits)
+· [Delivery](#before-implementation) · [Performance](#performance-requirements)
+· [CI](#ci-acceptance-gates)
 
 ## Intent
 
@@ -1538,16 +1540,20 @@ their original source, counterexamples and scope.
 
 | Earlier reading or competing proposal | Disposition in this specification |
 |---|---|
-| [Current handles](../../../../AGENTS.md) include universal IDs, unchecked convenience paths and earlier constructor descriptions. | Treat these as migration context. Follow published D3, D4, D6 and D7 even when production still differs. Retain owned, closure-free entry for wrappers and typed, lifetime-free storage. See the [migration matrix](erasure/migration.md). |
+| [Earlier handles](erasure/migration.md) included universal IDs and broad projections. | Treat these as migration context. Follow published D3, D4, D6 and D7 even when production still differs. Retain owned, closure-free entry for wrappers and typed, lifetime-free storage. See the [migration matrix](erasure/migration.md). |
 | [Erasure after classification](../../classified-instruction-operands.md) or one broad value hidden behind a public trait | Withdrawn by D3. Use a typed role, an occurrence or an equality-only key. A general `Type` is descriptive. It confers no operation permission. |
 | [The same marker](decisions.md#exact-operand-relationships) suffices for a binary operation. | Only an exact marker or a binding to the same runtime shape suffices. Apply the [family result rules](erasure/results.md) to the [instruction inventory](emission/reference.md), including masked and partial shapes. |
-| [One thread claim](emission/refine/recommendation.md), a brand per expansion site, or a guard per function | The [independent-root study](emission/refine/roots/recommendation.md) supersedes these as prerequisites. Bind live operands locally, admit stored IDs where necessary, preserve D7 brand separation. Replacing the named registry needs a separate decision. |
+| [One thread claim](emission/refine/recommendation.md), a brand per expansion site, or a guard per function | The [independent-root study](emission/refine/roots/recommendation.md) supersedes these as prerequisites. Bind live operands locally, admit stored IDs where necessary, preserve D7 brand separation. The named uniqueness service is optional. Independent creation issues a checked persistent owner tag. |
 | [Jobs, growing continuation types or obligatory finish](validity/construction/README.md) | Keep the consuming transition and owner accounting. A closed grammar may return its parent directly. Dynamic completion still requires actual evidence. Keep helper parameters independent of the continuation. |
 | [Repeated signatures and declaration refinement](emission/refine/signatures.md) | Supply the signature once. A typed declaration carries it through definition and direct calls. Only an independently discovered declaration needs matching. A Rust function type alone cannot encode every LLVM ABI attribute. |
 | [Folder supplies a result or declines](decisions.md#folder-contract) | The [trust decision](erasure/trust.md) splits positive answers by responsibility. Preserve previous non-operand results, constants and hook-specific recipes. Structural refusal, semantic decline and interruption are three different events. |
 | [One generated operation description](erasure/operation-authority.md) could guarantee correctness. | Use shared family rules, private mechanical wiring and handwritten methods. Derive occurrences from stored operands. Keep an independent expected route and semantic oracle. D5 grants one registration path even when D8 recomputes expectations. |
 | [Earlier direct signatures](emission/refine/effects.md) imply effects are solved. | They are targets. Prove totality for **each** applicable folder, literal, property, name, layout and publication path. Preserve the refusal boundary for every outstanding effect. |
-| [Module admission](decisions.md#module-admission) could replace D8, or verification could guarantee defined execution. | D17 constrains completed builder output. D8 governs access based on checks actually run. D10 needs a separate execution contract. None entails the other two. |
+| [Module admission](decisions.md#module-admission) could replace D8, or verification could guarantee defined execution. | D17 constrains completed builder output. D8 governs access based on checks actually run. D10 preserves guest semantics, including poison and UB. None entails the other two. |
+| [Earlier naming and root alternatives](publication/decision.md) | Compact owner issuance may fail at creation. Unnamed admitted arithmetic stays direct. Check local names only for actual insertion. No NUL substitution, truncation or hidden repair. |
+| [Pending completion can discover a new contradiction](publication/README.md) | Admit all consequences at the first sufficient fact, including demand propagation. An unfinished valid prefix remains resumable. |
+| [Simplify all redundant PHIs](mixed/README.md) or clone construction bookkeeping with application state | Preserve the declared prefix and simplify eligible uses and private automatic PHIs. One exclusive component per function, graph-owned closure and independent application snapshots. |
+| [Historical panic exceptions](panic-freedom/contracts.md) for stale lookup and internal impossibility | Retired under D18. Expose checked resolution and genuine optional lookup. Encode impossible states structurally. A Rust panic and an LLVM unreachable terminator are different events. |
 | [Lifting examples](erasure/mergen.md) prescribe the library's application model. | They exercise persistent typed state. A [source frontend](erasure/examples/frontend.rs) uses the same primitives. Keep application semantics and policy downstream. |
 
 **Compatibility.** Follow the [revision policy](decisions.md#llvm-compatibility).
@@ -1687,9 +1693,87 @@ both typed endpoints and their relationship in an owner-managed entry.
 The [generic traversal controls](erasure/graph.md) do not establish this
 [harder editing case](erasure/recommendation.md#where-the-hypothesis-meets-a-real-limit).
 
+## Production defect register
+
+**Open at the review baseline.** The [reproducer ledger](production-findings.md)
+links each result to its original setup. Keep each ID until the production
+fix, pre-fix failure, neighbouring positive cases and independent regression
+are recorded together. Invert pinning tests when fixing the defect.
+A compensating check in a prototype closes none of these.
+
+| ID | Observed behavior | Acceptance condition for closing |
+|---|---|---|
+| OWN-1 | [DemandedBits](erasure/identity.md#two-actual-wrong-answers) answered 32-bit and live for a foreign dead i64 with colliding brand and slot. | Both scalar queries reject before any index, including sparse absence. Local answers remain 64-bit and dead. Retain the checked occurrence path. |
+| CAST-1 | [Same-space addrspacecast](erasure/casts.md#production-contradiction-to-fix-first) AS3 → AS3 passed construction and native verification. LLVM rejected it. | Reject static contradictions at compile time where expressible, dynamic ones before emission, and malformed imports independently in verification. Keep AS3 → AS5 legal. |
+| SSA-1 | A [stale clone](growth/README.md#a-stale-state-can-still-publish-an-edge) added an edge after simplification. Verified execution gave 42 instead of 43. | Every writer consults authoritative closure before mutation, including switch and resumed paths. Cloneable application forks still work. Check execution and internal state. |
+| SSA-2 | [Two first attachments](mixed/README.md#two-first-writers-and-heterogeneous-arguments) could claim the same empty function. Local completion hid an unterminated block. Native verification detected MissingTerminator. | Claim exclusively before the first block. Re-entry recovers only the original component. Completion checks graph-wide outstanding work after loss of a loan. |
+| EDGE-1 | [Typed br_call](growth/lineage/paths/examples/manual.rs) accepted a sibling definition as incoming. Native verification caught UseBeforeDef. LLVM rejected the graph. | Check at the actual source before publishing any branch, PHI incoming or reverse use. Preserve same-source and dominating arguments. |
+| PF-1 | [create_replicated_mask](panic-freedom/capacity.md) with two u32 maxima panicked computing Vec capacity before allocation. | Preserve lazy repetition including zero, check host count and layout separately on materialization. |
+| PF-2 | [create_interleave_mask](panic-freedom/capacity.md) panicked on the same input before its documented lane error. | Check the last lane first. Accept a length of 2³² where the last lane is u32::MAX. Reject the next unrepresentable lane. Separately test byte limits. |
+
+**Separate obligations.** The [late SSA capacity refusal](publication/README.md#a-deferred-failure-at-sealing)
+uses a reduced bound. It demonstrates a timing flaw, without reproducing
+the full-size failure. Charge demand and edge at their first intersection.
+The [historical Unknown availability route](erasure/fold-coverage.md)
+cannot justify a direct replacement. Recheck schema variance and
+function configuration under current compiler settings as described
+below. Treat each [lint finding](panic-freedom/enforcement.md) separately.
+Neither an unreviewed route nor a diagnostic belongs in the confirmed
+defect count without a reachable failure argument.
+
 ## Evidence and limits
 
+### Provenance and strength of evidence
+
+Read each study at its recorded revision with its own tools and controls.
+The identifiers below are repository checkpoints. Follow the links for
+commands and local upstream attribution. The present consolidation
+reviews prior results. It changes no experimental or production code.
+
+| Study and checkpoint | What to reuse | Limit |
+|---|---|---|
+| [Result issuer and trust](erasure/trust.md) `eeb43625`, [first combined criteria](growth/README.md) following `31f5d754` | Compiler rejection of exchanged requests, independently observed dispatch, stale fold counterexamples and the billing program | Shared checks can agree on the wrong operation. A verified program can compute the wrong result. |
+| [Definition lineage](growth/lineage/README.md) `f3dce339`, [paths](growth/lineage/paths/README.md) `8d8d7715` | Explicit retention, permanent ID recovery, stale snapshot controls and use-specific admission | Construction history ends at closure. These trials do not justify retaining redirects across arbitrary edits. |
+| [Scheduling](functions/README.md) `f7ede016`, [positions](positions/README.md) `9247ef3b`, [mixed PHIs](mixed/README.md) `bc72da1c` | Simultaneous local authority, counters against revalidation, repeated destinations, stable declared parameters and cascading simplification | Check both physical occurrences and semantics. Parallel mutation and production storage costs remain outside the results. |
+| [Publication](publication/README.md) `23ae5804` | Effect inventory, reduced-limit failure, interruption and compiler controls | A fallible predecessor check alone misses a later demand. The kernel uses different storage from production. |
+| [Panic study](panic-freedom/README.md) `036b399c` | Production profiles and independent closed writer, adverse child processes, LSP, guard traces and mask controls | Selected instantiations and bounded histories. No full-library proof, portability guarantee or performance acceptance. |
+
+**Why the old four references matter.** The [source trace](panic-freedom/origins.md)
+attributes two to std B-tree child heights on insertion and root split,
+one to equal slice lengths during edge movement and one to a second
+unwind in rollback cleanup. Splitting is reachable. Under the recorded
+private key, allocator and tree contracts a split preserves height and
+equal copy lengths. The cleanup guard needs two unwinds. The original
+filter missed six other direct sites and paths through rollback. Carry
+the exact versioned arguments, never a four-symbol allowlist.
+
+**What actually ran.** The [real integration](panic-freedom/contracts.md)
+used the existing library in checked debug and optimized profiles,
+including opt-level 1. Separately the [closed i32 writer](panic-freedom/design.md)
+prepared storage and installed inline links without rollback. Its
+optimized publish body had no calls in the inspected build. Preparation,
+debug guards and teardown still require review. The harness compared
+forward and reverse occurrences, refusal, interruption, migration,
+forgetting and repeated reads. It verified and executed raw and optimized
+IR with LLVM 22.1.4, enumerated bounded histories and exercised teardown
+of a long chain on a small stack. A long chain does not exercise deeply
+nested recursive types. Private diagnostic addresses in a model confer
+no production identity. The scan on resume, directory size, literal
+coverage and temporary observer maps rule out adopting that storage
+unchanged.
+
+The [mask alternative](panic-freedom/capacity.md) compared both families
+through dimensions 0–32 in both profiles and checked extreme requests
+without making enormous allocations. Two u32 factors fit exactly in
+u64. A repeated description needs no host-sized count. Interleave
+checks the last nonempty lane. A contiguous Vec adds an independent
+element and Layout constraint. Saturating a size loses the requested
+semantics. The selected lint checks missed both actual failures.
+
 ### Replayed during consolidation
+
+**Historical replay of the first consolidation.** These are archived
+measurements from the earlier study, distinct from the D18 review.
 
 Use the production and experiment sources at `358ef656`. During this
 review the sources were unchanged through `3c62400e`. Inspect the file
@@ -1724,18 +1808,6 @@ commands. The suites overlap. They do not measure production coverage.
 | [Policy and dispatch](erasure/trust.md) | The compiler rejected request exchange in the separate models. A defective recognizer and a coupled routing fault survived shared checks. Independent callers detected them. Interchanging both add and subtract even preserved the final simplification in the selected regression. Check dispatch separately. |
 | [Real downstream replacement](erasure/trust.md#a-real-custom-folder-can-change-the-answer) | Correct inverse gave 0 wrong answers in 4. Substituting an unrelated same-typed parameter gave 2 wrong in 4. Both outputs verified. The FP controls retained maytrap and strict operations. LLVMKit must never rely on a custom author's mathematics for Rust safety or graph integrity. |
 | [Production LSP](erasure/trust/production_lsp.py) | rust-analyzer navigated to the cast hook and add forwarder, reported 19 folder implementations including tests and 29 references to `checked_folded_value`. Hover showed separate `opcode` and `kind_ctor` inputs to `int_binop_outcome`. Treat navigation as a guide given watcher and dependency-cycle warnings. |
-
-**Open production problems reproduced here.** See the [complete register](production-findings.md)
-for the separate stale SSA wrong answer and typed `br_call` rejection gap.
-At the same baseline run
-`(cd erasure && python3 check.py 1.96.0)`. The driver intentionally pins
-the current failures. A later fix must change the expectations in the same
-change as the fix and exercise neighbouring valid cases.
-
-| Failure | Required resolution |
-|---|---|
-| [Foreign DemandedBits query](erasure/identity.md#two-actual-wrong-answers) | For the same right-hand i64 instruction, its own analysis returned width 64 and dead. The left analysis returned width 32 and live. Reject foreign scalar queries before indexing or interpreting absence. Preserve native answers and the already guarded occurrence path. |
-| [Same-space address cast](erasure/casts.md#production-contradiction-to-fix-first) | The validity predicate refuses AS3 to AS3. Construction and LLVMKit verification accept it. LLVM 22.1.4 rejects it. Enforce distinct spaces before insertion and check independently in verification. Retain the legal AS3 to AS5 case. |
 
 ### What earlier evidence covers
 

@@ -1,4 +1,8 @@
-# Open production findings
+# Production findings and reproduction ledger
+
+Use the [central register](architecture.md#production-defect-register)
+for current IDs, acceptance and status. This file records observations
+at the named research baselines. Recheck before closing a finding.
 
 **Panic audit at 23ae5804.** Both failures were reproduced in ordinary
 public calls on the unmodified crate in debug and release with overflow
@@ -22,12 +26,12 @@ The experimental wrappers do not close any production finding.
 
 | Boundary | What goes wrong today | Required regression |
 |---|---|---|
-| [DemandedBits owner](erasure/identity.md#two-actual-wrong-answers) | A dead foreign i64 with the same brand and slot yields a local 32-bit answer and incorrect deadness. | Reject before lookup including sparse misses. Test both queries with colliding live slots. |
-| [Address-space cast](erasure/casts.md#production-contradiction-to-fix-first) | AS3 → AS3 passes construction and native verification. LLVM rejects it. | Reject before emission and in the independent verifier. Preserve AS3 → AS5. |
-| [Stale SSA authority](growth/README.md#a-stale-state-can-still-publish-an-edge) | A cloned state can add an edge after simplification. The resulting constant return verifies but computes 42 instead of 43. | Enforce closure through every edge producer before any mutation. Preserve independent path snapshots. Include [switch and separate binding maps](growth/lineage/README.md#where-the-seal-must-live). |
-| [Typed br_call](growth/lineage/paths/examples/manual.rs) | A value from a sibling is accepted as an incoming argument. The **native verifier catches** UseBeforeDef. LLVM rejects it too. | Check availability at the actual source before publishing any branch, PHI input or reverse use. Preserve valid same-source and dominating arguments. |
+| OWN-1 [DemandedBits owner](erasure/identity.md#two-actual-wrong-answers) | A dead foreign i64 with the same brand and slot yields a local 32-bit answer and incorrect deadness. | Reject before lookup including sparse misses. Test both queries with colliding live slots. |
+| CAST-1 [Address-space cast](erasure/casts.md#production-contradiction-to-fix-first) | AS3 → AS3 passes construction and native verification. LLVM rejects it. | Reject before emission and in the independent verifier. Preserve AS3 → AS5. |
+| SSA-1 [Stale SSA authority](growth/README.md#a-stale-state-can-still-publish-an-edge) | A cloned state can add an edge after simplification. The resulting constant return verifies but computes 42 instead of 43. | Enforce closure through every edge producer before any mutation. Preserve independent path snapshots. Include [switch and separate binding maps](growth/lineage/README.md#where-the-seal-must-live). |
+| EDGE-1 [Typed br_call](growth/lineage/paths/examples/manual.rs) | A value from a sibling is accepted as an incoming argument. The **native verifier catches** UseBeforeDef. LLVM rejects it too. | Check availability at the actual source before publishing any branch, PHI input or reverse use. Preserve valid same-source and dominating arguments. |
 
-**Additional SSA authority control after 9247ef3b.**
+**SSA-2. Additional SSA authority control after 9247ef3b.**
 [Two independent initial attachments](mixed/README.md#two-first-writers-and-heterogeneous-arguments)
 can both be created before the first block. One state's finish can
 succeed while the other's block is incomplete. The native verifier
