@@ -1,5 +1,8 @@
 # M6C construction and ownership discussion
 
+After 23ae5804 · [Panic freedom](panic-freedom/README.md).
+Consolidation is paused pending review of this requirement.
+
 After bc72da1c · [Infallible publication investigation](publication/README.md)
 · [Recommendation for consolidation](publication/decision.md)
 · [Operation-by-operation signatures](publication/matrix.md)
