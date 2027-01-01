@@ -20,6 +20,12 @@ candidates for review and do not assign public API names.
 
 ## D12. Preserve established facts
 
+**Approved extension after 31f5d754.** Distinguish a fact observed now
+from one established for every permitted continuation. An irreversible
+operation may depend only on the latter, unless the owner explicitly
+maintains the affected computation as its premises change. Expiring an
+analysis result cannot restore a discarded computation.
+
 Preserve dimensions independently and bind a relationship to the exact
 objects it describes. An unknown lane count cannot erase a known i32
 element. A dynamic source cannot erase a known cast destination. Store
@@ -60,6 +66,12 @@ the operation normally. Custom folders follow this same contract.
 See the [allocation and publication policy](decisions.md#consequence-for-rust-results).
 
 ## D13. Enforce invariants inside the implementation
+
+**Approved extension.** Enforce D12 at the point a choice becomes
+irreversible. Check the dependencies of the particular law. Preserve
+immediate emission and folds independent of provisional facts. A custom
+author owes refinement under permitted extensions too. Neither a fresh
+observation nor local predecessor sealing proves an arbitrary conclusion.
 
 Derive the instruction, operand eligibility, properties, result projection
 and structural uses from one admitted operation. Keep public builder
@@ -314,6 +326,9 @@ such as poison, target restrictions and runtime behavior. The stronger
 contract has not been established by the isolated models.
 
 ## Proposed scope of D10
+
+This direction and the [D7 amendment](architecture.md#d7-admit-the-actual-owner-before-lookup)
+are approved for the proposal after 31f5d754. Publication remains pending.
 
 A safe llvmkit call must preserve Rust safety and the structural rules
 of the LLVM operation. It must never introduce an unstated assumption

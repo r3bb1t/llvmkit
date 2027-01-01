@@ -1,5 +1,8 @@
 # M6C construction and ownership discussion
 
+Follow the [combined experiment and stability review](growth/README.md)
+after the D7, D10 and D12/D13 decisions at the review of 31f5d754.
+
 **Start at the [consolidated doctrine and architecture proposal](architecture.md).**
 This index and the linked studies preserve the earlier decisions, competing
 designs, executable controls and limitations. The consolidation is the review

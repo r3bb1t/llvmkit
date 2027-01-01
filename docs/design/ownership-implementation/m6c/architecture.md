@@ -6,6 +6,12 @@ The [drafts](doctrine-drafts.md), decision records and experiments preserve the
 reasoning behind this document. The review starts at `358ef656` and incorporates
 the D13 approval recorded at `eeb43625`. Production changes and M7 remain paused.
 
+**After review of 31f5d754.** The D7 and D10 directions and the
+D12/D13 rule for future construction are approved for this proposal.
+See the [combined investigation](growth/README.md) for experiments
+following that decision. Published wording and implementation status
+remain separate.
+
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
 · [Consumer API](#future-consumer-experience)
 · [Decision audit](#decision-audit) · [Composition review](#composition-review)
@@ -130,7 +136,7 @@ incarnation and applicable function before indexing or interpreting a
 miss. Moving preserves identity. Cloning an object creates a fresh one.
 Erasure, brand reissue and slot reuse must never redirect an old handle.
 
-**Proposed amendment.** Separate this invariant from the published
+**Approved direction for amendment.** Separate this invariant from the published
 implementation contract for a process registry, named brand admission
 and finite module tags. Today named registration can refuse an in-use
 or retired brand. Dynamic owners are exempt from exclusive registration.
@@ -140,7 +146,8 @@ A replacement may use a movable owner with durable instance identity
 and a fresh borrowed construction domain. Retain the static distinction
 for statically distinct owners and an explicit answer to identity exhaustion.
 Do not require a thread claim, global current context or a public guard.
-The replacement for registered named brands is still open.
+Offer registration explicitly for a caller requiring exclusive brand
+use. The production representation remains open.
 
 ### D8. Grant verification explicitly
 
@@ -171,7 +178,7 @@ current. Read-only traversal needs no mutation authority.
 for legal calls. General LLVM construction cannot meet that wording merely
 by enforcing verifier predicates.
 
-**Proposed replacement.** Safe LLVMKit operations preserve Rust safety,
+**Approved direction for replacement.** Safe LLVMKit operations preserve Rust safety,
 structural contracts and LLVM's specified semantics. Introduce no unstated
 assumptions, casts, flags, repairs or execution guards. A frontend owns
 the mapping of source semantics to LLVM, including traps. A transformation
@@ -179,7 +186,7 @@ must preserve defined behaviour under LLVM refinement. The library must
 not introduce new undefined behaviour by an incorrect transformation.
 A structurally valid `udiv` can still execute with a zero divisor. A
 frontend preserving a machine exception must model it explicitly. This
-amendment narrows the published execution claim and requires review.
+amendment narrows the published execution claim. Publication is pending.
 
 ### D11. Preserve the source of each expectation
 
@@ -875,7 +882,7 @@ can all remain well typed. Invalidating an analysis cannot restore the
 eliminated add. Even sealing the current block's predecessors might leave
 a premise about an upstream PHI open.
 
-**Proposed requirement.** An irreversible replacement must hold for every
+**Approved requirement.** An irreversible replacement must hold for every
 extension the owner still permits. Expose a recognized rewrite only with
 sufficiently stable premises. Otherwise retain the original instruction
 or require the missing condition first. A custom author owes the same
@@ -1069,7 +1076,7 @@ type-check the combined sketches or implement the proposed API.
 
 ## Before implementation
 
-### Decisions for doctrine review
+### Directions approved after doctrine review
 
 1. **D7.** Recommend defining the guarantee by static brand separation,
    durable non-aliasing object identity and admission at the first uncertain
