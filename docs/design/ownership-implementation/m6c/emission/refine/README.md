@@ -23,7 +23,8 @@ parser work, analysis and performance outside this investigation.
 - [x] Audit each direct result against actual effects and inspect the
   external caller through rust-analyzer.
 - [x] Exercise real early errors inside scoped entry.
-- [ ] Align the memory caller with real named schema refusal and consolidate a recommendation.
+- [x] Align the memory caller with real named schema refusal.
+- [ ] Consolidate the recommendation and evidence.
 
 ## Verification boundary
 
@@ -71,3 +72,7 @@ the research directory.
 ## Fallible callbacks
 
 [Propagate a real failure with `?`](errors.md). A successful callback returns the correct original module. Early rejection leaves the prefix in storage.
+
+## Named schemas
+
+[First-use allocation](records.md#why-the-allocation-has-a-question-mark) now uses `?` in ordinary and scoped callers. Both the production fixture and the prototype exercise a real schema conflict.

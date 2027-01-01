@@ -14,7 +14,7 @@
 
 ```rust
 let path = RecordFields::HEADER.then(HeaderFields::OFFSET);
-let rows = entry.alloca::<[Record; 4]>();
+let rows = entry.alloca::<[Record; 4]>()?;
 let i = entry.int_and(index, 3i64);
 let row = entry.array_gep(rows, i);
 let offset = entry.field_gep(row, &path);
@@ -74,13 +74,29 @@ recovering a field. [LLVM's GEP verifier](https://github.com/llvm/llvm-project/b
 also checks the indexed type. The oracle changes the last field ordinal
 to i64 in the actual caller output and requires rejection.
 
-The prototype derives unpacked literal struct bodies from the actual
-schema field tuples. Its private grammar admits the tested fixed arrays.
-It does not register arbitrary named types or implement the proposed
-production array change. In the general case use a fallible
-`entry.alloca::<[Record; 4]>()?` for first-use schema and target
-admission. A previously admitted layout can skip that part. See the
-effect audit for publication conditions.
+## Why the allocation has a question mark
+
+The first trial at `3f6ba7d3` used only unnamed literal layouts. The
+current caller derives unpacked named bodies from actual schema tuples.
+Two valid Rust types can both request the name Header with different
+bodies. `StructSchema::NAME` is a module-level request. Its consistency
+with earlier requests in this particular module is a runtime fact.
+
+[The real production caller](production.rs) admits Header, refuses
+the conflicting body with `IrError::StructBodyMismatch`, then admits
+Header again. The lab also tests the other order, using
+`OtherHeader` first and then asking for an array of records that
+indirectly requires Header. It compares all required definitions
+before binding any. The rejected request leaves no Record definition
+or alloca. LLVM verifies the remaining output. For a scoped caller,
+`try_with_entry` allows the exact same allocation expression with `?`.
+
+The lab handles only its closed unpacked schemas with fixed arrays.
+It compares canonical spellings in that grammar. Use production's
+structural checks in [FieldLayout::plan_mint](../../../../../../crates/llvmkit-ir/src/struct_schema.rs)
+for general schemas. Only a previously admitted layout in the right
+owner and target may skip this work. The [effect audit](effects.md)
+covers additional production conditions including publication.
 
 Run `python3 check.py 1.96.0` or `python3 check.py stable`. The check
 requires ordinary and scoped output to agree, compares the emitted IR

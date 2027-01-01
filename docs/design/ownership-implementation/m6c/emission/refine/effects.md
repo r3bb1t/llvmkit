@@ -16,6 +16,8 @@ Here is the production output for the arithmetic caller, with LLVMKit
 production sources unchanged from `6003c745`.
 
 ```llvm
+%Header = type { i32, i64 }
+
 define i64 @measure(i64 %0) {
 entry:
   %sum = add i64 %0, 42
@@ -28,6 +30,8 @@ The caller requests `sum` first for 40 + 2. It gets a constant. It
 then tries an invalid name on an actual add and gets a rejection.
 Both real insertions ask for `sum`. Only those own names. It also
 checks duplicate, reserved and NUL-bearing external declarations.
+A mismatching request for the registered Header body fails with
+`StructBodyMismatch` before a subsequent matching request succeeds.
 The protected example admits a record, projects an offset, stores,
 repeatedly loads and adds a host literal, and returns the final load.
 That caller still uses `?` for publication.
@@ -45,7 +49,7 @@ failure still belongs on the effectful operation.
 | `storage.module()`, `module.ir()` | Completed authority permits observation. | Reopening storage checks for incomplete work. The lab string printer is an observation of complete storage. Production printing must exclude concurrent publication. |
 | `declare::<S>`, `add_function::<S>` | Marker proves a supported signature. | Check actual name policy, intrinsic reservation, type materialization, target and declaration legality. Register parameters, function, uses and names together. Return a diagnostic on failure. |
 | `define(&id)` | Stored ID retains exact signature. | Check owner, existence, declaration status and definition legality. An already defined or foreign ID fails. Preserve storage on failure. |
-| `entry`, `with_entry` | Consumed fresh single-body authority. The fixture body is already established. | Direct when opening an existing body position is just a move. Creating or naming a block in today's API is a publication. Do not hide a fallible append in a getter. |
+| `entry`, `with_entry`, `try_with_entry` | Consumed fresh single-body authority. The fixture body is already established. | Direct when opening an existing body position is just a move. Creating or naming a block in today's API is a publication. A [fallible callback](errors.md) propagates its own errors. Do not hide a fallible append in a getter. |
 | `params`, `emitter`, `selector.then`, `as_constant_int` | Signature, loan, field tuple and current constant representation respectively. | Pure projection, reborrow, path construction or query in this grammar. Direct. Absence of a constant is a normal query result. No implicit cast or symbol lookup. |
 | Typed literal or `literal(n)` | Exact i64 bits. | The lab carries immediate bits. Creating a real constant may intern a type, value or use. Materialize only on an admitted path. The public operand conversion should be sealed and pure. |
 | `int_add`, `int_mul`, `int_and`, `fneg`, helper calls | Available inputs at this point with the precise operation's shape. | Conditional direct result. A trusted fold may reuse a value or intern a constant expression. Otherwise publish the typed operation and its uses. Return the same exact result shape. A restricted helper inherits these effects. |

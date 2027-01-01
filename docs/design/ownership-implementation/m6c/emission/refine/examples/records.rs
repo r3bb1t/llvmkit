@@ -12,7 +12,7 @@ fn bump<P>(mut e: Emitter<'_, P>, offset: Address<P, i64>) -> Int<P> {
     next
 }
 
-fn main() {
+fn main() -> Result<(), BodyMismatch> {
     let access = Access {
         offset: RecordFields::HEADER.then(HeaderFields::OFFSET),
     };
@@ -25,7 +25,7 @@ fn main() {
         .unwrap();
     let mut entry = f.entry(&mut cx);
     let (seed, index) = entry.params();
-    let rows = entry.alloca::<[Record; 4]>();
+    let rows = entry.alloca::<[Record; 4]>()?;
     let i = entry.int_and(index, 3i64);
     let row = entry.array_gep(rows, i);
     let offset = entry.field_gep(row, &access.offset);
@@ -43,9 +43,9 @@ fn main() {
         .unwrap()
         .add_function::<fn(i64, i64) -> i64>("update")
         .unwrap();
-    let m = f.with_entry(|mut entry| {
+    let m = f.try_with_entry(|mut entry| {
         let (seed, index) = entry.params();
-        let rows = entry.alloca::<[Record; 4]>();
+        let rows = entry.alloca::<[Record; 4]>()?;
         let i = entry.int_and(index, 3i64);
         let row = entry.array_gep(rows, i);
         let offset = entry.field_gep(row, &access.offset);
@@ -57,11 +57,30 @@ fn main() {
         let slot = entry.array_gep(counters, i);
         entry.store(next, slot);
         let result = entry.load(slot);
-        entry.ret(result)
-    });
+        Ok(entry.ret(result))
+    })?;
     assert_eq!(ir, m.ir());
-    assert!(ir.contains("alloca [4 x { { i32, i64 }, [4 x i64] }]"));
+    assert!(ir.contains("alloca [4 x %Record]"));
     assert!(ir.contains("ptr %v2, i32 0, i32 0, i32 1"));
     assert!(!ir.contains("inbounds"));
     println!("; case records\n{ir}");
+    let mut conflict = Storage::default();
+    let mut b = conflict
+        .module()
+        .unwrap()
+        .add_function::<fn(i64)>("conflict")
+        .unwrap()
+        .entry(&mut cx);
+    let _ = b.alloca::<OtherHeader>()?;
+    assert!(matches!(
+        b.alloca::<[Record; 4]>(),
+        Err(BodyMismatch("Header"))
+    ));
+    let _ = b.alloca::<OtherHeader>()?;
+    let text = b.ret_void().ir();
+    assert_eq!(text.matches(" = alloca ").count(), 2);
+    assert_eq!(text.matches("%Header = type ").count(), 1);
+    assert!(!text.contains("%Record"));
+    println!("; case conflict\n{text}");
+    Ok(())
 }

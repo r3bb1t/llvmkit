@@ -79,6 +79,7 @@ struct Body {
 }
 #[derive(Default)]
 pub struct Storage {
+    schemas: memory::Schemas,
     symbols: Vec<Rc<Symbol>>,
     finished: Vec<Body>,
     current: Body,
@@ -197,6 +198,9 @@ impl<'s, O> ModuleBuilder<'s, O> {
     }
     pub fn ir(&self) -> String {
         let mut text = String::new();
+        for (name, body) in &self.storage.schemas {
+            text.push_str(&format!("%{name} = type {body}\n"));
+        }
         for s in &self.storage.symbols {
             if !self.storage.defined(s) {
                 text.push_str(&format!("declare {} @{}({})\n", s.result, s.name, s.args))
@@ -274,6 +278,7 @@ impl<'s, P, S: Signature, O> Block<'s, P, S, O> {
     pub fn emitter(&mut self) -> Emitter<'_, P> {
         Emitter {
             rows: &mut self.module.storage.current.rows,
+            schemas: &mut self.module.storage.schemas,
             point: PhantomData,
             confinement: PhantomData,
         }

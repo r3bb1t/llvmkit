@@ -22,7 +22,7 @@ fn main() {
         .unwrap()
         .entry(&mut cx);
     let (seed, index) = e.params();
-    let a = e.alloca::<[Record; 4]>();
+    let a = e.alloca::<[Record; 4]>().unwrap();
     let i = e.int_and(index, 3i64);
     let r = e.array_gep(a, i);
     let path = RecordFields::HEADER.then(HeaderFields::OFFSET);

@@ -121,6 +121,7 @@ impl Row {
 /// An exclusive reborrow for instruction helpers.
 pub struct Emitter<'a, P> {
     rows: &'a mut Vec<Row>,
+    schemas: &'a mut memory::Schemas,
     point: Exact<P>,
     confinement: PhantomData<Rc<()>>,
 }

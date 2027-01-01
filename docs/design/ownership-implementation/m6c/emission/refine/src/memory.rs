@@ -12,8 +12,23 @@ pub struct Record {
     pub header: Header,
     pub counters: [i64; 4],
 }
+#[derive(IrStruct, Copy, Clone)]
+#[llvmkit(name = "Header")]
+pub struct OtherHeader {
+    pub count: i64,
+    pub offset: i64,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct BodyMismatch(pub &'static str);
+pub(super) type Schemas = std::collections::BTreeMap<&'static str, String>;
+
 mod sealed {
-    pub trait Layout {}
+    pub trait Layout {
+        fn definitions() -> Vec<(&'static str, String)> {
+            Vec::new()
+        }
+    }
     pub trait Selection<S> {}
 }
 pub trait Layout: sealed::Layout {
@@ -36,28 +51,46 @@ impl Shape for i32 {
     type Facts = ();
 }
 trait Members {
+    fn nested() -> Vec<(&'static str, String)>;
     fn body() -> String;
 }
 impl<A: Layout, B: Layout> Members for (A, B) {
+    fn nested() -> Vec<(&'static str, String)> {
+        let mut defs = A::definitions();
+        defs.extend(B::definitions());
+        defs
+    }
     fn body() -> String {
         format!("{{ {}, {} }}", A::text(), B::text())
     }
 }
-impl sealed::Layout for Header {}
-impl Layout for Header {
-    fn text() -> String {
-        <<Self as StructSchema>::Fields as Members>::body()
-    }
+macro_rules! schema {
+    ($t:ty) => {
+        impl sealed::Layout for $t {
+            fn definitions() -> Vec<(&'static str, String)> {
+                type Fields = <$t as StructSchema>::Fields;
+                let mut all = Fields::nested();
+                all.push((Self::NAME, Fields::body()));
+                all
+            }
+        }
+        impl Layout for $t {
+            fn text() -> String {
+                format!("%{}", Self::NAME)
+            }
+        }
+    };
 }
-impl sealed::Layout for Record {}
-impl Layout for Record {
-    fn text() -> String {
-        <<Self as StructSchema>::Fields as Members>::body()
-    }
-}
+schema!(Header);
+schema!(Record);
+schema!(OtherHeader);
 // Closed, bounded grammar keeps the test away from unsized or overflowing types.
 impl sealed::Layout for [i64; 4] {}
-impl sealed::Layout for [Record; 4] {}
+impl sealed::Layout for [Record; 4] {
+    fn definitions() -> Vec<(&'static str, String)> {
+        <Record as sealed::Layout>::definitions()
+    }
+}
 impl<T: Layout, const N: usize> Layout for [T; N]
 where
     Self: sealed::Layout,
@@ -162,8 +195,20 @@ impl Memory {
 }
 
 impl<P> Emitter<'_, P> {
-    pub fn alloca<T: Layout>(&mut self) -> Address<P, T> {
-        Address::new(self.push(Row::Memory(Memory::Alloca(T::text()))))
+    pub fn alloca<T: Layout>(&mut self) -> Result<Address<P, T>, BodyMismatch> {
+        let mut planned = Schemas::new();
+        for (name, body) in T::definitions() {
+            match self.schemas.get(name).or_else(|| planned.get(name)) {
+                Some(existing) if *existing != body => return Err(BodyMismatch(name)),
+                Some(_) => {}
+                None => {
+                    planned.insert(name, body);
+                }
+            }
+        }
+        let row = Row::Memory(Memory::Alloca(T::text()));
+        self.schemas.append(&mut planned);
+        Ok(Address::new(self.push(row)))
     }
     pub fn array_gep<T: Layout, const N: usize>(
         &mut self,
@@ -199,7 +244,7 @@ impl<P> Emitter<'_, P> {
     }
 }
 impl<P, S: Signature, O> Block<'_, P, S, O> {
-    pub fn alloca<T: Layout>(&mut self) -> Address<P, T> {
+    pub fn alloca<T: Layout>(&mut self) -> Result<Address<P, T>, BodyMismatch> {
         self.emitter().alloca()
     }
     pub fn array_gep<T: Layout, const N: usize>(

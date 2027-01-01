@@ -1,6 +1,18 @@
 //! Real public API on the production dependency, no refine types.
 #![forbid(unsafe_code)]
 use llvmkit_ir::{IrResult, Linkage, Module};
+#[derive(llvmkit_ir::IrStruct)]
+pub struct Header {
+    pub count: i32,
+    pub offset: i64,
+}
+#[derive(llvmkit_ir::IrStruct)]
+#[llvmkit(name = "Header")]
+pub struct Other {
+    pub count: i64,
+    pub offset: i64,
+}
+
 type Sig = fn(i64) -> i64;
 fn main() -> IrResult<()> {
     let mut module = Module::dynamic("refine")?;
@@ -18,7 +30,13 @@ fn main() -> IrResult<()> {
     let function = ir.resolve(id)?;
     let (x,) = function.params();
     let entry = function.append_basic_block(&mut key, "entry")?;
-    let block = function.builder(&mut key).try_position_at_end(entry)?;
+    let mut block = function.builder(&mut key).try_position_at_end(entry)?;
+    block.with_position(|e|{
+        e.admit_alloca::<Header>()?;
+        assert!(matches!(e.admit_alloca::<Other>(),Err(llvmkit_ir::IrError::StructBodyMismatch{name}) if name=="Header"));
+        e.admit_alloca::<Header>()?;
+        Ok(())
+    })?;
     let folded = block.int_add(40i64, 2i64, "sum")?;
     assert!(block.int_add(x, 1i64, "bad\0name").is_err());
     let a = block.int_add(x, folded, "sum")?;
