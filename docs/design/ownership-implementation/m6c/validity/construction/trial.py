@@ -33,9 +33,18 @@ def check(source, flags, controls, reader=True):
             assert result.returncode and diagnostic in result.stderr, (tag, result.stderr[:1200])
             print(tag, diagnostic)
         sp.run(compiler(HERE / source, exe, *flags), check=True)
-        result = sp.run([exe], check=True, text=True, stdout=sp.PIPE, stderr=sp.PIPE if source in ("borrow.rs","publication.rs") else None).stdout
+        result = sp.run([exe], check=True, text=True, stdout=sp.PIPE, stderr=sp.PIPE if source in ("borrow.rs","publication.rs","chain.rs") else None).stdout
         if reader:
             assert result.startswith("; case ")
+            if name == "chain":
+                texts = dict(chunk.split("\n", 1) for chunk in result.split("; case ")[1:])
+                assert len(texts) == 8
+                for n in [0,1,3,64]:
+                    ir = texts["direct" + str(n)]
+                    assert ir == texts["scoped" + str(n)]
+                    assert ir.count(" = phi ") == ir.count("br i1 ") == n
+                    assert ir.count(" = add ") == ir.count("br label ") == 2 * n
+                    assert ir.count("ret i64 ") == 1
             if name == "split":
                 assert result.split("; case direct\n")[1].split("; case scoped\n")[0] == result.split("; case scoped\n")[1]
             if name == "sum":
@@ -72,6 +81,10 @@ if __name__ == '__main__':
                                      previous="E0308", premature="E0599", escape="lifetime"))
     elif name == "discover":
         check("discover.rs", [], dict(reuse="E0382", block_closed="E0382", ordinary="E0599"))
+    elif name == "chain":
+        check("chain.rs", guard(), dict(too_early="E0599", again="E0382",
+                                       foreign_tail="E0716", wrong_result="E0308",
+                                       wrong_callback="E0308", inside="E0308"))
     elif name == "sealed":
         check("sealed.rs", link("llvmkit-asmparser","llvmkit-ir"),
               dict(raw="E0596", mixed="E0521", owner="E0521", escape="E0521", fabricate="E0308", field="E0609"), reader=False)

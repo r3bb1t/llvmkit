@@ -94,3 +94,10 @@ on both compilers. Use the direct callee's signature. Retain D8.
 [Measured callers and incoming-index control](measure.md). Run
 `python3 measure.py` and `python3 measure.py stable`. A corrupted index
 passed an empty-frontier test and failed the independent reconstruction.
+
+## Dynamic size with a sole remaining block
+
+[Loop construction ending at ret](chain.md) has an allocation-free final
+write. A callback can substitute an unrelated completed module unless its
+result preserves the fresh identity. Run `python3 trial.py chain` on both
+compilers for the failing design and the stronger alternative.
