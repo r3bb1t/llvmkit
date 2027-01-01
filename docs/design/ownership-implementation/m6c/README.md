@@ -1,5 +1,7 @@
 # M6C construction and ownership discussion
 
+Current investigation after d606d50c · [SSA definition identity and sealing](growth/lineage/README.md).
+
 Follow the [combined experiment and stability review](growth/README.md)
 after the D7, D10 and D12/D13 decisions at the review of 31f5d754.
 
