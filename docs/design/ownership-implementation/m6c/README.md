@@ -1,6 +1,8 @@
 # M6C construction and ownership discussion
 
 After bc72da1c · [Infallible publication investigation](publication/README.md)
+· [Recommendation for consolidation](publication/decision.md)
+· [Operation-by-operation signatures](publication/matrix.md)
 · [Approved mixed PHI contract](mixed/decision.md).
 
 After 9247ef3b · [Declared arguments and automatic SSA](mixed/README.md).

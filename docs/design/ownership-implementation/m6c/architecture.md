@@ -43,6 +43,12 @@ before the first block exists. A forgotten visit cannot release this
 claim. [Publication research](publication/README.md) examines which
 operations on that owner can genuinely return directly.
 
+**For consolidation after b4e4bdb9.** See the [recommendation](publication/decision.md)
+and [operation matrix](publication/matrix.md). A direct emitter needs a
+closed publication path across every sibling operation available during
+its loan. The [counterexample](publication/commit.md#which-operations-may-share-a-direct-writer)
+applies even when the sibling already returns a diagnostic.
+
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
 · [Consumer API](#future-consumer-experience)
 · [Decision audit](#decision-audit) · [Composition review](#composition-review)
@@ -495,6 +501,8 @@ derive every semantic rule. No new build-time language is proposed.
 A direct signature is earned separately for **every reachable path**.
 The [production effects audit](emission/refine/effects.md) is the baseline
 for that decision. Its older thread-claim example is superseded.
+The [new matrix](publication/matrix.md) refines these conditions for
+all release opcodes. Keep errors until their last cause is discharged.
 
 | Operation | Direct once established | Real uncertainty |
 |---|---|---|
@@ -516,12 +524,11 @@ successful choice to emit.
 
 **Local naming policy under review.** Offer unnamed and `_named` spellings,
 with the name last. Follow LLVM collision selection for a new local.
-The [working NUL policy](decisions.md#duplicate-names) replaces a local
-NUL with `_` before suffixing. This is a documented Rust convenience and
-an exception to strict spelling. The present validator rejects NUL.
-Never apply the conversion to imported names or exact external symbol
-lookup. A fold spends no instruction name. Do not promise infallible
-naming while suffix exhaustion is reachable.
+The [earlier NUL exception](decisions.md#duplicate-names) proposed
+substitution. Under the no-repair requirement the [publication study](publication/commit.md#real-downstream-callbacks)
+recommends retaining rejection for actual insertion, with borrowed
+spelling. A fold spends no instruction name. Keep exact external symbols
+and imported names intact. An exhausted suffix sequence can still refuse.
 
 ### Control flow, declarations and completion
 
@@ -1244,8 +1251,8 @@ type-check the combined sketches or implement the proposed API.
    change without changing the approved responsibility split. Keep D8's
    current admission route.
 
-**Narrower API policy.** Confirm the local-name NUL exception before
-specifying exact name preservation. Keep explicit errors for genuinely
+**Narrower API policy.** Review [local names and escaping owner tags](publication/decision.md#what-remains-a-design-choice)
+at consolidation. Keep explicit errors for genuinely
 invalid external input. Defer naming the root binding and any additional
 fallible policy surface until the combined example demonstrates a need.
 The treatment of a failed lookup must be visible to the choosing policy.

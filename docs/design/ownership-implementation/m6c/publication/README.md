@@ -1,5 +1,9 @@
 # When can emission return directly?
 
+**Start with the [recommendation](decision.md), [signature matrix](matrix.md)
+or [current methods](methods.md).** The final planned foundational study
+is complete for review. Production totality is still to be demonstrated.
+
 [Architecture](../architecture.md) · [Approved starting point](../mixed/decision.md)
 · [Earlier effects ledger](../emission/refine/effects.md)
 · [Interruption evidence](../validity/construction/publication.md)
@@ -7,6 +11,39 @@
 Research only, starting at bc72da1c on feature-71/m6-in-progress.
 Keep D1–D11 and the approved directions in the D12–D17 drafts. No
 production changes, independent verifier removal or M7 work.
+
+## Reproduce the final study
+
+Start in this directory with Rust and rust-analyzer 1.96.0, Python 3.12,
+the LLVM 22.1.4 tools and a local checkout of the matching LLVM sources.
+Set the tool paths described [below](#faults-inside-real-construction)
+and `LLVM_SOURCE`. The disposable workspace uses Cargo's offline cache.
+Run with assertions enabled and a temporary directory allowing execution.
+
+```sh
+python3 navigate.py
+python3 laboratory.py
+python3 inspect_kernel.py
+python3 reenter.py
+python3 coverage.py
+(cd ../growth && python3 -c 'import replay; replay.billing()')
+rustfmt +1.96.0 --edition 2024 --check *.rs
+```
+
+| Checkpoint | Contribution |
+|---|---|
+| db92bcf6, 677e4b46 | Approval record and production LSP trace |
+| da1ce562, bebf5a3d | Interrupted writer, counter, constant and local PHI controls |
+| 4c6a8028, 59cc4ab1 | Consumer callback, optimized storage and identity alternatives |
+| 3fef41dc | Prospective transitive demand check |
+| da08c74f | Release matrix, spelling index and consumer LSP |
+| b4e4bdb9 | Direct writer isolation with compiler controls |
+
+The fresh integrated replay after da08c74f reported 16 named phase
+successes and 17 execution batches. Summing the lengths of both lists
+on each `raw and O2` line gives 164 executions, including counterexamples
+and repeated schedules. This counts only `laboratory.py`. The other
+programs above have their own results and scope below.
 
 ## Investigation order
 
@@ -31,7 +68,7 @@ Ordinary allocation policy cannot justify ignoring a recoverable error.
 here with rust-analyzer +1.96.0 installed. Production definitions at
 bc72da1c, using the existing stdio client. The server warned about
 workspace watchers and dev-dependency cycles. All seven queries resolved.
-Reference counts include tests and are navigation aids, not coverage.
+Reference counts include tests and serve only as navigation aids.
 
 | LSP probe | Evidence and consequence |
 |---|---|
@@ -70,7 +107,7 @@ cut points change. The probe catches the expected payload explicitly.
 | `slot`, `use`, `uses`, `link`, `name` | Unwind after node installation, one of two equal uses, both uses, block linkage or name binding. Even **after** binding, the guard is still live. The same borrowed writer rejects observation, an insertion and a constant fold. Verification and a new visit also fail. |
 | `completed` | Cut immediately after disarming. A result never reaches the caller but the add is present exactly once. Further emission works. Never silently retry a notification. |
 | `constant-use`, `constant-key` | Interrupt a real aggregate after the first reverse edge or after interning the key. An unrelated leaf does not clear the barrier. Observation and reentry stay closed. |
-| `leaf` | A synthetic break **inside** a private type interner after arena append but before indexing leaves an unreachable type slot. Retrying adds a second slot and a constant, despite an unchanged semantic snapshot. This is a fault model, not evidence that a user callback can currently run there. Exclude such cuts by construction or protect the dependent write. |
+| `leaf` | A synthetic break **inside** a private type interner after arena append but before indexing leaves an unreachable type slot. Retrying adds a second slot and a constant, despite an unchanged semantic snapshot. This synthetic cut does not establish a reachable user callback. Exclude such cuts by construction or protect the dependent write. |
 
 A preflight refusal, an interrupted commit and an unacknowledged success
 have three distinct contracts. A guard quarantines the second. It cannot
@@ -205,7 +242,8 @@ delta once per affected group. Fixed local writes cut further propagation,
 without cancelling earlier obligations. Proven simplification can avoid
 a new PHI. An ordinary writer without SSA needs no demand storage.
 
-This tests capacity, not definite assignment or abstract interpretation.
+This tests capacity. Definite assignment and abstract interpretation
+require separate evidence.
 The control conservatively follows demand for the current PHI-creating
 grammar. It does not prove a minimal PHI set, suppression of every
 redundant check, or the absence of all future seal errors. The earlier

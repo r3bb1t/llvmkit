@@ -32,8 +32,8 @@ demonstrates why.
    and using them. Recheck after a callback only if its capability really
    permits intervening mutations. Prefer denying that capability.
 3. Build the actual node, structural use links and dependent records.
-   Allocated but unlinked records are the records to install, not a
-   second IR or delayed construction job. Never hand a pending ID
+   Allocate the final records before linking them. Keep one IR and
+   publish immediately. Never hand a pending ID
    to a caller. Derive indices and reverse uses from the same D5/D13
    role walk. Include multiplicity, name, memberships, revision, any
    redirects and pending SSA state in the same visibility boundary.
@@ -95,8 +95,8 @@ Run `python3 inspect_kernel.py`. The [standalone model](kernel.rs) has one
 invariant i32 append point, direct arithmetic, immediate wrapping literal
 folding, an add-zero identity rule, structural duplicate uses, consuming
 return and a separately fallible choice callback. Callers need no commit
-step. Its inline literal representation models bits, not production
-constant interning. It tests a different question from the mixed workspace.
+step. Its inline literal representation models bits. Production constant
+interning runs separately in the mixed workspace.
 
 * With a private tail guard, faults after the node, first use and both
   uses restored the **entire** empty initial body including its near-carry
@@ -126,8 +126,8 @@ constant interning. It tests a different question from the mixed workspace.
   failure handling, despite none in `int_add` itself. The harness asserts
   the distinction. Neither symbol absence nor a destructor-based rollback
   proves public panic freedom. Audit transitive callees and dependencies.
-  These experiments establish feasibility for a narrow link, not a
-  recommendation to allocate a linked list node for every use.
+  These experiments establish feasibility for a narrow link. The
+  production storage choice remains open.
 
 **No-unwind perimeter.** Rust has no stable signature bound proving an
 arbitrary closure, iterator or destructor cannot panic. `UnwindSafe`

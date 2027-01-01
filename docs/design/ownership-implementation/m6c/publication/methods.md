@@ -1,7 +1,7 @@
 # Current spelling to recommended contract
 
 Generated groups from [coverage.py](coverage.py) against bc72da1c.
-This is a search aid, not public API approval. Multiple receivers can
+Use this index for lookup. API spellings are provisional. Multiple receivers can
 share one spelling. The operation, [shared effects](matrix.md#shared-effects)
 and the applicable capability all matter. For example `br` on an
 SSA writer also inherits [SSA demand](matrix.md#ssa-construction).

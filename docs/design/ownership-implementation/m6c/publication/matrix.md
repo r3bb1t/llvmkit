@@ -4,7 +4,7 @@
 · [Shape and property reference](../emission/reference.md)
 · [Closed write path](commit.md) · [Storage](limits.md)
 
-**Recommendation for consolidation, not a production guarantee.**
+**Recommendation for consolidation.** Production totality remains unproven.
 Every direct emission below requires a healthy exclusive append issuer,
 total internal storage and registration for that case, admitted layout
 and operands available **here**, and a trusted total folding path. This

@@ -365,12 +365,12 @@ must remain independently usable after the owner releases that history.
 See the [consumer experiment](growth/lineage/README.md#retaining-an-earlier-read)
 and [settled lookup](growth/lineage/README.md#releasing-ssa-history).
 
-**Proposed declaration rule.** A declared parameter is identified by its
+**Approved declaration rule after bc72da1c.** A declared parameter is identified by its
 particular block incarnation, signature and ordinal. Keep its exact PHI
 alive during construction even when a computation may use a simpler
 equivalent operand. No separate public handle is required. If a distinct
 editing contract removes an object, the historical ID never follows an
-alias. Acquire exclusive definition authority before the first block.
+alias. The graph grants exclusive SSA attachment before the first block.
 The [competing-author example](mixed/README.md#two-first-writers-and-heterogeneous-arguments)
 shows why absence of a body does not imply absence of an author.
 
@@ -473,6 +473,29 @@ alone cannot prove that a whole function is complete.
 Structural validity also leaves separate questions about LLVM semantics
 such as poison, target restrictions and runtime behavior. The stronger
 contract has not been established by the isolated models.
+
+## Publication totality
+
+**Proposed clarification after b4e4bdb9.** Apply D12, D13 and D17 to
+the whole authority during which a direct operation can be called.
+An earlier refusal may leave that authority usable only on a coherent
+prefix. Before granting it, exclude every reachable sibling path that
+can leave an interrupted owner, or prove total commitment or exact
+restoration for that path. An error type on the sibling, a short
+reborrow or an outer closure does not establish this property.
+
+Decide all known contradictions when their premises first meet. Include
+the transitive requirements of automatic definitions. Preserve genuine
+incompleteness while a valid extension is possible. Prepare and install
+dependent records without downstream execution, including destruction.
+A committed operation survives a subsequent notification failure.
+Separate ordinary allocator policy from representability, target limits
+and recoverable resource contracts. Preserve D5 structural registration,
+D7 owner admission and D8 verification independently.
+
+See [the publication study](publication/decision.md) and
+[operation matrix](publication/matrix.md). The recommendation has no
+effect on published doctrine or the current production guarantees.
 
 ## Proposed scope of D10
 

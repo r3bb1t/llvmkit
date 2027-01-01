@@ -8,6 +8,15 @@ for inherited examples and their LLVM references.
 
 ## LLVM llvmorg-22.1.4
 
+The [release instruction list](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/Instruction.def)
+feeds [coverage.py](coverage.py). For call accounting compare
+[InstrTypes.h](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/InstrTypes.h)
+and [User.cpp](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/User.cpp).
+The general SSA algorithm and role of unchanged mixed controls are
+documented in the [mixed study](../mixed/UPSTREAM.md). The prospective
+demand check, private interruption experiment and extended tag issuer
+are LLVMKit-specific responses to stronger construction requirements.
+
 * [IRBuilder.h](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/include/llvm/IR/IRBuilder.h)
   `CreateAdd`, `Insert` and `IRBuilderCallbackInserter` distinguish a
   successful fold, insertion and an insertion callback. See also
