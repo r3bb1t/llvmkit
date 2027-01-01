@@ -1,0 +1,10 @@
+{
+    "reuse":["E0499","cx"],
+    "other_owner":["E0499","cx"],
+    "reacquire":["E0505","cx"],
+    "bad_scope":["E0308","Point"],
+    "substitute":["E0308","Origin"],
+    "after_ret":["E0382","block"],
+    "worker":["E0277","Send"],
+    "nested":["E0521","escapes"]
+}

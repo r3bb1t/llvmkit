@@ -13,7 +13,7 @@ parser work, analysis and performance outside this investigation.
 
 ## Work list
 
-- [ ] Remove caller guards from exclusive construction. Check independent
+- [x] Remove caller guards from exclusive construction. Check independent
   owners and consecutive definitions, including adversarial contexts.
 - [ ] Keep each signature in one place. Compare immediate definition with
   an existing declaration.
@@ -27,3 +27,21 @@ parser work, analysis and performance outside this investigation.
 
 The previous handout used LLVMKit's own reader. This round also runs
 actual LLVM 22.1.4 binaries. See [the independent oracle](oracle.md).
+
+## Identity and reproduction
+
+[The combined ownership trial](identity.md) reuses the earlier
+context result and tests the additional conditions required by a
+consuming return and simultaneous scoped callers. [Source](src/lib.rs).
+From this directory, after setting the [LLVM tools](oracle.md), run
+
+```sh
+python3 check.py 1.96.0
+python3 check.py stable
+cargo +1.96.0 clippy --all-targets --locked --no-deps -- -D warnings
+```
+
+The lab has its own Cargo workspace with the actual LLVMKit IR crate
+as a path dependency. The executable examples are downstream crates.
+To avoid committing generated objects set `CARGO_TARGET_DIR` outside
+the research directory.
