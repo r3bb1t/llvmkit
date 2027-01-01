@@ -17,10 +17,12 @@ refines D12, D13 and D16. Keep three identity roles, private provisional
 PHIs, optional explicit SSA retention, construction-limited history and
 authoritative sealing. Public spellings and implementation remain open.
 
-**Follow-up for review.** The [path study](growth/lineage/paths/README.md#decision-for-review)
-recommends optional exclusive SSA storage, independent application
-snapshots and availability tied to each use. The scope of the graph's
-authority is independent of where the active bindings are stored.
+**Approved after 8d8d7715.** The [path study](growth/lineage/paths/README.md#decision-for-review)
+establishes the direction for optional exclusively attached SSA storage,
+independent application snapshots, availability at the particular source
+and private reuse of evidence. Structural authority stays with the graph.
+See [multiple active functions](functions/README.md) for the next investigation
+and [open production findings](production-findings.md) for regression obligations.
 
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
 · [Consumer API](#future-consumer-experience)

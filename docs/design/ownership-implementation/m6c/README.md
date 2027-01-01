@@ -1,5 +1,8 @@
 # M6C construction and ownership discussion
 
+After 8d8d7715 · [Multiple active functions](functions/README.md)
+· [Open production findings, including br_call](production-findings.md).
+
 After f3dce339 · [Application paths and cross-block retention](growth/lineage/paths/README.md).
 See the [placement recommendation and remaining work](growth/lineage/paths/README.md#decision-for-review).
 

@@ -9,6 +9,9 @@ same emitter. This work assigns no new public obligations.
 
 ## Two open production defects
 
+These are the two findings from this study. The [cross-study register](../production-findings.md)
+also tracks stale SSA authority and source availability at `br_call`.
+
 | Still open | Reproduction and acceptance criterion |
 | --- | --- |
 | [Foreign DemandedBits input](identity.md#two-actual-wrong-answers) | Run the owner example. Two same-brand modules can both have slot 5. The foreign dead i64 instruction currently gets a 32-bit answer and false for deadness. Require domain admission before both lookups. A sparse miss cannot imply membership. |
