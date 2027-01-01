@@ -1,0 +1,9 @@
+{
+    "after":["E0382","entry"],
+    "wrong_return":["E0308","bool"],
+    "stale":["E0716","new"],
+    "foreign":["E0716","new"],
+    "arm":["E0716","no"],
+    "substitute":["E0308","Origin"],
+    "abandon":["E0308","ModuleBuilder"]
+}

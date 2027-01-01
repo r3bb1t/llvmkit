@@ -8,9 +8,9 @@ M7 remains paused.
 
 ## Questions for this round
 
-- [ ] Can repeated functions use a stable module type with no growing
+- [x] Can repeated functions use a stable module type with no growing
   history? Compare ordinary, scoped and context-based identity.
-- [ ] Can a helper end the sole block, an arm and a discovered block
+- [x] Can a helper end the sole block, an arm and a discovered block
   without understanding how their parents are stored?
 - [ ] Establish arithmetic, comparisons, vector shapes, conversions and
   precise literals. Separate an existing value from an inserted operation.
@@ -29,3 +29,12 @@ Read [previous trials](../validity/construction/README.md),
 boundaries. This round covers them only when an emission depends on them.
 General editing, passes, analysis, parsing, storage tuning, intrinsics
 and optimizer investigations are outside this round.
+
+## Ordinary ownership trial
+
+[Read the comparison](ownership.md) and [external example](lab/examples/completion.rs).
+Run `python3 run.py 1.96.0` and `python3 run.py stable` here. The Python
+driver builds the isolated lab and reuses the independent M6C reader.
+`CARGO_TARGET_DIR` can point to the main checkout's cache. Set
+`EMISSION_TARGET` separately for the lab if desired. The reader needs
+the repository's locked dependencies. Warnings in the lab are rejected.
