@@ -1,0 +1,29 @@
+# Focused instruction API refinement
+
+The direction at [e36aadf8](https://github.com/r3bb1t/llvmkit/commit/e36aadf89638a0abb955433e7a40d1735794da20)
+is approved. Base checkout `6003c745` adds only the mobile handout.
+This is an isolated experiment. No public spelling or production change
+has been approved.
+
+Reuse the [emission findings](../recommendation.md), [identity comparison](../ownership.md),
+[earlier context probe](../../experiments/context-probe/README.md),
+[typed issuer](../internal.md), [width witness](../width.md) and
+[memory controls](../memory.md). Keep M7, arbitrary control flow, passes,
+parser work, analysis and performance outside this investigation.
+
+## Work list
+
+- [ ] Remove caller guards from exclusive construction. Check independent
+  owners and consecutive definitions, including adversarial contexts.
+- [ ] Keep each signature in one place. Compare immediate definition with
+  an existing declaration.
+- [ ] Compare concrete restricted reborrows and sealed capabilities.
+- [ ] Carry runtime exact shapes through shared generic loops.
+- [ ] Compose selectors across nested records and arrays of records.
+- [ ] Audit each direct result against actual effects and inspect the
+  external caller through rust-analyzer. Consolidate a recommendation.
+
+## Verification boundary
+
+The previous handout used LLVMKit's own reader. This round also runs
+actual LLVM 22.1.4 binaries. See [the independent oracle](oracle.md).
