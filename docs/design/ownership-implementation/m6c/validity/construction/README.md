@@ -32,7 +32,7 @@ controls beside the successful experiments.
   facts can become permanent at the last instruction.
 - [x] Test independent owners of the same Rust type inside storage.
   Preserve direct helpers, imported type equality and normal folding.
-- [ ] Trace interrupted publication, write authority, edit target freshness
+- [x] Trace interrupted publication, write authority, edit target freshness
   and invalidation of analyses. Audit ordinary, scoped and alternative writes.
 - [ ] Classify which verifier predicates can be discharged constructively.
   Keep independent verification under D8 until the full route is justified.
@@ -68,3 +68,11 @@ Simultaneous disjoint writers and owner identity need separate treatment.
 loans and immutable opening. A constructor that accepts raw fields can
 still forge equality. Run `python3 trial.py split` and `python3 trial.py sealed`
 with and without `stable`. D13 remains an acceptance condition.
+
+## Publication and freshness
+
+[Authority audit](publication.md) and [source inventory](sites.md) cover
+write guards, edit matches, analysis reuse and recovery. Reproduce with
+`python3 gates.py` and `python3 trial.py publication` on both compilers
+as documented. Keep M5 protection. Next determine where a smaller
+construction grammar can discharge real verifier predicates.

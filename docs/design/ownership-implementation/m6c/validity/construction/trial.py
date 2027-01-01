@@ -32,7 +32,7 @@ def check(source, flags, controls, reader=True):
             assert result.returncode and diagnostic in result.stderr, (tag, result.stderr[:1200])
             print(tag, diagnostic)
         sp.run(compiler(HERE / source, exe, *flags), check=True)
-        result = sp.run([exe], check=True, text=True, stdout=sp.PIPE, stderr=sp.PIPE if source=="borrow.rs" else None).stdout
+        result = sp.run([exe], check=True, text=True, stdout=sp.PIPE, stderr=sp.PIPE if source in ("borrow.rs","publication.rs") else None).stdout
         if reader:
             assert result.startswith("; case ")
             if name == "split":
@@ -74,5 +74,8 @@ elif name == "sealed":
           dict(raw="E0596", mixed="E0521", owner="E0521", escape="E0521", fabricate="E0308", field="E0609"), reader=False)
 elif name == "split":
     check("split.rs", [], dict(reversed="E0308",swapped="E0521",cross="E0521",unreturned="E0308"))
+elif name == "publication":
+    check("publication.rs", [], dict(live="E0505"),reader=False)
+    check("../../experiments/publication.rs", [], {},reader=False)
 else:
     raise SystemExit("Unknown trial")
