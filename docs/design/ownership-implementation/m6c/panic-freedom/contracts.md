@@ -8,7 +8,7 @@ Changing that file and the shipped library is outside this experiment.
 
 | Tension | Evidence | Recommended resolution |
 |---|---|---|
-| Honest fallibility vs a documented panic with a fallible twin | AGENTS.md lines 501 and 514 | Remove the twin and exception rules. A doc comment cannot discharge a failure. A single checked boundary suffices for open inputs. Give admitted operations their own stronger receiver. |
+| Honest fallibility vs a documented panic with a fallible twin | AGENTS.md introductory rules at 29 and 82, D7 restatement at 294, and rules at 501 and 514 | Remove the twin and exception rules. A doc comment cannot discharge a failure. A single checked boundary suffices for open inputs. Give admitted operations their own stronger receiver. |
 | Dynamic construction called infallible at line 501 | LSP and production `Module::dynamic` expose `ModuleIdExhausted` | Keep that result for today's finite allocator. Direct construction needs a genuinely non-exhausting identity design under the allocator policy. Reissuing an ID breaks D7 even after the module dies. |
 | Named exception for both `view` methods | Removed in 95d73178. Production module.rs:3737–3751 and 6807–6824, negative controls below | Retire the exception. Keep `resolve(id) -> IrResult<...>` across independently owned or stale state. Successful lookup proves liveness, not dominance. Inside a compatible loan carry the established reference. |
 | `try_view` presence-only query | Both implementations use `resolve(id).ok()`, collapsing foreign, missing and interrupted | Omit this overload in the new surface. Use `Result<Option<_>, E>` only for a search that really permits an absent match. A known ID that cannot resolve deserves its exact error. |
@@ -39,16 +39,17 @@ uses the isolated functions manifest and compiles the consumer against
 the exact rlib chosen by Cargo's JSON output. Both that dependency and
 the external consumers enable overflow checks. On Rust 1.96.0 debug was
 opt 0 with assertions, release opt 3 without debug assertions. This is
-the research manifest's release profile. The workspace also needs its
-own configured release settings tested. Neither run changes panic policy.
+the research manifest's release profile. A third checked run uses opt 1 without debug assertions, matching
+the workspace optimization level while still building through the
+isolated manifest. None of the runs changes panic policy.
 
-| External program | Observed exit statuses in each profile, raw and O2 |
+| External program | Observed exit statuses in each of the three configurations, raw and O2 |
 |---|---|
 | [consumer](consumer.rs), argc 1, 2, 9, 17 | 99, 101, 115, 131 |
 | [reentry](../publication/reenter.rs), same inputs | 46, 47, 54, 62 |
 | [billing](../erasure/examples/billing.rs), argc 1, 2, 3, 4, library i37, custom i137 and interrupted i37 separately | 89, 94, 97, 100 in each mode |
 
-All ten modules ran through LLVM 22.1.4 assembly, verification, use-list
+All fifteen generated modules ran through LLVM 22.1.4 assembly, verification, use-list
 order checking and execution before and after optimization. The new
 consumer builds a function, folds 40 + 2, adds a repeated operand, updates
 typed memory in a scoped helper, resolves an ID and returns. Each profile

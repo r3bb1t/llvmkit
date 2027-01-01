@@ -1,5 +1,6 @@
 //! Downstream oracle. All maps, asserts, catches and printing live outside the writer.
 #![forbid(unsafe_code)]
+mod bounded;
 use closed::{Block, Body, Int, Line, Source, Terminated, Use};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -97,6 +98,7 @@ fn stress() {
 }
 
 fn main() {
+    bounded::run();
     std::thread::Builder::new()
         .stack_size(256 * 1024)
         .spawn(stress)

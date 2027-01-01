@@ -51,3 +51,11 @@ equivalent. No production tests or test registry entries are added.
   and [Rust GlobalAlloc contract](https://doc.rust-lang.org/1.96.0/std/alloc/trait.GlobalAlloc.html).
   Run the inventory against the root Cargo.lock. Counts depend on
   enabled features, target and Clippy version.
+
+* `bounded.rs` and the two `trial.py` mutations are LLVMKit-specific
+  finite state and observer controls for the same pinned add semantics.
+  [boxcar 0.2.14](https://docs.rs/crate/boxcar/0.2.14/source/src/vec/raw.rs),
+  [std allocation policy](https://github.com/rust-lang/rust/blob/1.96.0/library/alloc/src/alloc.rs#L520)
+  and [Arc count limits](https://github.com/rust-lang/rust/blob/1.96.0/library/alloc/src/sync.rs#L2416)
+  ground the transitive review. No upstream C++ behavior is inferred
+  from these Rust contracts.

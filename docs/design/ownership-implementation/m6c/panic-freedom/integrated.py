@@ -15,7 +15,9 @@ def production(profile):
     env = dict(os.environ, CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS="true",
                CARGO_PROFILE_DEV_OVERFLOW_CHECKS="true")
     command = ["cargo", "+1.96.0", "build", "--locked", "--lib", "--message-format=json"]
-    if profile == "release":
+    if profile == "workspace":
+        env["CARGO_PROFILE_RELEASE_OPT_LEVEL"] = "1"
+    if profile in ("release","workspace"):
         command.append("--release")
     data = sp.check_output(command, cwd=HERE.parent/"functions", env=env, text=True)
     artifact = next(m for m in map(json.loads, data.splitlines())
@@ -23,6 +25,8 @@ def production(profile):
     library = next(Path(f) for f in artifact["filenames"] if f.endswith(".rlib"))
     print(profile, artifact["profile"], flush=True)
     assert artifact["profile"]["overflow_checks"]
+    assert artifact["profile"]["opt_level"] == {"debug":"0","release":"3","workspace":"1"}[profile]
+    assert artifact["profile"]["debug_assertions"] == (profile == "debug")
     return [*RUST, "-C", "overflow-checks=yes", "-C", "opt-level="+artifact["profile"]["opt_level"],
             "-C", "debug-assertions=" + ("yes" if profile == "debug" else "no"),
             "--extern", f"llvmkit_ir={library}", "-Ldependency=" + str(library.parent)]
@@ -63,6 +67,6 @@ if __name__ == "__main__":
         raise SystemExit("Require Python assertions")
     lab.tools()
     with tempfile.TemporaryDirectory() as work:
-        for mode in sys.argv[1:] or ("debug","release"):
-            assert mode in ("debug","release")
+        for mode in sys.argv[1:] or ("debug","release","workspace"):
+            assert mode in ("debug","release","workspace")
             run(Path(work), mode)

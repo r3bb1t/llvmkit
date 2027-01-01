@@ -28,6 +28,19 @@ def run(tmp, mode):
     print(mode, "rejected", [c for c,_ in BAD])
     sp.run([*cmd, HERE/"exercise.rs"], check=True)
     if mode == "release":
+        for before, after in (("y.link(Use::Right(line))","y.link(Use::Left(line))"),
+                              ("a.wrapping_add(b)","a.wrapping_sub(b)")):
+            text = (HERE/"closed.rs").read_text()
+            assert text.count(before)==1
+            changed = tmp/"broken.rs"
+            changed.write_text(text.replace(before,after))
+            sp.run([*RUST,*MODES[mode],"-Coverflow-checks=yes","--out-dir",tmp,changed,
+                    "--crate-type=lib"],check=True)
+            sp.run([*RUST,*MODES[mode],"-Coverflow-checks=yes",HERE/"exercise.rs",
+                    "--extern",f"closed={tmp/'libbroken.rlib'}","-o",tmp/"mutant"],check=True)
+            defect = sp.run([tmp/"mutant"],capture_output=True,timeout=20)
+            assert defect.returncode==101 and b"assertion" in defect.stderr, defect
+            print("detected",after)
         sp.run([*cmd, HERE.parent/"publication/kernel.rs", "--crate-type=lib"], check=True)
         sp.run([*cmd, HERE/"sample.rs", "--extern", f"kernel={tmp/'libkernel.rlib'}"], check=True)
         sp.run([tmp/"sample"], check=True)

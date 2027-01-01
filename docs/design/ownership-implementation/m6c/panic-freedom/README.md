@@ -26,7 +26,7 @@ was actually demonstrated, including failed controls.
 ## Production navigation and four origins
 
 Run `python3 navigation.py` from this directory with rust-analyzer
-1.96.0 and the workspace dependencies available. All ten stdio requests
+1.96.0 and the workspace dependencies available. All fifteen stdio requests
 completed on the baseline, despite workspace watcher and cyclic
 development-dependency warnings. The two `resolve` methods had 99
 (module view) and 3,203 (owner) references. The corresponding
@@ -35,6 +35,10 @@ definition led to value_id.rs, with 45 `ViewIn` implementations and
 12 references to the local live-data gate. Registration led to
 instruction.rs and reverse-list insertion to use_list.rs. The dynamic
 constructor's hover showed a real `ModuleIdExhausted` error.
+Each mask constructor had three references in lib.rs and
+vector_utils_parity.rs. Definition navigation from allocation and
+the dynamic write went to Vec's mod.rs and cell.rs respectively.
+All 82 reported intrinsic ID helper references were in intrinsics.rs.
 
 Run `python3 origins.py` for the [exact trace](origins.md).
 [Provenance](UPSTREAM.md). The four direct references reproduced
@@ -48,7 +52,8 @@ here with Rust 1.96.0, Python 3.12, an executable temporary directory,
 Cargo dependencies for ../functions and the LLVM 22.1.4 tool paths
 described in the [publication setup](../publication/README.md).
 Use a separate CARGO_TARGET_DIR for these profiles. Keep Python
-assertions enabled. `debug` and `release` can also be selected individually.
+assertions enabled. Select `debug`, `release` or `workspace` individually to restrict
+the replay. The last uses the workspace's optimization level of 1.
 
 ## Closed publication prototype
 
@@ -68,3 +73,10 @@ Run `python3 lint.py --workspace`, `python3 origins.py` and
 `VERBOSE=1 python3 gate.py`. Use the pinned Clippy, rust-src and
 LLVM_OPT. [Results and residuals](enforcement.md) include source
 counts, child processes, negative mutations and transitive paths.
+
+## Failure ownership and bounded checks
+
+See [failure boundaries and the transitive checklist](boundary.md).
+The [finite construction replay](design.md#bounded-enumeration-on-the-actual-writer)
+is part of `trial.py`. The real integrated examples also passed the
+checked opt-1 configuration.

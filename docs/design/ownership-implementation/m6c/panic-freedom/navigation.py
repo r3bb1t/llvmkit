@@ -7,6 +7,11 @@ from symbols import IR, ROOT, editor, query
 
 def inspect():
     for unit, anchor, symbol, mode in [
+        ("analysis/vector_utils", "pub fn create_replicated_mask(", "create_replicated_mask", "refs"),
+        ("analysis/vector_utils", "pub fn create_interleave_mask(", "create_interleave_mask", "refs"),
+        ("analysis/vector_utils", "Vec::with_capacity((vectorization_factor as usize).saturating_mul(vector_count as usize))", "with_capacity", "defn"),
+        ("publication_cell", "self.0.borrow_mut()", "borrow_mut", "defn"),
+        ("intrinsics", "const fn checked_intrinsic_id(raw: u32)", "checked_intrinsic_id", "refs"),
         ("module", "pub fn resolve<I>(self, id: I)", "resolve", "refs"),
         ("module", "pub fn resolve<I>(&'ctx self, id: I)", "resolve", "refs"),
         ("module", "pub fn try_view<I>(self, id: I)", "try_view", "refs"),

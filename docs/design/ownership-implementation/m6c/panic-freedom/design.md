@@ -111,3 +111,20 @@ representation must provide efficient indexed resolution, cheap resume,
 stable owner IDs, arbitrary-width interning and independent observation
 without this harness. Preserve the separation of preparation and a
 closed write. Do not select this particular spine on this evidence.
+
+## Bounded enumeration on the actual writer
+
+[bounded.rs](bounded.rs), invoked by the external exercise, enumerates
+all sequences of zero through four operations over ten choices, each
+with a return or an open prefix. This gives
+2 × (1 + 10 + 100 + 1,000 + 10,000) = 22,222 histories in each profile.
+The alphabet covers left and right literals, signed boundaries, a
+repeated parameter, a repeated previous result, zero and both-constant
+folds. The oracle computes constant addition in i64 and truncates to
+the low word. It compares immediately observed results and latest
+line, all forward operands, every reverse occurrence and repeated
+observation, then explicitly drops each body. A release-only mutation
+registering the right use as another left use failed the oracle. A
+second mutation folding with subtraction failed independently.
+Enumeration covers the stated finite domain only. There is no induction
+over arbitrary programs or all LLVM instructions here.
