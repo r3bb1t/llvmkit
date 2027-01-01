@@ -51,6 +51,8 @@ def controls(tmp):
     flags = ["-Ldependency=" + str(p) for p in {Path(lib).parent for lib in libs.values()}]
     for name in ("precision", "llvmkit_ir", "roots", "refine"):
         flags.extend(["--extern", name + "=" + libs[name]])
+    for source in sorted(Path("examples").glob("*.rs")):
+        sp.run([*rust, *flags, "--emit=metadata", str(source)], check=True)
     import measure
     measure.measure(Path(tmp), rust, flags)
     import internal
@@ -65,8 +67,14 @@ def controls(tmp):
                             capture_output=True, text=True)
             errors = [e for e in map(json.loads, result.stderr.splitlines())
                       if e["level"] == "error"]
-            assert result.returncode and any(((e.get("code") or {}).get("code") == code or (code == "lifetime" and e["message"] == "lifetime may not live long enough")) and part in e["rendered"]
-                                              for e in errors), (title, result.stderr[:1800])
+            codes = [(e.get("code") or {}).get("code") for e in errors]
+            def intended(error):
+                if code == "lifetime":
+                    return error["message"] == "lifetime may not live long enough"
+                return (error.get("code") or {}).get("code") == code
+            assert result.returncode and "E0463" not in codes and any(
+                intended(e) and part in e["rendered"] for e in errors
+            ), (title, result.stderr[:1800])
             print("rejected", title, code, part)
 
 

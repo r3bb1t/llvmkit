@@ -1,7 +1,7 @@
 # Where a value can escape
 
 Snapshot of production at d16a033b. Use the commands below to get the
-per-symbol inventory. Counts describe tool results, not independent defects.
+per-symbol inventory. The [grouped index](surface.md) is ready to read. Counts describe tool results, not independent defects.
 
 ## What a consumer actually gets
 
@@ -67,6 +67,13 @@ for mode in public hidden; do
     --lib -p llvmkit-ir -- -Z unstable-options --output-format json $flag
   python3 "$tool" "${CARGO_TARGET_DIR:-target}/doc/llvmkit_ir.json" > "$out/$mode.tsv"
 done
+for crate in asmparser transforms; do
+  CARGO_PROFILE_DEV_DEBUG=0 RUSTC_BOOTSTRAP=1 cargo +1.96.0 rustdoc --locked \
+    --lib -p "llvmkit-$crate" -- -Z unstable-options --output-format json --document-hidden-items
+  python3 "$tool" "${CARGO_TARGET_DIR:-target}/doc/llvmkit_$crate.json" > "$out/$crate.tsv"
+done
+python3 "$(dirname "$tool")/surface.py" "$out/public.tsv" "$out/hidden.tsv" \
+  "$out/asmparser.tsv" "$out/transforms.tsv" > "$out/surface.md"
 cut -f1-4 "$out/hidden.tsv" | sort | uniq -c
 awk -F '\t' '$1 ~ /^Value(Id)?$/ && $3=="output" {print $5,$6}' "$out/hidden.tsv" | sort -u
 git grep -nE '\b(Value(Id|Slot)?|IsValue|IntoErasedValue|as_erased|to_erased|as_value_id|erased_operands?|erase_shape|from_value_unchecked|slot_trusting_same_module)\b' d16a033b -- 'crates/**/*.rs' 'llvmkit/**/*.rs' > "$out/lexical"
@@ -111,6 +118,23 @@ Paths below are relative to crates/llvmkit-ir/src unless qualified.
 | pass_context.rs and analysis/demanded_bits.rs | erased_operand for current edits, width queries and analysis | Need fresh role targets or an integer/shape projection. Do not turn a snapshot into authority. |
 | llvmkit-asmparser and hidden parser-facing methods | forward refs, metadata-as-value, deferred narrowing, PHI wiring | A separate crate is a public caller too. Require restricted input roles. A hidden blanket “parser token” distributed publicly would reopen the same hole. |
 | value.rs, value_id.rs, instruction.rs, ir_builder.rs | ValueSlot, ValueKindData, from_parts, from_value_unchecked, trusted slot access, projection to cells | Search for reconstitution as well as erasure. An arena index alone justifies neither shape nor authority. |
+
+The additional rustdoc commands above on d16a033b find Value returns in
+AsmParserContext::instruction_at and instruction_at_range. Use a typed
+instruction observation there. The transforms TSV has no direct target
+mentions within this query's scope despite DCE's inferred use internally.
+See also `git grep -nE 'Value(Id)?|as_erased|to_erased' d16a033b -- llvmkit/examples/posix_race_scan/src`.
+The race example stores an instruction as ValueId, resolves a mutex
+argument to a global and passes a pointer through erasure to compute a
+base and offset. These need an instruction identity, a direct global
+projection and a pointer-specific query respectively. The public
+re-export in llvmkit/src/lib.rs propagates those surfaces.
+
+Explicit conversions include From of Argument, Constant, typed constant
+families, SymbolDeltaValue, InlineAsm and even a consumed attached
+Instruction to Value. Audit their generated Into implementations too.
+A direct conversion and an associated type can defeat a purely lexical
+test for `as_erased`.
 
 External pressure is real. At bin_lift 63be22cb on feature-2/redesign-api,
 `git grep -n 'type Value\|Self::Value' 63be22cb -- crates/lift-{core/src/ir,llvmkit/src/builder}.rs`

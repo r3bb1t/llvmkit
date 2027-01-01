@@ -6,17 +6,18 @@ or [drafts](../doctrine-drafts.md). Keep the
 [independent roots](../emission/refine/roots/recommendation.md),
 [emitter](../emission/refine/recommendation.md) and D17 objective.
 
+[Grouped signature inventory](surface.md) · [Layouts and optimized code](measurements.md)
+
 ## Investigation log
 
 * [Production inventory and access probes](inventory.md) trace public paths and internal dependencies using symbol queries, rustdoc
-  and ordinary downstream Rust. Include hidden methods and associated types.
+  and ordinary downstream Rust. Includes hidden methods and associated types.
 * [Graph caller and compiler evidence](graph.md) replace the [classified DCE example](../../../classified-instruction-operands.md)
   and the [block argument example](../../../../type-safety-vs-llvm.md).
-  Check order, multiplicity, direct global references, reverse users and PHI roles.
-* [Runtime arguments and the internal counterexample](internal.md) try to break a narrow internal issuer at its own privacy level. Compare
-  representation and optimized code. Preserve structural registration.
+  Checks cover order, multiplicity, direct global references, reverse users and PHI roles.
+* [Runtime arguments and the internal counterexample](internal.md) try to break a narrow internal issuer at its own privacy level. The stronger trial stores checked endpoints together.
 * [Compiled source frontend and editor findings](state.md) exercise owned heterogeneous state across visits, including exact dynamic
-  evidence and a source-language consumer. Identify necessary heterogeneity.
+  evidence and a source-language consumer.
 * [D7 reproducer and separate Type assessment](owner-and-type.md). Propose migration and amendments for discussion.
 
 ## Evidence policy

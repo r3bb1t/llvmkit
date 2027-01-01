@@ -118,3 +118,16 @@ callers, expected rejections and independent structural checks. Use
 production crate at d16a033b verified the graph and the external assembler
 and opt accepted it. The controls change one expression in that working
 caller and require the diagnostic family and relevant bound or name.
+
+### Generic algorithm beyond DCE
+
+The same caller also computes a backward data-dependency slice from
+the select after releasing the original writer. A HashSet of instruction
+IDs bounds revisits, including on cycles. A HashMap from resolved
+identity to frequency counts every operand occurrence. The test checks
+the reached set against the actual add, PHI, comparisons and select,
+and the repeated left comparison contributes twice. The traversal never
+switches on an opcode. It visits one reached definition per distinct
+instruction and one data occurrence per outgoing dependency, assuming
+ordinary hash-table costs. This is a data slice only, with no claim about
+control dependence, memory dependence or full program liveness.

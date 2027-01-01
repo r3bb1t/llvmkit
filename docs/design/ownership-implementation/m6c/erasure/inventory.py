@@ -10,7 +10,14 @@ local = {i["id"]: i for i in doc["index"].values() if i["crate_id"] == 0}
 targets = {i["id"]: i["name"] for i in local.values()
            if i["name"] in ("Value", "ValueId", "IsValue", "IntoErasedValue", "Type")
            and i["inner"].keys() & {"struct", "trait"}}
-assert len(targets) == 5, targets
+if not targets:
+    dep = next(int(k) for k,v in doc["external_crates"].items() if v["name"] == "llvmkit_ir")
+    targets = {int(key): data["path"][-1] for key,data in doc["paths"].items()
+               if data["crate_id"] == dep and data["kind"] in ("struct","trait") and
+               data["path"][-1] in {"Value","ValueId","IsValue","IntoErasedValue","Type"}}
+else:
+    assert len(targets) == 5, targets
+print("resolved targets", sorted(targets.values()), file=sys.stderr)
 
 
 def paths(data):

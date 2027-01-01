@@ -2,10 +2,10 @@
 #![forbid(unsafe_code)]
 use llvmkit_ir::{
     Capability, InstructionView, IntPredicate, IrBuilder, IrResult, Linkage, Module, ModuleBrand,
-    OperandRole, Ptr,
+    ModuleView, OperandRole, Ptr,
 };
 use precision::{Identity, InstructionId, edges, global_address, global_direct, instruction_id};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 fn last_occurrences<K: Copy + Eq + Hash, I: DoubleEndedIterator<Item = K>>(ids: I) -> Vec<K> {
@@ -33,9 +33,36 @@ fn candidates<B: ModuleBrand, C: Capability>(
     ))
 }
 
+// A read-only backward slice crosses opcode and type boundaries. It keeps
+// instruction identity and occurrence multiplicity in separate collections.
+struct Slice<B: ModuleBrand> {
+    definitions: HashSet<InstructionId<B>>,
+    frequency: HashMap<Identity<B>, usize>,
+}
+fn slice<B: ModuleBrand>(owner: ModuleView<'_, B>, root: InstructionId<B>) -> IrResult<Slice<B>> {
+    let mut definitions = HashSet::from([root]);
+    let mut frequency = HashMap::new();
+    let mut pending = vec![root];
+    while let Some(id) = pending.pop() {
+        let node = id.observe(owner)?;
+        for use_site in edges(node.classify())? {
+            *frequency.entry(use_site.resolved_key()).or_default() += 1;
+            if let Some(next) = use_site.definition()
+                && definitions.insert(next)
+            {
+                pending.push(next);
+            }
+        }
+    }
+    Ok(Slice {
+        definitions,
+        frequency,
+    })
+}
+
 fn main() -> IrResult<()> {
     let mut module = Module::dynamic("roles")?;
-    let queue = {
+    let (queue, root, repeated, expected) = {
         let mut key = module.layout_token();
         let m = key.module();
         let global = key
@@ -126,9 +153,18 @@ fn main() -> IrResult<()> {
         assert_eq!(dependencies(refs)?, [reference.resolved_key()]);
         assert!(candidates(refs)?.is_empty());
 
-        queue
+        let repeated = edges(select.classify())?.next().unwrap().resolved_key();
+        (
+            queue,
+            instruction_id(select),
+            repeated,
+            [select, l, r, add, phi, start].map(instruction_id),
+        )
     };
     let verified = module.verify()?;
+    let reached = slice(verified.as_view(), root)?;
+    assert_eq!(reached.definitions, HashSet::from(expected));
+    assert_eq!(reached.frequency.get(&repeated), Some(&2));
     let foreign = Module::dynamic("different")?.verify()?;
     for id in queue {
         assert!(matches!(
