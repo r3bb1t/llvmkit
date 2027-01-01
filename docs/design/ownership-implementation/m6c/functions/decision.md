@@ -170,12 +170,10 @@ publication contract.
    reclamation. Preserve the distinction between an external declaration
    and a required definition. A read-only completeness query may neither
    seal a neighbor nor call a completing operation as a test.
-3. Establish whether the cheaper private positioning path composes with
-   maintained SSA evidence. Keep independent owner checks and interrupt
-   barriers for every access that needs them. Changing the predecessor set
-   of a point's own function or simplifying its operands requires a new
-   proof. Do not extend the two-position count to these operations without
-   measuring them in the same experiment.
+3. [Combined after f7ede016](../positions/decision.md) for two retained
+   ends, a distinct late source, upstream simplification and interruption.
+   The earlier plain-window count stays specific to its workload. The
+   general issuer and full coverage of alternative writers remain open.
 4. Only then consider a public simultaneous-loan convenience. Keep a
    simple ordinary writer and closure-based construction on the same
    operations. Revisit parallel mutation only with a real workload and

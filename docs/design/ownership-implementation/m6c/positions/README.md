@@ -1,5 +1,7 @@
 # Retained append positions across automatic SSA changes
 
+[Recommendation and transition table](decision.md) · [D11 record](UPSTREAM.md)
+
 Research after `f7ede016`. [Multi-function ownership](../functions/decision.md)
 is approved. Keep exclusive module publication internal. Parallel graph
 mutation, M7 and production work are deferred. The exact API stays open.

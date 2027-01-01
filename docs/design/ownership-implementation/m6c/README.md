@@ -1,6 +1,7 @@
 # M6C construction and ownership discussion
 
 After f7ede016 · [Retained positions and automatic SSA](positions/README.md)
+· [Which facts survive each operation](positions/decision.md)
 · [Observation purity](doctrine-drafts.md#observation-purity).
 
 After 8d8d7715 · [Multiple active functions](functions/README.md)

@@ -393,7 +393,12 @@ split publisher out of the default consumer workflow.
 The [combined two-function case](functions/README.md#two-live-functions-and-one-interrupted-publication)
 exercised sibling calls, a late predecessor, graph-owned closure, retained
 definitions and three interruption sites with the checked SSA adapter.
-The reduced position checks and these SSA results are separate experiments.
+The [retained-position experiment](positions/decision.md) subsequently
+combined the two. It kept the same three necessary position admissions
+for two open ends and a new source even when an automatic replacement
+itself retired. Only the affected operand needs its new representative.
+The [publisher stays internal](positions/README.md#two-positions-and-one-publisher).
+The result is confined to the stated grammar.
 An unfinished third body must not mask a module-wide interruption. Check
 coherence before interpreting pending work.
 
@@ -407,7 +412,7 @@ See the [draft rule](doctrine-drafts.md#observation-purity) and
 
 | Event | Retain | Re-establish or invalidate |
 |---|---|---|
-| Reborrow the same append point | All local operands already usable there | The short writer loan only |
+| Reborrow the same open append point | Already admitted local operands under the permitted operations | The short writer loan, current publication health and any changed SSA representative |
 | End a visit and move the owner | Exact typed identities, origin and immutable relationships saved intact | Current writer, owner and liveness for independent inputs, availability at this use |
 | Reopen a matched pair | Equality of these same immutable endpoints | New local evidence. Replacing either endpoint needs a new relation. |
 | Extend an open predecessor list | Explicitly permanent PHI identity, admitted result type and previously registered edges | Inferences that depend on the predecessor set, including downstream inferences |

@@ -51,6 +51,14 @@ exclusively retained local point. Keep the point fixed and exclude every
 operation that could invalidate it. Shared uses and publication health
 can change on that same turn. Assess each premise separately.
 
+**Proposed retention rule.** Retain an end position under its permitted
+operations. Replacing a definition can change a registered occurrence
+or the representative of a saved read without changing that position.
+Track dependencies through replacement chains. Preserve previously
+proved availability exactly where it is maintained. Distinguish an
+agreement between two edge records from completeness of either one.
+See the [transition table](positions/decision.md#evidence-by-transition).
+
 Preserve dimensions independently and bind a relationship to the exact
 objects it describes. An unknown lane count cannot erase a known i32
 element. A dynamic source cannot erase a known cast destination. Store
@@ -142,6 +150,14 @@ well as printed IR and execution. Private cache changes are admissible
 only with evidence that they cannot affect these guarantees, including
 failure behaviour and exhaustion. An observer must respect interruption
 barriers. A shared Rust receiver alone establishes none of this.
+
+### Replacement and issuance
+
+**Proposed after the [interruption control](positions/README.md#a-cache-hit-cannot-outrank-interruption).**
+No cached evidence can override a publication barrier. Bind a stored
+answer to the particular source and the actual representative it used.
+The representative may itself be provisional. Apply its corresponding
+obligations before reuse. No counter scheme or cache layout is required.
 
 Only the authorized simplifier can publish a replacement for a tracked
 SSA operand. Bind it to the original owner, incarnation, exact type and
