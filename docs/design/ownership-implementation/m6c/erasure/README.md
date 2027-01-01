@@ -8,7 +8,7 @@ or [drafts](../doctrine-drafts.md). Keep the
 
 ## Investigation log
 
-* Trace public paths and internal dependencies using symbol queries, rustdoc
+* [Production inventory and access probes](inventory.md) trace public paths and internal dependencies using symbol queries, rustdoc
   and ordinary downstream Rust. Include hidden methods and associated types.
 * Replace the [classified DCE example](../../../classified-instruction-operands.md)
   and the [block argument example](../../../../type-safety-vs-llvm.md).
