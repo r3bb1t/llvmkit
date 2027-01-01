@@ -1,5 +1,8 @@
 # M6C construction and ownership discussion
 
+After f7ede016 · [Retained positions and automatic SSA](positions/README.md)
+· [Observation purity](doctrine-drafts.md#observation-purity).
+
 After 8d8d7715 · [Multiple active functions](functions/README.md)
 · [Recommendation for review](functions/decision.md)
 · [Combined SSA and interruption controls](functions/README.md#two-live-functions-and-one-interrupted-publication)

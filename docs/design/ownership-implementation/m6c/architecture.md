@@ -21,7 +21,7 @@ authoritative sealing. Public spellings and implementation remain open.
 establishes the direction for optional exclusively attached SSA storage,
 independent application snapshots, availability at the particular source
 and private reuse of evidence. Structural authority stays with the graph.
-See [multiple active functions](functions/decision.md) for the proposed extension
+See [multiple active functions](functions/decision.md) for the approved direction
 and [open production findings](production-findings.md) for regression obligations.
 
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
@@ -379,7 +379,7 @@ retain one active publication authority. Several pending bodies, disjoint
 handles or outstanding application tasks do not split the shared use lists,
 interner, names or revision counters.
 
-**Multiple functions, proposed refinement.** Let the application choose any
+**Approved after f7ede016.** Let the application choose any
 next legal visit. Do not couple the lifetime of an unfinished body to a
 module borrow. Calls depend on the admitted declaration. A retained local
 point may span compatible turns of a sibling while only one emitter can
@@ -396,6 +396,12 @@ definitions and three interruption sites with the checked SSA adapter.
 The reduced position checks and these SSA results are separate experiments.
 An unfinished third body must not mask a module-wide interruption. Check
 coherence before interpreting pending work.
+
+**Observation purity is required.** A read cannot commit pending work,
+alter legal continuations or consume construction authority, even when it
+fails. Test private state and next legal operations alongside the output.
+See the [draft rule](doctrine-drafts.md#observation-purity) and
+[retained positions study](positions/README.md).
 
 ### Lifetime of evidence
 

@@ -45,7 +45,7 @@ their premises survive. Re-resolve the operand if the owner can still
 simplify it. A temporary inability to prove a use need not persist
 after closure or simplification. See the [finite check](growth/lineage/paths/README.md#independent-finite-check).
 
-**Multiple functions, proposed.** Switching the current publisher to a
+**Multiple functions, approved direction.** Switching the current publisher to a
 sibling does not by itself invalidate an admitted declaration or an
 exclusively retained local point. Keep the point fixed and exclude every
 operation that could invalidate it. Shared uses and publication health
@@ -116,7 +116,7 @@ copy. Any other writer must share the same admission and maintenance
 rules or be excluded. There is no requirement to allocate automatic
 SSA tables for manual construction. See the [layout study](growth/lineage/paths/README.md#placement).
 
-**Multiple functions, proposed.** Separate disjoint body-local authority
+**Multiple functions, approved direction.** Separate disjoint body-local authority
 from exclusive publication of shared graph changes. A callee use, global
 reference or constant can touch common state even across distinct bodies.
 Register all such effects through the same structural mechanism. An
@@ -125,6 +125,23 @@ them. Keep interruption restrictions effective across all active points.
 Check coherence before interpreting ordinary incompleteness, including
 when the first pending body belongs to a different function.
 See the [three interruption controls](functions/README.md#two-live-functions-and-one-interrupted-publication).
+
+### Observation purity
+
+**Required after f7ede016.** An observation, including one that refuses
+its input, must preserve the graph, construction authority, established
+evidence, pending work and the set of legal next construction steps. It
+must never implicitly fill, seal, simplify, repair, assign, allocate a
+construction identity or discharge an obligation. A read of an SSA
+variable that may create a PHI is a construction operation. Distinguish it
+from looking at an existing binding. Explicit verification and a request
+to strengthen typestate have their own contracts.
+
+Test this law against hidden state and the next legal transitions, as
+well as printed IR and execution. Private cache changes are admissible
+only with evidence that they cannot affect these guarantees, including
+failure behaviour and exhaustion. An observer must respect interruption
+barriers. A shared Rust receiver alone establishes none of this.
 
 Only the authorized simplifier can publish a replacement for a tracked
 SSA operand. Bind it to the original owner, incarnation, exact type and
@@ -266,7 +283,7 @@ differ. A persistent identity alone grants no mutation authority. Exclusive
 access alone establishes no particular object identity. Releasing temporary
 access preserves every semantic fact whose premises remain valid.
 
-**Multiple functions, proposed.** A callable declaration, a persistent
+**Multiple functions, approved direction.** A callable declaration, a persistent
 body key, an exclusive point and permission to publish are separate
 roles. Calling does not require the definition writer. Ending a visit
 does not end an unfinished body. Permit scheduling independently of
