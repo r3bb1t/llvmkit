@@ -37,6 +37,14 @@ paths. Neither event erases the established integer width. An identity
 fold inherits any provisional status of the operand it returns.
 See the [sealed join counterexample](growth/lineage/README.md#sealed-here-simplified-later).
 
+**Cross-block proposal.** Bind availability to the actual use. A PHI
+incoming operand needs availability on its own source edge. A direct
+use in the destination needs its own proof under every permitted
+extension. Preserve established relationships across visits when
+their premises survive. Re-resolve the operand if the owner can still
+simplify it. A temporary inability to prove a use need not persist
+after closure or simplification. See the [finite check](growth/lineage/paths/README.md#independent-finite-check).
+
 Preserve dimensions independently and bind a relationship to the exact
 objects it describes. An unknown lane count cannot erase a known i32
 element. A dynamic source cannot erase a known cast destination. Store
@@ -84,8 +92,8 @@ immediate emission and folds independent of provisional facts. A custom
 author owes refinement under permitted extensions too. Neither a fresh
 observation nor local predecessor sealing proves an arbitrary conclusion.
 
-**Proposed SSA clarification.** The graph owner alone controls predecessor
-closure, outstanding inputs, variable bindings and simplification links.
+**Approved sealing direction.** The graph owner controls predecessor
+closure across construction interfaces.
 All writers that can extend the graph must obtain that authority or
 be excluded. Admit the entire proposed edge batch against the current
 destinations before writing, including repeated targets and later switch
@@ -93,6 +101,14 @@ cases. No cloned or restored work item can reopen a closed destination.
 Distinguish closing incoming edges from successfully completing pending
 inputs. Preserve coherent partial progress or bar further use until
 recovery. Dropping or forgetting a visitor establishes no completion.
+
+**Proposed placement.** The active owner exclusively controls pending
+inputs, canonical bindings and simplification links. Their storage can
+be an optional private construction component attached to the function.
+Prevent a second mutable attachment and prevent replacement by a saved
+copy. Any other writer must share the same admission and maintenance
+rules or be excluded. There is no requirement to allocate automatic
+SSA tables for manual construction. See the [layout study](growth/lineage/paths/README.md#placement).
 
 Only the authorized simplifier can publish a replacement for a tracked
 SSA operand. Bind it to the original owner, incarnation, exact type and
@@ -262,7 +278,7 @@ preserves identity through predecessor sealing and function completion.
 An editor may retire a definition. Following replacements requires a
 separate, explicit contract. See the [current PHI behavior](README.md#incoming-values-and-the-lifetime-of-a-phi).
 
-**Proposed SSA clarification.** An exact LLVM ID resolves to the original
+**Approved SSA identity direction.** An exact LLVM ID resolves to the original
 object or fails. An SSA variable identifies a declaration whose binding
 is read at a program point. Where persistence of a particular earlier
 operand is useful, a distinct typed SSA definition key may identify
@@ -273,10 +289,19 @@ Availability at a new use is a separate premise. Keep temporary operands
 usable directly in arithmetic. Require no capture for ordinary emission.
 Copying application data neither duplicates a writer nor restores an
 earlier set of graph facts. Moving the owner preserves its identity.
-Make the lifetime of simplification history explicit. Exact LLVM IDs
+Keep provisional automatic PHIs private. Limit simplification history
+to construction and make that boundary explicit. Exact LLVM IDs
 must remain independently usable after the owner releases that history.
 See the [consumer experiment](growth/lineage/README.md#retaining-an-earlier-read)
 and [settled lookup](growth/lineage/README.md#releasing-ssa-history).
+
+**Application boundary proposal.** A caller may independently copy
+its facts, deferred tasks, variable IDs and retained operands. Applying
+a path assignment is an explicit write at an admitted point. Joining
+paths associates each incoming operand with its actual source. Neither
+copying a task nor moving the owner can change an existing binding.
+The application decides when its plan is obsolete. The graph enforces
+the legality of every resulting IR operation. See the [forked caller](growth/lineage/paths/README.md#forks-belong-to-the-application).
 
 ### Downstream design test
 

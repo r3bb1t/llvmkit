@@ -15,9 +15,12 @@ remain separate.
 **Approved after f3dce339.** The [SSA identity study](growth/lineage/README.md)
 refines D12, D13 and D16. Keep three identity roles, private provisional
 PHIs, optional explicit SSA retention, construction-limited history and
-authoritative sealing. Placement of the writable bindings and cross-block
-admission remain [under study](growth/lineage/paths/README.md). Public
-spellings and implementation remain open.
+authoritative sealing. Public spellings and implementation remain open.
+
+**Follow-up for review.** The [path study](growth/lineage/paths/README.md#decision-for-review)
+recommends optional exclusive SSA storage, independent application
+snapshots and availability tied to each use. The scope of the graph's
+authority is independent of where the active bindings are stored.
 
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
 · [Consumer API](#future-consumer-experience)
@@ -250,6 +253,13 @@ records with the owner. Never restore them from copied application state.
 Use one coherent transition for registered replacement, exact retirement
 and authorized SSA forwarding. The [D13 draft](doctrine-drafts.md#d13-enforce-invariants-inside-the-implementation)
 specifies the failure boundary.
+
+**Proposed placement.** The graph retains closure even outside automatic
+SSA. A private construction component may hold the authoritative bindings
+while uniquely attached to the function. Exclude unsynchronized writers.
+Explicit typed merges require evidence at the actual source edge.
+The [unmodified backend control](growth/lineage/paths/original.py)
+shows why the parameter type alone leaves a verification gap.
 
 Require the same structural evidence for every replacement. Attach semantic
 responsibility to the code that chooses it. **LLVMKit-recognized rewrites**
@@ -710,6 +720,14 @@ The [settlement experiment](growth/lineage/README.md#releasing-ssa-history)
 resolves selected captures to surviving exact IDs after construction,
 releases the SSA history and moves the module. This supports a bounded
 history lifetime without making ordinary LLVM lookup depend on SSA.
+
+Applications can clone facts and typed captures, schedule separate
+blocks in either order and send the complete owning session to another
+worker where its contents support Send. Each assignment applies to the
+current path. Resolution admits the current representative at the new
+use or refuses it. An earlier proof remains useful where a closed
+region preserves availability. The [queue and incoming edge example](growth/lineage/paths/README.md#forks-belong-to-the-application)
+compares automatic SSA with an explicit typed merge.
 
 ### Static and dynamic mathematics
 

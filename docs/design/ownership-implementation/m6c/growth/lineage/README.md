@@ -2,8 +2,8 @@
 
 **Approved after f3dce339.** The three identity roles, private automatic
 PHIs, explicit SSA retention, construction-limited simplification history
-and authoritative sealing are accepted. [Application paths](paths/README.md)
-continues with cross-block use and placement of the exclusive bindings.
+and authoritative sealing are accepted. The [application path study](paths/README.md)
+compares cross-block admission and [placement of the exclusive bindings](paths/README.md#decision-for-review).
 
 Research starting at `d606d50c` on feature-71/m6-in-progress. The
 [previous caller](../README.md) already distinguishes the uses repaired

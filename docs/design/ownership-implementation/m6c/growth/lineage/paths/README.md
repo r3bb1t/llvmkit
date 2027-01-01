@@ -313,6 +313,9 @@ destination still has the relation, but its operand must now be the
 argument. The first branch computes (n + 1) + n. Another block cannot
 use that branch's n + 1 and can use the independently resolved original
 n. This checks both dimensions of the cache key.
+Both policies gave 3, 2 and 3 for argc 1 through 3, raw and after O2.
+The memo trace shows a hit following one forwarding link after the
+seal. At the sibling the earlier branch-local result was refused.
 
 The experiment still includes diagnostic owner and liveness checks,
 an original ID for assertions and the existing typed conversion in the
@@ -388,7 +391,7 @@ M7 remain outside this investigation.
 
 ## Reproduction
 
-Run in this directory on the revision adding memo.py. Use Rust and
+Run in this directory at 0c25f357 or its documentation follow-up. Use Rust and
 rust-analyzer 1.96.0 and set LLVM_AS, LLVM_OPT, LLVM_USELISTORDER and
 LLVM_LLI to LLVM 22.1.4 tools. Use a writable executable temporary
 directory with room for a clean build. Keep Python assertions enabled.
