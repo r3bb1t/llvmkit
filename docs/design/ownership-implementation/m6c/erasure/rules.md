@@ -89,9 +89,7 @@ to test drift between instructions.rs, ir_builder.rs and verifier.rs.
 The release has 15 Fold and two distinct pointer creation hooks.
 The inverse-cast experiment exercises non-operand reuse against LLVMKit.
 
-## Remaining trials
+## Operation inventory and independent checks
 
-1. Compare hand-written, declarative and generated rules across production
-   responsibilities. Corrupt shared semantics and compare validators.
-2. Measure Rust compilation, navigation, downstream errors and update
-   behaviour before recommending a boundary.
+[Closed catalog, client and twelve injected faults](catalog/README.md).
+Next compare source layouts, editor behaviour, costs and irregular operands.
