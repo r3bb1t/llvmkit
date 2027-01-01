@@ -30,6 +30,7 @@ struct Parameter<T>(T);
 struct Actual<T>(T);
 /// Evidence about this fixed pair. Projecting one side does not transfer the relation.
 pub struct Binding<T> {
+    ordinal: usize,
     formal: Parameter<T>,
     incoming: Actual<T>,
 }
@@ -41,9 +42,9 @@ impl<T: Copy> Binding<T> {
         self.incoming.0
     }
 }
-enum Row<'m, B: ModuleBrand> {
-    Integer(Binding<Number<'m, B>>),
-    Address(Binding<Address<'m, B>>),
+enum Row<I, A> {
+    Integer(I),
+    Address(A),
 }
 /// Read-only traversal. There is no API accepting this trait as authority.
 pub trait Inputs<'m, B: ModuleBrand> {
@@ -55,12 +56,48 @@ pub trait Visitor<'m, B: ModuleBrand> {
     fn integer(&mut self, ordinal: usize, pair: &Binding<Number<'m, B>>);
     fn address(&mut self, ordinal: usize, pair: &Binding<Address<'m, B>>);
 }
-// The return type hides Vec mutation even from another function in this module.
-fn checked<'m, B: ModuleBrand, S: Arguments<'m, B>>(
+
+fn integer<'m, B: ModuleBrand>(
+    owner: ModuleView<'m, B>,
+    i: usize,
+    formal: Parameter<Number<'m, B>>,
+    incoming: Actual<Number<'m, B>>,
+) -> Result<impl Fn() -> Binding<Number<'m, B>>, Refusal> {
+    if formal.0.module().id() != owner.id() || incoming.0.module().id() != owner.id() {
+        return Err(Refusal::Owner(i));
+    }
+    if formal.0.ty().bit_width() != incoming.0.ty().bit_width() {
+        return Err(Refusal::Shape(i));
+    }
+    Ok(move || Binding {
+        ordinal: i,
+        formal: Parameter(formal.0),
+        incoming: Actual(incoming.0),
+    })
+}
+fn address<'m, B: ModuleBrand>(
+    owner: ModuleView<'m, B>,
+    i: usize,
+    formal: Parameter<Address<'m, B>>,
+    incoming: Actual<Address<'m, B>>,
+) -> Result<impl Fn() -> Binding<Address<'m, B>>, Refusal> {
+    if formal.0.module().id() != owner.id() || incoming.0.module().id() != owner.id() {
+        return Err(Refusal::Owner(i));
+    }
+    if formal.0.ty().address_space() != incoming.0.ty().address_space() {
+        return Err(Refusal::Shape(i));
+    }
+    Ok(move || Binding {
+        ordinal: i,
+        formal: Parameter(formal.0),
+        incoming: Actual(incoming.0),
+    })
+}
+pub fn bind<'m, B: ModuleBrand, S: Arguments<'m, B>>(
     owner: ModuleView<'m, B>,
     formals: &[Formal<'m, B>],
     source: &S,
-) -> Result<impl AsRef<[Row<'m, B>]> + use<'m, B, S>, Refusal> {
+) -> Result<impl Inputs<'m, B> + use<'m, B, S>, Refusal> {
     if source.arity() != formals.len() {
         return Err(Refusal::Arity);
     }
@@ -69,52 +106,33 @@ fn checked<'m, B: ModuleBrand, S: Arguments<'m, B>>(
         let row = match *formal {
             Formal::Integer(x) => {
                 let y = source.integer(i).ok_or(Refusal::Category(i))?;
-                if x.module().id() != owner.id() || y.module().id() != owner.id() {
-                    return Err(Refusal::Owner(i));
-                }
-                if x.ty().bit_width() != y.ty().bit_width() {
-                    return Err(Refusal::Shape(i));
-                }
-                Row::Integer(Binding {
-                    formal: Parameter(x),
-                    incoming: Actual(y),
-                })
+                Row::Integer(integer(owner, i, Parameter(x), Actual(y))?)
             }
             Formal::Address(x) => {
                 let y = source.address(i).ok_or(Refusal::Category(i))?;
-                if x.module().id() != owner.id() || y.module().id() != owner.id() {
-                    return Err(Refusal::Owner(i));
-                }
-                if x.ty().address_space() != y.ty().address_space() {
-                    return Err(Refusal::Shape(i));
-                }
-                Row::Address(Binding {
-                    formal: Parameter(x),
-                    incoming: Actual(y),
-                })
+                Row::Address(address(owner, i, Parameter(x), Actual(y))?)
             }
         };
         rows.push(row);
     }
-    Ok(rows)
-}
-
-pub fn bind<'m, B: ModuleBrand, S: Arguments<'m, B>>(
-    owner: ModuleView<'m, B>,
-    formals: &[Formal<'m, B>],
-    source: &S,
-) -> Result<impl Inputs<'m, B> + use<'m, B, S>, Refusal> {
-    let admitted = checked(owner, formals, source)?;
-    struct List<R>(R);
-    impl<'m, B: ModuleBrand, R: AsRef<[Row<'m, B>]>> Inputs<'m, B> for List<R> {
+    struct List<I, A>(Vec<Row<I, A>>);
+    impl<'m, B: ModuleBrand, I: Fn() -> Binding<Number<'m, B>>, A: Fn() -> Binding<Address<'m, B>>>
+        Inputs<'m, B> for List<I, A>
+    {
         fn visit<V: Visitor<'m, B>>(&self, v: &mut V) {
-            for (i, row) in self.0.as_ref().iter().enumerate() {
+            for row in &self.0 {
                 match row {
-                    Row::Integer(pair) => v.integer(i, pair),
-                    Row::Address(pair) => v.address(i, pair),
+                    Row::Integer(pair) => {
+                        let pair = pair();
+                        v.integer(pair.ordinal, &pair)
+                    }
+                    Row::Address(pair) => {
+                        let pair = pair();
+                        v.address(pair.ordinal, &pair)
+                    }
                 }
             }
         }
     }
-    Ok(List(admitted))
+    Ok(List(rows))
 }

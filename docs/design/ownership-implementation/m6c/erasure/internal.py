@@ -4,7 +4,8 @@ import subprocess as sp
 
 
 def inspect(directory, rust, flags):
-    text = Path("src/arguments.rs").read_text()
+    current = Path("src/arguments.rs").read_text()
+    text = sp.check_output(["git", "show", "affd2524:./src/arguments.rs"], text=True)
     path = directory / "arguments.rs"
     caller = directory / "inside.rs"
     client = Path("examples/arguments.rs").read_text()
@@ -54,3 +55,43 @@ pub fn audit<'m,B:ModuleBrand>(owner:ModuleView<'m,B>,x:Number<'m,B>,y:Number<'m
     sp.run(command, check=True)
     sp.run([directory / "inside"], check=True)
     print("counterexample inside checker compiled and observed i32 paired with i64")
+
+    caller.write_text(client)
+    path.write_text(current)
+    sp.run(command, check=True)
+    sp.run([directory / "inside"], check=True)
+    splice = """
+    if let [Row::Integer(first), Row::Integer(second)] = rows.as_mut_slice() {
+        std::mem::swap(&mut first.incoming, &mut second.incoming);
+    }
+    Ok(List(rows))"""
+    recreate = """
+    if let [Row::Integer(first), Row::Integer(second)] = rows.as_mut_slice() {
+        let x = first();
+        let y = second();
+        *first = move || Binding {
+            ordinal: x.ordinal,
+            formal: Parameter(x.formal.0),
+            incoming: Actual(y.incoming.0),
+        };
+    }
+    Ok(List(rows))"""
+    for label, old, new, code, message in [
+        ("opaque splice", "Ok(List(rows))", splice, "E0609", "incoming"),
+        ("recreate closure", "Ok(List(rows))", recreate, "E0308", "closure"),
+        ("input role", "integer(owner, i, Parameter(x)", "integer(owner, i, Actual(x)", "E0308", "Parameter"),
+        ("family", "integer(owner, i, Parameter(x)", "address(owner, i, Parameter(x)", "E0308", "PointerValue")
+    ]:
+        assert current.count(old) == 1
+        path.write_text(current.replace(old, new))
+        result = sp.run([*command, "--emit=metadata"], text=True, capture_output=True)
+        assert result.returncode and code in result.stderr and message in result.stderr, result.stderr
+        print("new issuer rejection", label, code)
+
+    # An entire accepted row remains movable. Its original ordinal travels with it.
+    reverse = "rows.reverse(); Ok(List(rows))"
+    path.write_text(current.replace("Ok(List(rows))", reverse))
+    sp.run(command, check=True)
+    bad = sp.run([directory / "inside"], text=True, capture_output=True)
+    assert bad.returncode and "view.0.into_iter().eq" in bad.stderr, bad.stderr
+    print("remaining counterexample: whole rows reorder, client order audit caught it")

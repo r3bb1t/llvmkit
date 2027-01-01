@@ -51,6 +51,8 @@ def controls(tmp):
     flags = ["-Ldependency=" + str(p) for p in {Path(lib).parent for lib in libs.values()}]
     for name in ("precision", "llvmkit_ir", "roots", "refine"):
         flags.extend(["--extern", name + "=" + libs[name]])
+    import measure
+    measure.measure(Path(tmp), rust, flags)
     import internal
     internal.inspect(Path(tmp), rust, flags)
     for spec in sorted(Path("controls").glob("*.json")):

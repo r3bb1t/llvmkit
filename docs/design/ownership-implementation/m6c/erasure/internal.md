@@ -58,3 +58,39 @@ on actual production function parameters. No corrupt IR was published.
 This is a counterexample to accepting a private pair of dynamic operands
 as sufficient D13 enforcement. It also explains why the public ban alone
 cannot be a safety proof. Retain this failure as a control.
+
+## Stronger variant
+
+The first source remains at [affd2524](https://github.com/r3bb1t/llvmkit/blob/affd2524/docs/design/ownership-implementation/m6c/erasure/src/arguments.rs).
+The driver retrieves that file locally with `git show`, so keep that
+ancestor when cloning. It runs the original failure before trying the
+current source. It needs no external service.
+
+Each family now admits a Parameter and an Actual once and returns an
+opaque, statically dispatched closure carrying the **ordinal and both
+endpoints**. The only stored object for that field is this closure.
+The generic row holds it inline. Reading it projects a short-lived
+Binding for inspection. No consumer can promote an arbitrary Binding
+back into the stored type. The public read-only Inputs trait is open
+because no publisher accepts it as evidence. Never accept an arbitrary
+implementation or an arbitrary Fn returning the right tuple as proof.
+
+The same internal splice now fails with E0609. Trying to manufacture a
+replacement closure with the same call signature gives E0308. The
+distinct closure expression has a different type. Moving the whole row
+still works, preserving the checked facts. The deliberately reordered
+list **also compiles** and the order assertion catches it. That test
+fails if the bad list goes unnoticed. Rust has no intrinsic knowledge
+of LLVM registration order. Keep the issuer small, use a single ordered
+walk, and lock its semantics independently. The comparisons and capture
+inside the primitive remain trusted. Always comparing a width to itself
+would compile. The model proves no general immunity to implementation bugs.
+
+This is evidence for an internal technique where split storage creates a
+real risk. A typed immutable field with a precise Rust type is simpler
+when available. Do not expose the closure or its generics to the ordinary
+builder. Do not replace the graph by a second collection of closures.
+The trial's list is source-side argument staging. The production walk
+remains InstructionKindData::visit_operand_cells. See the
+[representation probe](measure.py), [projections](codegen.rs) and
+[layouts](layout.rs).
