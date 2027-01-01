@@ -8,6 +8,7 @@ the D13 approval recorded at `eeb43625`. Production changes and M7 remain paused
 
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
 · [Consumer API](#future-consumer-experience)
+· [Decision audit](#decision-audit) · [Composition review](#composition-review)
 
 **The design in one example.** A caller asks for an integer sum. The builder
 returns the exact integer result. A constant, an earlier definition or a new
@@ -336,8 +337,8 @@ by a reused numeric slot cannot repair that distinction.
    to different upstream folding hooks.
 3. **Choose the result.** Use the actual recognized rewrite, an expressly
    chosen custom substitution, or decline. Reuse an eligible definition
-   directly. Materialize a new constant through its typed interner when
-   necessary. The two pointer creation hooks may require a constrained
+   directly. Plan any new constant through its typed interner without
+   publishing its uses yet. The two pointer creation hooks may require a constrained
    fresh cast recipe. The writer owns insertion. The [hook inventory](erasure/fold-coverage.md)
    separates these cases from the ordinary fold hooks.
 4. **Prepare the actual change.** Settle remaining name, schema, literal,
@@ -785,3 +786,162 @@ unqualified result substitution to suppress required effects. This spelling
 combines [separate compiled policy controls](erasure/trust/client.rs)
 and [real downstream evidence](erasure/trust.md). The combined trait and
 its failure handling still need a production proof.
+
+## Decision audit
+
+Use the [published rules](../../../../README.md#type-safety-doctrine) for
+current obligations and the [implementation checklist](../../ownership-implementation.md)
+for delivery status. The [approved M6 design](../../semantic-instructions.md)
+supplies the underlying semantic instruction model. This proposal resolves
+the following conflicts in the research record. Older experiments retain
+their original source, counterexamples and scope.
+
+| Earlier reading or competing proposal | Disposition in this specification |
+|---|---|
+| [Current handles](../../../../AGENTS.md) include universal IDs, unchecked convenience paths and earlier constructor descriptions. | Treat these as migration context. Follow published D3, D4, D6 and D7 even when production still differs. Retain owned, closure-free entry for wrappers and typed, lifetime-free storage. See the [migration matrix](erasure/migration.md). |
+| [Erasure after classification](../../classified-instruction-operands.md) or one broad value hidden behind a public trait | Withdrawn by D3. Use a typed role, an occurrence or an equality-only key. A general `Type` is descriptive. It confers no operation permission. |
+| [The same marker](decisions.md#exact-operand-relationships) suffices for a binary operation. | Only an exact marker or a binding to the same runtime shape suffices. Apply the [family result rules](erasure/results.md) to the [instruction inventory](emission/reference.md), including masked and partial shapes. |
+| [One thread claim](emission/refine/recommendation.md), a brand per expansion site, or a guard per function | The [independent-root study](emission/refine/roots/recommendation.md) supersedes these as prerequisites. Bind live operands locally, admit stored IDs where necessary, preserve D7 brand separation. Replacing the named registry needs a separate decision. |
+| [Jobs, growing continuation types or obligatory finish](validity/construction/README.md) | Keep the consuming transition and owner accounting. A closed grammar may return its parent directly. Dynamic completion still requires actual evidence. Keep helper parameters independent of the continuation. |
+| [Repeated signatures and declaration refinement](emission/refine/signatures.md) | Supply the signature once. A typed declaration carries it through definition and direct calls. Only an independently discovered declaration needs matching. A Rust function type alone cannot encode every LLVM ABI attribute. |
+| [Folder supplies a result or declines](decisions.md#folder-contract) | The [trust decision](erasure/trust.md) splits positive answers by responsibility. Preserve previous non-operand results, constants and hook-specific recipes. Structural refusal, semantic decline and interruption are three different events. |
+| [One generated operation description](erasure/operation-authority.md) could guarantee correctness. | Use shared family rules, private mechanical wiring and handwritten methods. Derive occurrences from stored operands. Keep an independent expected route and semantic oracle. D5 grants one registration path even when D8 recomputes expectations. |
+| [Earlier direct signatures](emission/refine/effects.md) imply effects are solved. | They are targets. Prove totality for **each** applicable folder, literal, property, name, layout and publication path. Preserve the refusal boundary for every outstanding effect. |
+| [Module admission](decisions.md#module-admission) could replace D8, or verification could guarantee defined execution. | D17 constrains completed builder output. D8 governs access based on checks actually run. D10 needs a separate execution contract. None entails the other two. |
+| [Lifting examples](erasure/mergen.md) prescribe the library's application model. | They exercise persistent typed state. A [source frontend](erasure/examples/frontend.rs) uses the same primitives. Keep application semantics and policy downstream. |
+
+**Compatibility.** Follow the [revision policy](decisions.md#llvm-compatibility).
+LLVMKit is pure Rust. Use upstream behaviour for the specified LLVM
+revision and document deliberate Rust defaults separately. A builder
+convenience must never change imported IR. Advancing to a pinned main
+revision requires reconciling its instructions, properties and verifier
+rules first. There is no requirement to keep old Rust signatures.
+
+## Composition review
+
+**Verdict.** Retain the approved direction. The experiments establish
+local properties. The transition from one proof to the next still has
+failure modes. In particular, proving the right type at emission cannot
+establish that a replacement is valid under every permitted future append.
+These are review counterexamples and proposed acceptance conditions unless
+a linked experiment says otherwise.
+
+### 1. A fold can outlive its premise
+
+```text
+first edge   ── 42 ──▶ p = phi i32 ──▶ add(p, 1)
+late edge    ── 43 ──▶
+
+If the first visit replaced the add with 43
+  path via first edge   needs 43   ✓
+  path via late edge    needs 44   ✗
+```
+
+This is a hypothetical inference-based rule. It is not a claim about
+LLVM's ordinary constant folder. The PHI, the replacement and its use
+can all remain well typed. Invalidating an analysis cannot restore the
+eliminated add. Even sealing the current block's predecessors might leave
+a premise about an upstream PHI open.
+
+**Proposed requirement.** An irreversible replacement must hold for every
+extension the owner still permits. Expose a recognized rewrite only with
+sufficiently stable premises. Otherwise retain the original instruction
+or require the missing condition first. A custom author owes the same
+refinement over those extensions. The library still enforces the structural
+premises, including availability under growth. Keep current observations
+available for consumers who understand their limits. An observed constant
+result and an inference over open inputs have different lifetimes.
+[Observation study](decisions.md#observation-during-construction) ·
+[Late paths](decisions.md#availability-while-adding-paths).
+
+### 2. Two valid admissions can be incompatible
+
+Open A and B of the same Rust type. Resolve x in A and y in B. Both
+lookups succeed. Their pair has no common point. Even within A, two
+functions with the same signature have different parameters. A stored
+pair proves its exact relationship only for those endpoints. A visit must
+bind them to the destination before exposing local operands. A callback
+must not return a different function's completion to the current parent.
+
+Test simultaneous, nested and consecutive bodies, including swapping
+same-typed referents and retaining an old local after termination.
+A constructor in the same privacy domain can still mislabel a raw slot.
+Restrict issuance to the actual row and test deliberately corrupted
+issuers independently. The [failed scope](validity/construction/chain.md#a-failed-scoped-design),
+[internal replacement test](decisions.md#internal-acceptance-test) and
+[point controls](emission/refine/roots/README.md) establish different
+parts of this obligation. No single one proves all three.
+
+### 3. Successful return can leave real work
+
+Compare two runs that execute the same `ret` on arm A. In one run arm B
+was already closed. In the other its writer was forgotten. An unchanged
+borrowed parent has the same Rust type in both runs. Retain the real
+open state and allow recovery. The same issue arises with a required
+definition, a pending incoming value or a switch still admitting cases.
+A late switch case must use evidence at the **original source edge**,
+even when the current writer is elsewhere. Check every parallel occurrence
+and reject contradictions before committing a batch.
+
+A provisional SSA placeholder that can disappear during sealing cannot
+also be a promised permanent definition. Either preserve a published PHI
+or expose a distinctly provisional role until an exact definition exists.
+Keep exact IDs stable across construction. Never follow a replacement
+implicitly. The choice of general SSA algorithm remains open.
+[Repeated destinations](decisions.md#repeated-destinations) ·
+[Existing PHI retirement](README.md#incoming-values-and-the-lifetime-of-a-phi).
+
+### 4. A single instruction can involve several writes
+
+Imagine interning a constant expression that records an operand use,
+then failing to reserve an instruction name. There may be no instruction,
+yet the reverse graph has changed. Distinguish inert storage preparation
+from observable publication. Prepare the dependent change together, or
+make a separately committed effect explicit. Test refusal, unwind and
+reentry before and after the first visible write. Compare actual reverse
+uses, names, open blocks and invalidations as well as printed IR.
+
+Separately, a visit can successfully emit three instructions and then
+return an application error. It can even terminate before that error.
+The owner retains the accepted prefix. The application must reconcile its
+own saved state with that prefix before retrying. Do not promise rollback
+of arbitrary downstream state. [Publication study](validity/construction/publication.md)
+· [Reopen controls](emission/refine/roots/examples/reopen.rs).
+
+### 5. Recognized answers need request identity
+
+Two different truncations can return i8 in the same block. A recognized
+answer for the first must not be replayable at the second, even if both
+would accept the same custom value structurally. Bind private answers
+to the actual request through a fresh invariant domain or an equivalent
+sealed invocation. A shared request lifetime chosen by the caller is
+insufficient. Test nested hooks, candidate exchange and invalid attempts
+to relabel custom answers. Test the chosen opcode and the resulting
+computation against independent expectations. A private forwarding
+check cannot detect a consistently wrong table.
+
+For the ordinary hook, accept only eligible local candidates. A policy
+consulting external IDs must explicitly handle failed admission before
+answering. It can deliberately choose to decline. The library cannot
+silently reinterpret an invalid answer as a decline. If a policy must
+propagate that error to the builder's caller, it needs an explicitly
+fallible boundary. The combined interface has yet to demonstrate this
+case without burdening the default path. [Policy experiments](erasure/trust.md#who-stands-behind-a-fold).
+
+### 6. A typed projection can still smuggle the wrong fact
+
+Field selection needs invariant nominal identity through nested paths,
+arrays, storage and reentry. A packed field may carry weaker alignment
+than its element type. A physically identical imported structure needs
+explicit binding. Carry the genuine layout, nominal interpretation and
+access promises independently. Repeat the test after ending the loan.
+[Schema tests](decisions.md#linked-schema-observations) ·
+[Record experiment](emission/refine/records.md).
+
+Audit the entire public projection chain in a downstream crate, including
+inferred associated types and blanket conversions. A role that lets the
+caller reconstruct any value from a comparison key defeats D3. Conversely,
+a deferred heterogeneous replacement table needs more than keys. Preserve
+both typed endpoints and their relationship in an owner-managed entry.
+The [generic traversal controls](erasure/graph.md) do not establish this
+[harder editing case](erasure/recommendation.md#where-the-hypothesis-meets-a-real-limit).

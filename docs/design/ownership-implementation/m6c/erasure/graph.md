@@ -5,10 +5,11 @@
 
 ## What changed in the example
 
-The [accepted decision](../../../classified-instruction-operands.md) requires
-classification but still permits explicit erasure afterwards. Keep the
-classification boundary. Replace that last permission with projections
-for the question being asked.
+The [historical API](../../../classified-instruction-operands.md) required
+classification and permitted explicit erasure afterwards. Published D3
+withdraws that permission. Keep the classification boundary and use
+projections for the question being asked. The compatibility bridge below
+is evidence for the migration only.
 
 ```rust
 fn candidates<B: ModuleBrand, C: Capability>(
