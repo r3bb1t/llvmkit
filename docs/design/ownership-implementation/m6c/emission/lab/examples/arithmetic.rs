@@ -54,7 +54,30 @@ fn arithmetic<C>(mut entry: Block<'_, C>) -> C {
     let output = entry.select(cond, add.result(), named);
     entry.ret(output)
 }
+fn literals<C>(mut e: Block<'_, C>) -> C {
+    let x = e.params().0;
+    let rhs = e.int_add(x, 4);
+    let lhs = e.int_add(4, x);
+    let predicted: Int<'_> = e.int_add(4, 5);
+    let defaulted = e.int_add(4, 5);
+    let result = e.int_add(lhs, rhs);
+    let _ = (predicted, defaulted);
+    e.ret(result)
+}
 fn main() {
+    let mut fixture = Storage::default();
+    make_guard!(literal);
+    let literal_ir = literals(
+        fixture
+            .module()
+            .unwrap()
+            .add_function(Declaration(0), literal)
+            .append_block(),
+    )
+    .ir();
+    assert!(literal_ir.contains("add i32 4, 5"));
+    assert!(literal_ir.contains("add i64 4, %x") && literal_ir.contains("add i64 %x, 4"));
+    println!("; case literals\n{literal_ir}");
     let mut one = Storage::default();
     make_guard!(id);
     let f = one.module().unwrap().add_function(Declaration(0), id);

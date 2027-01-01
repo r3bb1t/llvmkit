@@ -18,7 +18,7 @@ fn end<C>(mut b: Block<'_, C>, n: i64) -> C {
 fn build_function(module: ModuleBuilder<'_>, declaration: Declaration) -> ModuleBuilder<'_> {
     make_guard!(function);
     let f = module.add_function(declaration, function);
-    if declaration.0 % 2 == 0 {
+    if declaration.0.is_multiple_of(2) {
         end(f.append_block(), 4)
     } else {
         make_guard!(yes);
@@ -69,7 +69,17 @@ fn main() {
         .append_block();
     let x = b.params().0;
     b.int_add(x, 4i64);
-    std::mem::forget(b);
+    // An application wrapper with a real destructor. Forgetting it skips
+    // cleanup, even though the block itself needs no Drop implementation.
+    struct Wrapper<'a, B>(B, &'a std::cell::Cell<bool>);
+    impl<B> Drop for Wrapper<'_, B> {
+        fn drop(&mut self) {
+            self.1.set(true);
+        }
+    }
+    let cleaned = std::cell::Cell::new(false);
+    std::mem::forget(Wrapper(b, &cleaned));
+    assert!(!cleaned.get());
     assert_eq!(other.active_len(), 1);
     assert!(other.module().is_err());
 }

@@ -37,7 +37,7 @@ impl fmt::Display for Raw {
 pub struct Value<'id, T: Typed> {
     pub(crate) facts: T::Facts,
     pub(crate) raw: Raw,
-    owner: PhantomData<fn(&'id (), T) -> (&'id (), T)>,
+    owner: Exact<(&'id (), T)>,
 }
 impl<T: Typed> Value<'_, T> {
     pub(crate) fn restore(raw: Raw, facts: T::Facts) -> Self {
@@ -134,7 +134,7 @@ impl<const N: u32> Count for ScalableLen<N> {
     }
 }
 #[derive(Debug, Clone, Copy)]
-pub struct Vector<T, L>(PhantomData<fn(T, L) -> (T, L)>);
+pub struct Vector<T, L>(Exact<(T, L)>);
 impl<T: Scalar, L: Count> closed::Shape for Vector<T, L> {}
 impl<T: Scalar, L: Count> Shape for Vector<T, L> {
     type Mask = Vector<bool, L>;
@@ -279,14 +279,15 @@ impl<'id, C> Block<'id, C> {
         let facts = x.facts;
         let ty = T::spelling(facts);
         let (x, y) = (x.raw, y.operand().raw);
-        if let (Raw::Number(a), Raw::Number(b)) = (x, y) {
-            if ty == "i64" && (!options.signed || a.checked_add(b).is_some()) {
-                return Emission::Reused(Value {
-                    raw: Raw::Number(a.wrapping_add(b)),
-                    facts,
-                    owner: PhantomData,
-                });
-            }
+        if let (Raw::Number(a), Raw::Number(b)) = (x, y)
+            && ty == "i64"
+            && (!options.signed || a.checked_add(b).is_some())
+        {
+            return Emission::Reused(Value {
+                raw: Raw::Number(a.wrapping_add(b)),
+                facts,
+                owner: PhantomData,
+            });
         }
         let flags = if options.signed { " nsw" } else { "" };
         let text = format!("add{flags} {ty} {x}, {y}");
@@ -427,7 +428,7 @@ impl<'id, C> Block<'id, C> {
             v.raw
         ))
     }
-    pub fn shuffle_zero<T: Scalar, L: Count, N: Count>(
+    pub fn shuffle_zero<T: Scalar, L, N: Count>(
         &mut self,
         x: Value<'id, Vector<T, L>>,
         y: Value<'id, Vector<T, L>>,

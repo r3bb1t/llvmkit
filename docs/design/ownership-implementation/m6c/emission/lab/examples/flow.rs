@@ -56,7 +56,7 @@ fn main() {
     f.with_block(entry, |mut b| {
         let x = b.params().0;
         b.int_add(x, 1i64);
-        std::mem::forget(b);
+        // Return early. The ordinary example separately exercises mem::forget.
     })
     .unwrap();
     assert!(storage.completed().is_none());

@@ -3,7 +3,7 @@ use super::*;
 mod flow;
 pub use flow::*;
 use std::{marker::PhantomData, mem};
-type Exact<T> = PhantomData<fn(T) -> T>;
+pub(crate) type Exact<T> = PhantomData<fn(T) -> T>;
 pub struct Origin<'id>(Exact<&'id ()>);
 
 #[derive(Clone, Copy, Debug)]

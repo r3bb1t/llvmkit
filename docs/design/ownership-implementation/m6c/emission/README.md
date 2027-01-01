@@ -17,7 +17,7 @@ M7 remains paused.
 - [x] Exercise memory, nested schemas, aggregates, explicit pointer
   interpretation, atomics and independently retained identities.
 - [x] Exercise PHIs, branches, switches, calls and required suffixes.
-- [ ] Inspect completion, inference, hover and diagnostics in an external
+- [x] Inspect completion, inference, hover and diagnostics in an external
   consumer with rust-analyzer.
 - [ ] Consolidate the reference, consumer examples, actual limits and
   implementation order. Compare alternative names and property surfaces.
@@ -63,3 +63,10 @@ tail call. Run the same lab driver. Keep M7 separate.
 [Width experiment](width.md) and [caller](lab/examples/width.rs) share
 an arithmetic helper across static and runtime integers. The normal
 runner exercises persistence, mismatch, foreign relations and escape.
+
+## Caller and editor
+
+[Editor evidence](editor.md) records inference and diagnostics.
+Run `python3 editor.py` here. The [application](lab/examples/application.rs)
+executes shared helpers with native arithmetic and an IR builder.
+The deliberate caught application panic in the driver is expected.

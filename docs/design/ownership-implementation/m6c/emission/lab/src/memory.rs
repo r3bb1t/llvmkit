@@ -46,7 +46,7 @@ pub struct Pointer;
 pub struct Address<'id, T, A = Natural> {
     value: Value<'id, Pointer>,
     align: u32,
-    schema: PhantomData<fn(T, A) -> (T, A)>,
+    schema: Exact<(T, A)>,
 }
 impl<'id, T, A> Address<'id, T, A> {
     pub fn pointer(self) -> Value<'id, Pointer> {
