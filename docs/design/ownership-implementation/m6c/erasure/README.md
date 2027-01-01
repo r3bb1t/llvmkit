@@ -17,7 +17,7 @@ or [drafts](../doctrine-drafts.md). Keep the
   representation and optimized code. Preserve structural registration.
 * [Compiled source frontend and editor findings](state.md) exercise owned heterogeneous state across visits, including exact dynamic
   evidence and a source-language consumer. Identify necessary heterogeneity.
-* Review Type separately. Propose migration and amendments for discussion.
+* [D7 reproducer and separate Type assessment](owner-and-type.md). Propose migration and amendments for discussion.
 
 ## Evidence policy
 
