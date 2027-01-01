@@ -279,3 +279,24 @@ returned 1, 3, 7 at argc 1, 3, 7 in both modes. Reversing the arguments
 fails with E0277 on Rust 1.96.0. The specialized mixed adapter itself
 tests the harder same-width ordering case. It does not demonstrate
 mixed lowering for arbitrary signatures.
+
+## Two destinations with opposite orders
+
+Run `python3 -B exercise.py` with the scatter and reverse schedules
+following `58c5bef2`. One switch sends (x, y) to the first destination
+and (y, x) to the second, alternating targets across the default and
+three cases. A different predecessor contributes only to the first.
+Emit it either before or after the switch. The first automatic read
+happens **before any edge**. The second read is first demanded **after
+sealing**, creating and immediately eliminating a private PHI. Neither
+changes the declared columns.
+
+The diagnostic scan finds three incoming occurrences for each first
+column and its automatic result, and two for each second column.
+The switched source contributes twice per destination. The IR check
+also requires the source order to change with the schedule. Three
+target projections and ten public registrations produce the same
+answers for both visit orders and entry styles. For n = argc, the
+weighted cost is 4n + 11 on the first route, 4n + 12 on the second
+and 4n + 30 on the late route. For n from 1 through 7 the results were
+16, 19, 24, 46, 31, 35, 39 raw and optimized.

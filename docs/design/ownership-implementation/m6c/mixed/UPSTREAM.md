@@ -57,3 +57,8 @@ and the [prior prefix test](../positions/prefix.rs).
   primitive. [heterogeneous.rs](heterogeneous.rs) adapts
   block_call_convenience_two_params_verifies in block_call_typed.rs to
   different integer widths and uses the executable's argc as argument.
+
+* The two-destination scatter schedule uses the switch and PHI
+  obligations above. Its Rust-specific control is the time of first
+  demand relative to graph closure. The independent computation uses
+  twice the first argument plus the second argument and the path fee.

@@ -52,6 +52,19 @@ def run(tmp):
                 acc+=i
             cases.append((n,acc+n+5+1+n))
         execute("mixed loop "+schedule,ir,cases)
+    for schedule in ("scatter","reverse"):
+        ir,events=emit(exe,schedule,"ordinary")
+        assert (ir,events)==emit(exe,schedule,"scoped")
+        assert events.count("project")==3 and events.count("registered")==10
+        rows=[l for l in ir.splitlines() if b" = phi i32 " in l]
+        assert len(rows)==5
+        for i,row in enumerate(rows):
+            assert row.count(b"%dispatch ]")==2
+            assert row.count(b"%late ]")==int(i<3)
+            if i<3:
+                assert (row.index(b"%dispatch ]")>row.index(b"%late ]"))==(schedule=="reverse")
+        cases=[(n,4*n+(12 if n in (1,3) else 30 if n==4 else 11)) for n in range(1,8)]
+        execute(schedule,ir,cases)
 
 
 if __name__=="__main__":

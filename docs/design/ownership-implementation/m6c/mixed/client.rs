@@ -187,6 +187,78 @@ fn join_case(unequal: bool, scoped: bool, policy: &str) -> IrResult<String> {
     moved.verified()
 }
 
+// Two targets share the same Rust type. They deliberately receive
+// opposite argument orders. Their private reads are demanded at different times.
+fn weighted(mut b: Block<'_, '_, '_>, t: Target, z: Var) -> IrResult<()> {
+    let (a, c) = b.params(t)?;
+    let twice = b.mul(a, 2)?;
+    let fee = b.use_var(z)?;
+    let raw = b.int_add(twice, c)?;
+    let result = b.int_add(raw, fee)?;
+    b.ret(result)
+}
+fn scatter(reverse: bool, scoped: bool) -> IrResult<String> {
+    let mut s = Session::new()?;
+    let entry = s.plain("entry")?;
+    let dispatch = s.plain("dispatch")?;
+    let late = s.plain("late")?;
+    let a = s.target("first")?;
+    let d = s.target("second")?;
+    let z = s.variable("fee")?;
+    s.at(entry, |mut b| {
+        let test = b.int_add(b.argument(), -4)?;
+        b.if_zero(test, late, dispatch)
+    })?;
+    s.seal(dispatch)?;
+    s.seal(late)?;
+    // First body completed with a pending automatic read and no inputs yet.
+    s.at(a, |b| weighted(b, a, z))?;
+    observe(&s, a, 0, &[0], 1, false, 0)?;
+    let order = if reverse {
+        [true, false]
+    } else {
+        [false, true]
+    };
+    for late_first in order {
+        if late_first {
+            s.at(late, |mut b| {
+                let n = b.argument();
+                let fee = b.int_add(n, 30)?;
+                b.assign(z, fee)?;
+                b.br_call(a.call((n, n)))
+            })?;
+        } else {
+            s.at(dispatch, |mut b| {
+                let n = b.argument();
+                let x = b.int_add(n, 1)?;
+                let y = b.int_add(n, 2)?;
+                let fee = b.int_add(n, 7)?;
+                b.assign(z, fee)?;
+                let first = a.call((x, y));
+                let second = d.call((y, x));
+                b.switch(n, first, &[(1, second), (2, first), (3, second)])
+            })?;
+        }
+    }
+    observe(&s, a, 3, &[0], 1, false, 0)?;
+    observe(&s, d, 2, &[], 0, false, 0)?;
+    s.seal(d)?;
+    s.seal(a)?;
+    observe(&s, a, 3, &[3], 0, true, 0)?;
+    if scoped {
+        s.at(d, |b| weighted(b, d, z))?;
+    } else {
+        open!(b = s, d);
+        weighted(b, d, z)?;
+    }
+    // A read first demanded after sealing creates and folds a transient
+    // automatic PHI for two identical incoming values. Both declared
+    // columns keep their distinct positions despite their identical types.
+    observe(&s, d, 2, &[], 0, true, 1)?;
+    observe(&s, a, 3, &[3], 0, true, 1)?;
+    s.verified()
+}
+
 fn refusals() -> IrResult<String> {
     let mut s = Session::new()?;
     let entry = s.plain("entry")?;
@@ -294,6 +366,7 @@ fn main() -> IrResult<()> {
     let scoped = args[1] == "scoped";
     eprintln!("sizes {:?}", sizes());
     let ir = match args[0].as_str() {
+        "scatter" | "reverse" => scatter(args[0] == "reverse", scoped)?,
         "refuse" => refusals()?,
         "early" | "later" => loop_case(scoped, args[0] == "early")?,
         "equal" | "unequal" => join_case(
