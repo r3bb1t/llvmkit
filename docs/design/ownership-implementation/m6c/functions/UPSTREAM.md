@@ -19,3 +19,15 @@ directory. The matching local sources were consulted.
   stdio driver. Results refer to the unmodified Rust production tree at
   8d8d7715, with the repository's Rust 1.96.0 toolchain. Counts depend on
   workspace membership, features and the index. They do not measure costs.
+
+* Cargo.toml, src/lib.rs and examples/frontend.rs extend the earlier
+  [lineage adapter](../growth/lineage/src/lib.rs) against the unchanged
+  dependency. Compare the repository's tests/builder_call.rs typed call,
+  tests/scalar_cleanup_passes.rs global address and test cases in
+  ssa_builder.rs. [Verifier.cpp](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/IR/Verifier.cpp)
+  checks calls, dominance and incoming edges. [LangRef.rst](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/LangRef.rst)
+  describes call, add, load, br, phi and ret. The tariff function, schedules,
+  duplicate attach, movement, same-signature wrong call, reverse-list counts
+  and recurrence oracle in replay_frontend.py are original downstream
+  hypotheses. Reuse [replay.py](../growth/replay.py) to check LLVM 22.1.4
+  output externally. The tools do not define the expected tariff.

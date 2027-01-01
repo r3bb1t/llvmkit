@@ -1,0 +1,14 @@
+[package]
+name = "bodies"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+llvmkit-ir = { path = "../../../../../crates/llvmkit-ir" }
+generativity = "=1.2.1"
+
+[profile.dev]
+debug = 0
