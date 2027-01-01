@@ -1,5 +1,8 @@
 # M6C construction and ownership discussion
 
+The [universal value investigation](erasure/README.md) tests a possible
+strengthening of the doctrine. It leaves the following work intact.
+
 Continue at [independent root identity](emission/refine/roots/recommendation.md)
 and [the verification record](emission/refine/roots/README.md).
 The stronger D17 objective and [instruction-emission experience](emission/refine/recommendation.md)
