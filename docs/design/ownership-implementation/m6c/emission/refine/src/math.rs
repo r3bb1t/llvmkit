@@ -122,7 +122,7 @@ impl<P> Emitter<'_, P> {
         self.binary(Op::Mul, x.operand(), y.operand())
     }
 }
-impl<P, S: Signature, O> Block<'_, P, S, O> {
+impl<P, S: Signature, O, B: ModuleBrand> Block<'_, P, S, O, B> {
     pub fn int_and<T: Integer>(
         &mut self,
         x: impl Operand<P, T>,
@@ -151,7 +151,7 @@ pub trait IntegerOps<P>: sealed::Write {
     fn int_mul<T: Integer>(&mut self, x: impl Operand<P, T>, y: impl Operand<P, T>) -> Value<P, T>;
 }
 impl<P> sealed::Write for Emitter<'_, P> {}
-impl<P, S: Signature, O> sealed::Write for Block<'_, P, S, O> {}
+impl<P, S: Signature, O, B: ModuleBrand> sealed::Write for Block<'_, P, S, O, B> {}
 macro_rules! forward {
     () => {
         fn int_add<T: Integer>(
@@ -173,7 +173,7 @@ macro_rules! forward {
 impl<P> IntegerOps<P> for Emitter<'_, P> {
     forward!();
 }
-impl<P, S: Signature, O> IntegerOps<P> for Block<'_, P, S, O> {
+impl<P, S: Signature, O, B: ModuleBrand> IntegerOps<P> for Block<'_, P, S, O, B> {
     forward!();
 }
 

@@ -6,6 +6,11 @@ publish = false
 
 [workspace]
 
+[features]
+default = ["legacy-claim"]
+legacy-claim = []
+roots = []
+
 [dependencies]
 llvmkit-ir = { path = "../../../../../../crates/llvmkit-ir" }
 

@@ -24,7 +24,7 @@ impl Text for () {
 }
 pub trait Signature: FunctionSignature + closed::Signature + 'static {
     type Arguments<P>;
-    fn params<P, O>(_: &Block<'_, P, Self, O>) -> Self::Arguments<P>;
+    fn params<P, O, B: ModuleBrand>(_: &Block<'_, P, Self, O, B>) -> Self::Arguments<P>;
     fn arguments() -> String;
     const RESULT: &'static str;
 }
@@ -33,7 +33,7 @@ macro_rules! supported{
         impl closed::Signature for fn($($ty),*)->$ret {}
         impl Signature for fn($($ty),*)->$ret {
             type Arguments<P> = ($(Value<P,$ty>,)*);
-            fn params<P,O>(_:&Block<'_,P,Self,O>)->Self::Arguments<P>{
+            fn params<P,O,B:ModuleBrand>(_:&Block<'_,P,Self,O,B>)->Self::Arguments<P>{
                 ($(Value::<P,$ty>::new(Word::$name),)*)
             }
             fn arguments()->String{
@@ -53,9 +53,9 @@ struct Symbol {
     args: String,
     result: &'static str,
 }
-pub struct Declaration<S> {
+pub struct Declaration<S, B: ModuleBrand = DynBrand> {
     symbol: Rc<Symbol>,
-    signature: Exact<S>,
+    signature: Exact<(S, B)>,
 }
 #[derive(Debug, PartialEq)]
 pub enum Error {
@@ -86,9 +86,9 @@ pub struct Storage {
     finished: Vec<Body>,
     current: Body,
 }
-pub struct ModuleBuilder<'s, O = ()> {
+pub struct ModuleBuilder<'s, O = (), B: ModuleBrand = DynBrand> {
     storage: &'s mut Storage,
-    origin: Exact<O>,
+    origin: Exact<(O, B)>,
 }
 impl Storage {
     /// Recover only the current unfinished single-block body in this trial.
@@ -129,13 +129,13 @@ impl Storage {
             .any(|b| b.symbol.as_ref().is_some_and(|v| Rc::ptr_eq(v, s)))
     }
 }
-pub struct FunctionBuilder<'s, S, O = ()> {
-    m: ModuleBuilder<'s, O>,
+pub struct FunctionBuilder<'s, S, O = (), B: ModuleBrand = DynBrand> {
+    m: ModuleBuilder<'s, O, B>,
     sig: Exact<S>,
 }
-impl<'s, O> ModuleBuilder<'s, O> {
+impl<'s, O, B: ModuleBrand> ModuleBuilder<'s, O, B> {
     /// Register an external declaration under its exact ABI name.
-    pub fn declare<S: Signature>(&mut self, name: &str) -> Result<Declaration<S>, Error> {
+    pub fn declare<S: Signature>(&mut self, name: &str) -> Result<Declaration<S, B>, Error> {
         if name.is_empty()
             || name.starts_with("llvm.")
             || name.starts_with(|c: char| c.is_ascii_digit())
@@ -160,7 +160,7 @@ impl<'s, O> ModuleBuilder<'s, O> {
             signature: PhantomData,
         })
     }
-    fn begin<S: Signature>(self, d: &Declaration<S>) -> FunctionBuilder<'s, S, O> {
+    fn begin<S: Signature>(self, d: &Declaration<S, B>) -> FunctionBuilder<'s, S, O, B> {
         let s = &mut *self.storage;
         if s.current.end.is_some() {
             let slot = s.finished.push_mut(Body::default());
@@ -176,15 +176,15 @@ impl<'s, O> ModuleBuilder<'s, O> {
     pub fn add_function<S: Signature>(
         mut self,
         name: &str,
-    ) -> Result<FunctionBuilder<'s, S, O>, Error> {
+    ) -> Result<FunctionBuilder<'s, S, O, B>, Error> {
         let d = self.declare::<S>(name)?;
         Ok(self.begin(&d))
     }
     /// Open a definition for an already registered symbol.
     pub fn define<S: Signature>(
         self,
-        d: &Declaration<S>,
-    ) -> Result<FunctionBuilder<'s, S, O>, Error> {
+        d: &Declaration<S, B>,
+    ) -> Result<FunctionBuilder<'s, S, O, B>, Error> {
         if !self
             .storage
             .symbols
@@ -227,14 +227,14 @@ impl<'s, O> ModuleBuilder<'s, O> {
         text
     }
 }
-pub struct Block<'s, P, S, O = ()> {
-    module: ModuleBuilder<'s, O>,
+pub struct Block<'s, P, S, O = (), B: ModuleBrand = DynBrand> {
+    module: ModuleBuilder<'s, O, B>,
     stamp: Exact<(P, S)>,
     confinement: PhantomData<Rc<()>>,
 }
-impl<'s, S: Signature, O> FunctionBuilder<'s, S, O> {
+impl<'s, S: Signature, O, B: ModuleBrand> FunctionBuilder<'s, S, O, B> {
     /// Open the entry block under a reusable exclusive context.
-    pub fn entry<'v, R>(self, _: &'v mut Context<R>) -> Block<'s, Point<'v, R>, S, O> {
+    pub fn entry<'v, R>(self, _: &'v mut Context<R>) -> Block<'s, Point<'v, R, B>, S, O, B> {
         Block {
             module: self.m,
             stamp: PhantomData,
@@ -244,8 +244,10 @@ impl<'s, S: Signature, O> FunctionBuilder<'s, S, O> {
     /// Lend a fresh entry and recover this specific module.
     pub fn with_entry(
         self,
-        run: impl for<'v> FnOnce(Block<'s, Visit<'v>, S, Origin<'v>>) -> ModuleBuilder<'s, Origin<'v>>,
-    ) -> ModuleBuilder<'s, O> {
+        run: impl for<'v> FnOnce(
+            Block<'s, Visit<'v, B>, S, Origin<'v>, B>,
+        ) -> ModuleBuilder<'s, Origin<'v>, B>,
+    ) -> ModuleBuilder<'s, O, B> {
         match self.try_with_entry::<std::convert::Infallible>(|entry| Ok(run(entry))) {
             Ok(done) => done,
             Err(never) => match never {},
@@ -255,9 +257,9 @@ impl<'s, S: Signature, O> FunctionBuilder<'s, S, O> {
     pub fn try_with_entry<E>(
         self,
         run: impl for<'v> FnOnce(
-            Block<'s, Visit<'v>, S, Origin<'v>>,
-        ) -> Result<ModuleBuilder<'s, Origin<'v>>, E>,
-    ) -> Result<ModuleBuilder<'s, O>, E> {
+            Block<'s, Visit<'v, B>, S, Origin<'v>, B>,
+        ) -> Result<ModuleBuilder<'s, Origin<'v>, B>, E>,
+    ) -> Result<ModuleBuilder<'s, O, B>, E> {
         let inside = ModuleBuilder {
             storage: self.m.storage,
             origin: PhantomData,
@@ -273,9 +275,9 @@ impl<'s, S: Signature, O> FunctionBuilder<'s, S, O> {
         })
     }
 }
-impl<'s, P, S: Signature, O> Block<'s, P, S, O> {
+impl<'s, P, S: Signature, O, B: ModuleBrand> Block<'s, P, S, O, B> {
     /// Persist a stable scalar identity, without its visit evidence.
-    pub fn id<T: ParameterType>(&self, v: Value<P, T>) -> Id<T> {
+    pub fn id<T: ParameterType>(&self, v: Value<P, T>) -> Id<T, B> {
         let storage = &self.module.storage;
         Id {
             owner: Rc::clone(&storage.owner),
@@ -286,7 +288,7 @@ impl<'s, P, S: Signature, O> Block<'s, P, S, O> {
     }
     pub fn admit<T: ParameterType + Shape<Facts = ()>>(
         &self,
-        id: &Id<T>,
+        id: &Id<T, B>,
     ) -> Result<Value<P, T>, Admission> {
         let storage = &self.module.storage;
         if !Rc::ptr_eq(&id.owner, &storage.owner) {
@@ -312,30 +314,33 @@ impl<'s, P, S: Signature, O> Block<'s, P, S, O> {
         self.emitter().fneg(v)
     }
 }
-impl<'s, P, S: Signature, O> Block<'s, P, S, O>
+impl<'s, P, S: Signature, O, B: ModuleBrand> Block<'s, P, S, O, B>
 where
     S::Ret: ParameterType,
 {
-    pub fn ret(self, value: Value<P, S::Ret>) -> ModuleBuilder<'s, O> {
+    pub fn ret(self, value: Value<P, S::Ret>) -> ModuleBuilder<'s, O, B> {
         self.module.storage.current.end = Some(End::Return(value.raw));
         self.module
     }
 }
-impl<'s, P, S: Signature<Ret = ()>, O> Block<'s, P, S, O> {
-    pub fn ret_void(self) -> ModuleBuilder<'s, O> {
+impl<'s, P, S: Signature<Ret = ()>, O, B: ModuleBrand> Block<'s, P, S, O, B> {
+    pub fn ret_void(self) -> ModuleBuilder<'s, O, B> {
         self.module.storage.current.end = Some(End::Void);
         self.module
     }
 }
 
-pub struct Id<T: ParameterType> {
+pub struct Id<T: ParameterType, B: ModuleBrand = DynBrand> {
     owner: Rc<()>,
     home: Rc<()>,
     word: Word,
-    stamp: Exact<T>,
+    stamp: Exact<(T, B)>,
 }
 #[derive(PartialEq, Debug)]
 pub enum Admission {
     ForeignOwner,
     WrongFunction,
 }
+
+#[cfg(feature = "roots")]
+pub mod root;

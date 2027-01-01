@@ -10,7 +10,7 @@ No production changes or M7.
 
 - [x] Test whether an independent ordinary owner can give unchecked
   local evidence just by borrowing, pinning or checking an ID once.
-- [ ] Try an outer generative scope with ordinary construction inside.
+- [x] Try an outer generative scope with ordinary construction inside.
 - [ ] Test fresh lexical binding once per root, including repeated sites.
 - [ ] Hide the context and compare temporary visit scopes with ordinary
   writers. Keep typed IDs in movable application state.
@@ -50,3 +50,10 @@ Keep the [old counterexamples](../weak.rs), [returned alias](../../../validity/c
 [previous holder experiment](../../../experiments/owner-loan-probe/README.md)
 and [compiler controls](../controls). This is evidence against specific
 encodings. It is not a universal impossibility proof.
+
+## Scoped module
+
+[Bind the owner outside the loop](outer.md). No public context
+parameter is required. The lab uses the existing emission fixture with
+its historical thread claim disabled. See [check.py](check.py) for
+downstream compilation, feature checks and the LLVM oracle.

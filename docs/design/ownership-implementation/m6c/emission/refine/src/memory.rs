@@ -243,7 +243,7 @@ impl<P> Emitter<'_, P> {
             .push(Row::Memory(Memory::Store(T::text(), x.raw, a.word)));
     }
 }
-impl<P, S: Signature, O> Block<'_, P, S, O> {
+impl<P, S: Signature, O, B: ModuleBrand> Block<'_, P, S, O, B> {
     pub fn alloca<T: Layout>(&mut self) -> Result<Address<P, T>, BodyMismatch> {
         self.emitter().alloca()
     }

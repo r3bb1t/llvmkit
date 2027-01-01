@@ -1,12 +1,17 @@
 //! Isolated, restricted grammar for the instruction ergonomics experiments.
 #![forbid(unsafe_code)]
-use std::{cell::Cell, marker::PhantomData, rc::Rc};
+pub use llvmkit_ir::{DynBrand, ModuleBrand};
+#[cfg(feature = "legacy-claim")]
+use std::cell::Cell;
+use std::{marker::PhantomData, rc::Rc};
 
 type Exact<T> = PhantomData<fn(T) -> T>;
+#[cfg(feature = "legacy-claim")]
 thread_local! { static HELD:Cell<bool>=const {Cell::new(false)}; }
 pub struct Local(PhantomData<Rc<()>>);
 pub struct Scoped<'root>(Exact<&'root ()>);
 pub struct Context<R = Local> {
+    #[cfg(feature = "legacy-claim")]
     local: bool,
     stamp: Exact<R>,
     confinement: PhantomData<Rc<()>>,
@@ -14,9 +19,11 @@ pub struct Context<R = Local> {
 #[derive(Debug, PartialEq)]
 pub struct Busy;
 impl Context {
+    #[cfg(feature = "legacy-claim")]
     pub fn try_current() -> Result<Self, Busy> {
         match HELD.try_with(|h| h.replace(true)) {
             Ok(false) => Ok(Self {
+                #[cfg(feature = "legacy-claim")]
                 local: true,
                 stamp: PhantomData,
                 confinement: PhantomData,
@@ -26,6 +33,7 @@ impl Context {
     }
     pub fn scope<T>(run: impl for<'root> FnOnce(Context<Scoped<'root>>) -> T) -> T {
         run(Context {
+            #[cfg(feature = "legacy-claim")]
             local: false,
             stamp: PhantomData,
             confinement: PhantomData,
@@ -40,6 +48,7 @@ impl<R> Context<R> {
     pub fn split(&mut self) -> Split<'_, R> {
         fn child<T>() -> Context<T> {
             Context {
+                #[cfg(feature = "legacy-claim")]
                 local: false,
                 stamp: PhantomData,
                 confinement: PhantomData,
@@ -48,6 +57,7 @@ impl<R> Context<R> {
         (child(), child())
     }
 }
+#[cfg(feature = "legacy-claim")]
 impl<R> Drop for Context<R> {
     fn drop(&mut self) {
         if self.local {
@@ -57,8 +67,8 @@ impl<R> Drop for Context<R> {
 }
 
 /// Only an exclusive context borrow can open a point in this namespace.
-pub struct Point<'v, R>(Exact<(&'v (), R)>, PhantomData<Rc<()>>);
-pub struct Visit<'root>(Exact<&'root ()>, PhantomData<Rc<()>>);
+pub struct Point<'v, R, B: ModuleBrand = DynBrand>(Exact<(&'v (), R, B)>, PhantomData<Rc<()>>);
+pub struct Visit<'root, B: ModuleBrand = DynBrand>(Exact<(&'root (), B)>, PhantomData<Rc<()>>);
 pub struct Origin<'root>(Exact<&'root ()>);
 
 mod memory;

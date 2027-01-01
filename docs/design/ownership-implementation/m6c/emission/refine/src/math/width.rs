@@ -28,7 +28,7 @@ pub type Matched<'a, P> = (
     Value<P, ExactWidth<'a>>,
     Value<P, ExactWidth<'a>>,
 );
-impl<P, S: Signature, O> Block<'_, P, S, O> {
+impl<P, S: Signature, O, B: ModuleBrand> Block<'_, P, S, O, B> {
     pub fn zext_to(&mut self, x: Int<P>, bits: u32) -> Result<Value<P, Runtime>, WidthError> {
         if !(65..=llvmkit_ir::MAX_INT_BITS).contains(&bits) {
             return Err(WidthError::InvalidExtension(bits));

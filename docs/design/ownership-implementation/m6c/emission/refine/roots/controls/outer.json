@@ -1,0 +1,8 @@
+{
+    "mix":["E0521","escapes"],
+    "stale":["E0499","a"],
+    "overlap":["E0499","a"],
+    "copy_root":["E0505","a"],
+    "escape_root":[null,"lifetime may not live long enough"],
+    "escape_operand":["E0515","m"]
+}
