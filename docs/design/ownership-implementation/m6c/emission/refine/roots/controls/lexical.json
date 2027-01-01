@@ -1,0 +1,8 @@
+{
+    "cross":["E0716","temporary"],
+    "stale":["E0499","mutable"],
+    "scoped":["E0308","Lexical"],
+    "return_root":["E0716","temporary"],
+    "repeated_site":["E0716","temporary"],
+    "forge":["E0308","Guard"]
+}

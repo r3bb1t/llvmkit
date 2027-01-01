@@ -9,3 +9,15 @@ pub use refine::{
 pub mod explicit {
     pub use refine::Context;
 }
+
+#[doc(hidden)]
+pub use refine::root::expansion;
+
+/// Bind a module once for this lexical region. The owner remains a normal value.
+#[macro_export]
+macro_rules! bind_module {
+    ($name:ident = $owner:expr) => {
+        $crate::expansion::make_guard!(identity);
+        let mut $name = $crate::expansion::bind($owner, identity);
+    };
+}

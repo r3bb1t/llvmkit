@@ -11,7 +11,7 @@ No production changes or M7.
 - [x] Test whether an independent ordinary owner can give unchecked
   local evidence just by borrowing, pinning or checking an ID once.
 - [x] Try an outer generative scope with ordinary construction inside.
-- [ ] Test fresh lexical binding once per root, including repeated sites.
+- [x] Test fresh lexical binding once per root, including repeated sites.
 - [ ] Hide the context and compare temporary visit scopes with ordinary
   writers. Keep typed IDs in movable application state.
 - [ ] Locate the exact dynamic checks needed by independent owners.
@@ -57,3 +57,8 @@ encodings. It is not a universal impossibility proof.
 parameter is required. The lab uses the existing emission fixture with
 its historical thread claim disabled. See [check.py](check.py) for
 downstream compilation, feature checks and the LLVM oracle.
+
+## Lexical binding
+
+[One binding for many imperative calls](lexical.md) uses the same
+view as the scoped form and requires no ambient state.

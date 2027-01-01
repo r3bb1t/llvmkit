@@ -114,3 +114,21 @@ impl<'v, S: Signature, R, B: ModuleBrand> Definition<'v, S, R, B> {
         }
     }
 }
+
+/// Lexical roots never share a constructor with temporarily borrowed roots.
+pub struct Lexical<'id>(Exact<&'id ()>);
+
+#[doc(hidden)]
+pub mod expansion {
+    use super::*;
+    pub use generativity::make_guard;
+    pub fn bind<'m, 'id, B: ModuleBrand>(
+        module: &'m mut Module<B>,
+        _: generativity::Guard<'id>,
+    ) -> Bound<'m, Lexical<'id>, B> {
+        Bound {
+            module,
+            root: PhantomData,
+        }
+    }
+}
