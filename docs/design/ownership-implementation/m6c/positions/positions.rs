@@ -15,6 +15,7 @@ pub type Var = IntVariable<i32, B>;
 pub enum Policy {
     Recheck,
     Retain,
+    Selective,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
@@ -166,6 +167,12 @@ pub struct Pair<'m, 'x, 'y> {
     late: Label,
     mid: Label,
 }
+#[derive(Clone, Copy, Debug)]
+struct Memo {
+    from: ValueSlot,
+    links: usize,
+    to: Id,
+}
 struct Point<'m, 'd> {
     body: &'m mut Body,
     function: FunctionValue<'m, i32, B>,
@@ -174,6 +181,7 @@ struct Point<'m, 'd> {
     arg: Id,
     scope: u64,
     cache: Option<CheckedPredecessors>,
+    memo: Option<Memo>,
     policy: Policy,
     origin: Stamp<'d>,
 }
@@ -195,6 +203,7 @@ impl<'m, 'd> Point<'m, 'd> {
             arg,
             scope,
             cache,
+            memo: None,
             policy,
             origin: PhantomData,
         })
@@ -204,12 +213,12 @@ impl<'m, 'd> Point<'m, 'd> {
     fn apply<T>(
         &mut self,
         key: &mut LayoutToken<'m, B>,
-        op: impl FnOnce(&mut Writer<'_, 'm>) -> IrResult<T>,
+        op: impl FnOnce(&mut Writer<'_, 'm>, &mut Option<Memo>) -> IrResult<T>,
     ) -> IrResult<T> {
         if self.policy == Policy::Recheck {
             let mut b = writer(key, self.body.id, &mut self.body.state)?;
             b.switch_to_block(self.body.at)?;
-            return op(&mut b);
+            return op(&mut b, &mut self.memo);
         }
         let mut cursor = SsaCursor::new(key);
         cursor.lab_resume(self.label, ConstantFolder)?;
@@ -224,7 +233,7 @@ impl<'m, 'd> Point<'m, 'd> {
             declaration_scope: self.scope,
             writer_revision: core::cell::Cell::new(0),
         };
-        let result = op(&mut b);
+        let result = op(&mut b, &mut self.memo);
         self.cache = b.checked_predecessors;
         result
     }
@@ -237,7 +246,12 @@ enum Source {
 #[derive(Clone, Copy)]
 pub struct Word<'d>(Source, Stamp<'d>);
 impl Source {
-    fn current(self, b: &mut Writer<'_, '_>, policy: Policy) -> IrResult<Id> {
+    fn current(
+        self,
+        b: &mut Writer<'_, '_>,
+        policy: Policy,
+        memo: &mut Option<Memo>,
+    ) -> IrResult<Id> {
         match self {
             Self::Fixed(id) => {
                 if policy == Policy::Recheck {
@@ -247,11 +261,37 @@ impl Source {
                 Ok(id)
             }
             Self::Automatic(id, term) => {
+                if policy == Policy::Recheck {
+                    return b.lab_follow(term);
+                }
+                let links = b.state.resolved.len();
+                if policy == Policy::Selective {
+                    // Forwarding keys are added once and never removed during this loan.
+                    if links == 0 {
+                        eprintln!("no-retirements");
+                        return Ok(id);
+                    }
+                    if let Some(hit) = memo
+                        && hit.from == term.start
+                        && hit.links == links
+                    {
+                        eprintln!("memo");
+                        return Ok(hit.to);
+                    }
+                }
                 eprintln!("link-probe");
-                if policy == Policy::Retain && !b.state.resolved.contains_key(&term.start) {
+                if !b.state.resolved.contains_key(&term.start) {
                     return Ok(id);
                 }
-                b.lab_follow(term)
+                let to = b.lab_follow(term)?;
+                if policy == Policy::Selective {
+                    *memo = Some(Memo {
+                        from: term.start,
+                        links,
+                        to,
+                    });
+                }
+                Ok(to)
             }
         }
     }
@@ -281,7 +321,7 @@ impl<'m, 'd> Emitter<'_, 'm, 'd> {
         Word(Source::Fixed(self.point.arg), self.point.origin)
     }
     pub fn use_var(&mut self, var: Var) -> IrResult<Word<'d>> {
-        let source = self.point.apply(self.key, |b| {
+        let source = self.point.apply(self.key, |b, _| {
             let value = b.use_int_var(var)?;
             let id = value.id();
             let slot = value.slot_trusting_same_module();
@@ -295,20 +335,20 @@ impl<'m, 'd> Emitter<'_, 'm, 'd> {
     }
     pub fn assign(&mut self, var: Var, x: Word<'d>) -> IrResult<()> {
         let policy = self.point.policy;
-        self.point.apply(self.key, |b| {
-            let v = x.0.current(b, policy)?;
+        self.point.apply(self.key, |b, memo| {
+            let v = x.0.current(b, policy, memo)?;
             b.def_int_var(var, v)
         })
     }
     pub fn int_add(&mut self, x: Word<'d>, y: impl Into<Addend<'d>>) -> IrResult<Word<'d>> {
         let policy = self.point.policy;
         let y = y.into();
-        let result = self.point.apply(self.key, |b| {
-            let left = x.0.current(b, policy)?;
+        let result = self.point.apply(self.key, |b, memo| {
+            let left = x.0.current(b, policy, memo)?;
             let (id, other) = match y.0 {
                 Input::Literal(n) => (b.ins()?.int_add(left, n, "sum")?, None),
                 Input::Local(v) => {
-                    let right = v.0.current(b, policy)?;
+                    let right = v.0.current(b, policy, memo)?;
                     (b.ins()?.int_add(left, right, "sum")?, Some((right, v.0)))
                 }
             };
@@ -326,15 +366,15 @@ impl<'m, 'd> Emitter<'_, 'm, 'd> {
         Ok(Word(result, self.point.origin))
     }
     pub fn folded(&mut self) -> IrResult<Word<'d>> {
-        let id = self.point.apply(self.key, |b| {
+        let id = self.point.apply(self.key, |b, _| {
             b.ins()?.int_add::<i32, _, _, _>(2i32, 3i32, "folded")
         })?;
         Ok(Word(Source::Fixed(id), self.point.origin))
     }
     fn ret(self, x: Word<'d>) -> IrResult<()> {
         let policy = self.point.policy;
-        self.point.apply(self.key, |b| {
-            let id = x.0.current(b, policy)?;
+        self.point.apply(self.key, |b, memo| {
+            let id = x.0.current(b, policy, memo)?;
             b.ret(id)
         })
     }
@@ -356,8 +396,8 @@ impl<'m, 'x, 'y> Pair<'m, 'x, 'y> {
     pub fn call_compute(&mut self, n: Word<'y>) -> IrResult<Word<'y>> {
         let policy = self.b.policy;
         let f = self.a.body.id;
-        let id = self.b.apply(&mut self.key, |b| {
-            let v = n.0.current(b, policy)?;
+        let id = self.b.apply(&mut self.key, |b, memo| {
+            let v = n.0.current(b, policy, memo)?;
             let w = b.ins()?;
             let call = w.call(f, (v,), "recur")?;
             Ok(w.resolve(call)?.result().id())
@@ -366,11 +406,11 @@ impl<'m, 'x, 'y> Pair<'m, 'x, 'y> {
     }
     pub fn seal_join(&mut self) -> IrResult<()> {
         let at = self.a.body.at;
-        self.a.apply(&mut self.key, |b| b.seal_block(at))
+        self.a.apply(&mut self.key, |b, _| b.seal_block(at))
     }
     pub fn seal_mid(&mut self) -> IrResult<()> {
         let at = self.mid;
-        self.a.apply(&mut self.key, |b| b.seal_block(at))
+        self.a.apply(&mut self.key, |b, _| b.seal_block(at))
     }
     pub fn late_edge(&mut self, var: Var, unequal: bool) -> IrResult<()> {
         let body = &mut self.a.body;
@@ -476,6 +516,7 @@ pub struct Snapshot {
     seals: Vec<bool>,
     cursors: String,
     ir: String,
+    memo: String,
 }
 impl Pair<'_, '_, '_> {
     pub fn snapshot(&self) -> IrResult<Snapshot> {
@@ -502,6 +543,7 @@ impl Pair<'_, '_, '_> {
                 self.a.body.at, self.b.body.at, self.a.scope, self.b.scope
             ),
             ir: m.to_string(),
+            memo: format!("{:?} {:?}", self.a.memo, self.b.memo),
         })
     }
     pub fn counts(&self) -> IrResult<(usize, usize, usize, usize)> {
@@ -514,4 +556,14 @@ impl Pair<'_, '_, '_> {
             state.filled.len(),
         ))
     }
+}
+
+pub fn sizes() -> [usize; 5] {
+    [
+        size_of::<Id>(),
+        size_of::<Word>(),
+        size_of::<Point>(),
+        size_of::<Option<Memo>>(),
+        size_of::<Emitter>(),
+    ]
 }

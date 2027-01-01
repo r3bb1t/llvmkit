@@ -145,3 +145,51 @@ middle's replacement were separately interrupted. Both policies barred
 the sibling, verification and re-entry. No faulted program was executed.
 These are three containment probes. They do not establish recovery or
 universal panic freedom.
+
+## Reusing an affected operand
+
+Run `python3 stress.py`. A third policy, Selective, uses two facts about
+the private forwarding map. Before the first retirement a saved automatic
+read cannot have been redirected. After retirement, a single private
+positive entry stores an exact original slot, the number of links and
+its resolved typed representative. The point already binds the owner,
+function, type and use. Keeping the same number of links is sufficient
+**only** because a newly retired slot adds a key, keys are never removed
+or reused during this loan and path compression preserves the winner.
+Reclamation, restoration or replacing a winner without accounting for it
+breaks this premise. A miss does not revoke the position.
+
+With eight extra uses after sealing, all three policies produced identical
+bytes per program, including code using the original read after a variable
+assignment. All took 28 publication starts. Checked made 31 position
+admissions and the two retained policies made three. For clarity,
+a follow below counts an invocation of the diagnostic resolver with a
+nonzero path. It performs independent checking inside the probe. It is
+not the number of machine loads or all HashMap accesses.
+
+| Pattern after retirement | Retain map probes / follows | Selective map probes / follows | Memo hits |
+|---|---:|---:|---:|
+| Eight extra uses of X | 11 / 9 | 2 / 1 | 8 |
+| Four X and four Z | 11 / 5 | 6 / 1 | 4 |
+| No retirement, either pattern | 11 / 0 | 0 / 0 | 0 |
+
+Counts of map probes cover only the explicit contains_key guard on
+automatic operands. Fixed values skip it. The diagnostic resolver still
+uses the existing backend owner, forwarding and type paths. The equal
+cases executed to 24, 36, 58, 60, 108 and 64, 76, 138, 100, 148.
+The unequal cases gave 24, 46, 58, 70, 118 and 64, 82, 138, 106, 154.
+Inputs were argc 1, 2, 3, 4, 8. Raw and O2 results agreed in every case.
+All three fault cuts also blocked the selective path.
+
+**Cost and decision.** On this x86-64 build the typed ID is 16 bytes.
+The diagnostic Word carrying both an ID and a possible LabTerm is 40,
+the local point is 168 including a 32-byte optional memo field, and a
+short emitter is 16. The same probe type carries the field even when
+the policy ignores it. The measured savings concern repeated lookup
+work only. Avoid imposing the 40-byte diagnostic representation on
+ordinary arithmetic or a per-point memo on every consumer. Reuse an
+existing maintained forwarding relation. Keep the empty-map fast path
+where justified. Treat the positive entry as an optional specialization
+for repeated redirected operands. A construction-wide revision is too
+coarse for revoking local operands. Even a function-wide retirement
+count here guards only a cache hit, never the validity of unrelated uses.

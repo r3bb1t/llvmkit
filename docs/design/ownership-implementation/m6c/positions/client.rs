@@ -117,7 +117,19 @@ fn build(mut p: Pair<'_, '_, '_>, v: Vars, unequal: bool, fault: &str) -> IrResu
     let new = p.first().use_var(v.x)?;
     let mut compute = p.first();
     let twice = compute.int_add(first, x)?;
-    let taxed = compute.int_add(twice, z)?;
+    let mut subtotal_x = twice;
+    let pattern = std::env::args().nth(4).unwrap_or_default();
+    if !pattern.is_empty() {
+        for i in 0..8 {
+            let item = if pattern == "stripe" && i % 2 == 1 {
+                z
+            } else {
+                x
+            };
+            subtotal_x = compute.int_add(subtotal_x, item)?;
+        }
+    }
+    let taxed = compute.int_add(subtotal_x, z)?;
     let subtotal = compute.int_add(taxed, new)?;
     let due = compute.int_add(subtotal, folded)?;
     let mut main = p.ret_first(due)?;
@@ -129,12 +141,14 @@ fn main() -> IrResult<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let policy = match args[0].as_str() {
         "retained" => Policy::Retain,
+        "selective" => Policy::Selective,
         "checked" => Policy::Recheck,
         _ => panic!("mode"),
     };
     let unequal = args[1] == "unequal";
     let fault = std::env::var("PAIR_CUT").unwrap_or_default();
     let (mut owner, vars) = Session::new()?;
+    eprintln!("sizes {:?}", sizes());
     eprintln!("BEGIN");
     if args[2] == "ordinary" {
         bind_pair!(pair = owner, policy);

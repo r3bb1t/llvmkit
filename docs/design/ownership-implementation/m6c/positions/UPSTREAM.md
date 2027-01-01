@@ -34,3 +34,10 @@ Use the sources at f7ede016 and llvmorg-22.1.4.
   arithmetic independently from graph traversal. The previous
   [external runner](../growth/replay.py) invokes assembly, use-list checks,
   verification, O2 and lli. Never execute an interrupted module.
+
+* [stress.py](stress.py) adds eight dependent uses after potential
+  retirement. One case repeats the original read, the other alternates
+  it with the unchanged fee. These synthetic Rust workloads compare
+  resolving only the relevant forwarding chain against the same
+  arithmetic oracle. The empty-map test, one-entry memo and layout
+  measurements are experimental choices with no upstream ABI claim.
