@@ -40,3 +40,12 @@ Run `python3 origins.py` for the [exact trace](origins.md).
 [Provenance](UPSTREAM.md). The four direct references reproduced
 with and without line tables. None is evidence of a demonstrated
 client-triggerable panic. Transitive and debug obligations remain.
+
+## Current contracts and real construction
+
+[Reconciliation and outcomes](contracts.md). Run `python3 integrated.py`
+here with Rust 1.96.0, Python 3.12, an executable temporary directory,
+Cargo dependencies for ../functions and the LLVM 22.1.4 tool paths
+described in the [publication setup](../publication/README.md).
+Use a separate CARGO_TARGET_DIR for these profiles. Keep Python
+assertions enabled. `debug` and `release` can also be selected individually.

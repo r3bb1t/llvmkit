@@ -18,3 +18,10 @@ equivalent. No production tests or test registry entries are added.
   and [value IDs](../../../../../crates/llvmkit-ir/src/value_id.rs)
   motivate the Rust-only LSP and cross-owner controls. See also removal
   of the panicking methods in commit 95d73178.
+
+* `integrated.py`, `consumer.rs` are LLVMKit-specific integration,
+  cross-owner and compiler controls without a corresponding LLVM test.
+  The arithmetic oracle is the fixture 2 × (argc + 42) + 13,
+  checked independently with the pinned LLVM tools. Reused cases
+  retain their [billing](../erasure/UPSTREAM.md) and
+  [reentry](../publication/UPSTREAM.md) provenance.
