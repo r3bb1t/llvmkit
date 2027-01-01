@@ -1,0 +1,13 @@
+{
+    "schema":["E0308","Page"],
+    "pointer":["E0308","Address"],
+    "narrow_store":["E0308","i32"],
+    "wrong_member":["E0271","i32"],
+    "array_record":["E0277","Layout"],
+    "no_admission":["E0277","Operand"],
+    "bad_release":["E0599","Release"],
+    "bad_acquire":["E0599","Acquire"],
+    "bad_fence":["E0599","Monotonic"],
+    "bad_compare":["E0599","Release"],
+    "alignment":["E0308","Interpreted"]
+}

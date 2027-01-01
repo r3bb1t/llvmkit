@@ -54,11 +54,11 @@ fn main() {
     for _ in 0..n {
         let label = blocks.discover();
         make_guard!(visit);
-        let block = blocks.open(label, visit).unwrap();
+        let block = blocks.open(&label, visit).unwrap();
         let closed = end(block, 4);
         assert!(closed.ir().contains("ret i64"));
         make_guard!(later);
-        assert!(blocks.open(label, later).is_none());
+        assert!(blocks.open(&label, later).is_none());
     }
     let mut other = Storage::default();
     make_guard!(id);

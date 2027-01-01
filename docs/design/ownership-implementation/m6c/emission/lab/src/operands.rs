@@ -62,6 +62,9 @@ impl<'id, C> Block<'id, C> {
         T::llvm();
         Value::from_raw(Raw::Poison)
     }
+    pub fn int_value(&self, n: i64) -> Int<'id> {
+        n.operand()
+    }
 }
 mod closed {
     pub trait Shape {}
@@ -102,11 +105,11 @@ impl<T: Scalar, L: Count> Shape for Vector<T, L> {
 impl<T: Scalar + Integer, L: Count> Integer for Vector<T, L> {}
 impl<T: Scalar + Floating, L: Count> Floating for Vector<T, L> {}
 
-pub trait Operand<'id, T: Shape>: closed::Input {
+pub trait Operand<'id, T>: closed::Input {
     fn operand(self) -> Value<'id, T>;
 }
 impl<T> closed::Input for Value<'_, T> {}
-impl<'id, T: Shape> Operand<'id, T> for Value<'id, T> {
+impl<'id, T> Operand<'id, T> for Value<'id, T> {
     fn operand(self) -> Self {
         self
     }

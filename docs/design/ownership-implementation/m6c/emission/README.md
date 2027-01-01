@@ -14,7 +14,7 @@ M7 remains paused.
   without understanding how their parents are stored?
 - [x] Establish arithmetic, comparisons, vector shapes, conversions and
   precise literals. Separate an existing value from an inserted operation.
-- [ ] Exercise memory, nested schemas, aggregates, explicit pointer
+- [x] Exercise memory, nested schemas, aggregates, explicit pointer
   interpretation, atomics and independently retained identities.
 - [ ] Exercise PHIs, branches, switches, calls and required suffixes.
 - [ ] Inspect completion, inference, hover and diagnostics in an external
@@ -44,3 +44,10 @@ the repository's locked dependencies. Warnings in the lab are rejected.
 [Inference and folding](arithmetic.md) and the [caller](lab/examples/arithmetic.rs)
 cover arithmetic, selected casts, comparisons and both lane count kinds.
 The lab runner invokes the negative programs and independent reader.
+
+## Memory and IDs
+
+[Record and Page](memory.md) exercise typed addresses, explicit
+interpretation, dynamic selection, aggregates and atomic results. The
+runner checks the actual production Record program and the rejected
+array-of-records trait bound separately from the prototype.

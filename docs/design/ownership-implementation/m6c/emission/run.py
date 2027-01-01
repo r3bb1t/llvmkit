@@ -42,6 +42,22 @@ def run():
         out = Path(tmp) / "run"
         maps = sorted((HERE / "controls").glob("*.json"))
         count = 0
+        # The real derive's array restriction is separate from the experiment's
+        # closed set of layouts. Reproduce it without the lab layout trait.
+        bad = Path(tmp) / "array.rs"
+        bad.write_text("fn main(){fn require<T:llvmkit_ir::IrField>(){} require::<[emission::Record;4]>();}")
+        result = sp.run(compiler(bad,out,"--extern","emission="+str(library),
+            "--extern","llvmkit_ir="+str(artifact(rows,"llvmkit_ir")),
+            *["-Ldependency="+path for path in paths]),text=True,capture_output=True)
+        assert result.returncode and "E0277" in result.stderr and "IrField" in result.stderr, result.stderr
+        print("array of records rejected by the actual IrField bound")
+        original = HERE.parents[1] / "record-protected.rs"
+        sp.run(compiler(original, out, "--extern","llvmkit_ir="+str(artifact(rows,"llvmkit_ir")),
+            *["-Ldependency="+path for path in paths]),check=True)
+        actual = sp.check_output([out, "2"],text=True)
+        assert actual.count("add i64 ") == 2 and "ret i64" in actual
+        print("production Record loop passed")
+        count += 1
         for mapping in maps:
             for name, (code, subject) in json.loads(mapping.read_text()).items():
                 src = mapping.with_suffix(".rs")

@@ -8,17 +8,18 @@ pub struct Origin<'id>(Exact<&'id ()>);
 pub struct Declaration(pub u32);
 #[derive(Default)]
 pub struct Storage {
-    prior: Vec<Record>,
-    active: Record,
+    prior: Vec<Definition>,
+    active: Definition,
 }
 #[derive(Default)]
-struct Record {
+struct Definition {
     declaration: Option<Declaration>,
     entry: Body,
     arms: [Body; 2],
 }
 #[derive(Default)]
 pub(crate) struct Body {
+    pub(crate) owner: std::rc::Rc<()>,
     pub(crate) operations: Vec<String>,
     end: Option<End>,
     pub(crate) prefix: &'static str,
@@ -59,7 +60,7 @@ impl<'a, K> ModuleBuilder<'a, K> {
     pub fn add_function<'id>(self, d: Declaration, _: Guard<'id>) -> FunctionBuilder<'id, Self> {
         let s = &mut *self.storage;
         if s.active.declaration.is_some() {
-            let slot = s.prior.push_mut(Record::default());
+            let slot = s.prior.push_mut(Definition::default());
             mem::swap(slot, &mut s.active);
         }
         s.active.declaration = Some(d);
@@ -193,6 +194,11 @@ impl<'id, 'a, K> FunctionBuilder<'id, ModuleBuilder<'a, K>> {
 /// An isolated dynamic block collection. Each block has the same input signature.
 #[derive(Default)]
 pub struct Blocks(Vec<Body>);
+#[derive(Clone)]
+pub struct BlockId {
+    index: usize,
+    owner: std::rc::Rc<()>,
+}
 pub struct ClosedBlock<'a>(&'a mut Body);
 impl ClosedBlock<'_> {
     pub fn ir(&self) -> String {
@@ -202,13 +208,23 @@ impl ClosedBlock<'_> {
     }
 }
 impl Blocks {
-    pub fn discover(&mut self) -> usize {
+    pub fn discover(&mut self) -> BlockId {
         let index = self.0.len();
-        self.0.push(Body::default());
-        index
+        let body = self.0.push_mut(Body::default());
+        BlockId {
+            index,
+            owner: body.owner.clone(),
+        }
     }
-    pub fn open<'id>(&mut self, n: usize, _: Guard<'id>) -> Option<Block<'id, ClosedBlock<'_>>> {
-        let body = self.0.get_mut(n)?;
+    pub fn open<'id>(
+        &mut self,
+        label: &BlockId,
+        _: Guard<'id>,
+    ) -> Option<Block<'id, ClosedBlock<'_>>> {
+        let body = self.0.get_mut(label.index)?;
+        if !std::rc::Rc::ptr_eq(&body.owner, &label.owner) {
+            return None;
+        }
         if body.end.is_some() {
             return None;
         }
