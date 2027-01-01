@@ -247,3 +247,233 @@ question about missing work may require an explicit owner observation.
 There is no promise that every prefix can be completed or every driver
 terminates. A completed builder product must satisfy all applicable LLVM
 structural rules. D8 still applies today.
+
+## Architecture and responsibility
+
+The following is the proposed composition of the decisions. Where two
+mechanisms cover one fact, give that fact a single writer. Independent
+checking may still need a separate derivation.
+
+| Question | Authority | Check that remains separate |
+|---|---|---|
+| Which object is this? | Owner and live incarnation, D7 | D16 separates permission to act on it. |
+| What kind of value is it? | Family and dimensions, D3 and D6 | D4 relates the particular operands to the result. |
+| What can I still rely on? | Premises attached to the fact, D12 | D9 controls the duration of a traversal. |
+| Which transition can I perform? | State and consuming authority, D1 and D2 | D17 accounts for everything the transition cannot complete. |
+| Who can create evidence or write the graph? | Restricted issuer and single publisher, D13 | D5 describes actual uses. D8 checks validity independently. |
+| Where should constraints appear? | Smallest relevant capability, D14 | D15 checks what the caller can see and understand. |
+| Is the program correct? | LLVM execution contract and the author of the rewrite, D10 and D13 | D11 records independent evidence. Verification alone does not answer this question. |
+
+### Ownership and identity
+
+One movable owner holds the authoritative graph, including pending work.
+A declaration, a body under construction and its completed definition
+refer to the same function. The application owns its state. A persistent
+session can be returned from a factory, queued and moved between visits.
+It does not keep a writer borrow alive.
+
+**Proposed root contract.** An ordinary owner can admit independent
+typed IDs at a visit. For repeated direct operations, establish a fresh
+invariant domain at an outer module scope, an optional lexical binding
+or a short internal visit. No mandatory TLS, one-context-per-thread rule,
+per-function macro or current global owner. A separately typed brand can
+still distinguish libraries' modules statically. A binder is temporary.
+It cannot be the sole identity carried by an ID returned from a library.
+
+```text
+module instance
+  ├─ function identity
+  │    ├─ block identity and incoming edges
+  │    └─ typed definition identity
+  └─ current exclusive writer
+       └─ one authorized block and append point
+            ├─ short arithmetic reborrow
+            └─ short memory reborrow
+```
+
+[Independent-owner counterexamples](emission/refine/roots/README.md)
+show why pinning, a shared brand, two successful lookups, or invariant
+borrow lifetimes alone cannot establish that two operands belong together.
+Every point must also distinguish the actual local origin. After a
+terminator do not return mutable access to the identity source that
+could reissue an indistinguishable point for a different function.
+Independent modules may have simultaneous writers. Within one module,
+retain one active publication authority. Several pending bodies, disjoint
+handles or outstanding application tasks do not split the shared use lists,
+interner, names or revision counters.
+
+### Lifetime of evidence
+
+| Event | Retain | Re-establish or invalidate |
+|---|---|---|
+| Reborrow the same append point | All local operands already usable there | The short writer loan only |
+| End a visit and move the owner | Exact typed identities, origin and immutable relationships saved intact | Current writer, owner and liveness for independent inputs, availability at this use |
+| Reopen a matched pair | Equality of these same immutable endpoints | New local evidence. Replacing either endpoint needs a new relation. |
+| Extend a predecessor list | PHI identity, admitted result type and recorded occurrences | Inferences depending on the predecessor set, including downstream inferences |
+| Change an operand while keeping the result | Surviving identity and any guaranteed unchanged type | Old occurrence, old computation, dependent matches and analyses |
+| Detach, erase or clone | Detachment can preserve identity. Historical keys remain comparable. | Placement after detach. Erasure retires the ID. A clone needs a new identity and explicit correspondence. |
+| Rebuild a module from analysis | Consumer-owned knowledge and deliberate mapping | All owner-relative relationships in the destination |
+
+A literal observation describes the actual returned constant. An inferred
+constant may depend on the current predecessor set, flags, memory or target
+facts. Saving its bits does not turn the inference into a durable proof.
+A copied typed ID does not follow replacement. A lookup by an old name or
+by a reused numeric slot cannot repair that distinction.
+
+### One immediate emission path
+
+1. **Admit.** Resolve supplied independent identities under the correct
+   owner and local origin, including function-specific caches. Establish
+   eligibility, exact relationships, availability at the use, requested
+   properties and all required target or layout facts.
+2. **Form one operation.** A handwritten public method selects a typed
+   request. A family determines its local constraints and strongest result.
+   A private check connects regular method names to the catalog. Keep
+   the chosen entry point and mode because the same opcode can dispatch
+   to different upstream folding hooks.
+3. **Choose the result.** Use the actual recognized rewrite, an expressly
+   chosen custom substitution, or decline. Reuse an eligible definition
+   directly. Materialize a new constant through its typed interner when
+   necessary. The two pointer creation hooks may require a constrained
+   fresh cast recipe. The writer owns insertion. The [hook inventory](erasure/fold-coverage.md)
+   separates these cases from the ordinary fold hooks.
+4. **Prepare the actual change.** Settle remaining name, schema, literal,
+   capacity, edge and revision effects before dependent writes. A callback
+   can unwind. Never run downstream code or destructors inside a partially
+   applied multi-object change. A constant with operands can publish uses
+   even when no instruction is emitted.
+5. **Publish coherently.** Derive storage, structural registration and
+   invalidation from the admitted change. Preserve the existing
+   [interruption barrier](validity/construction/publication.md). Ordinary
+   refusal leaves an accessible coherent prefix. An interrupted write
+   requires recovery or denial of further access. It cannot be treated
+   as a dropped open writer.
+6. **Return what happened.** The short form returns the semantic result
+   where one exists. Detailed observation can distinguish a new instruction
+   from reuse. A previous instruction used as the answer has its own existing
+   identity. A store has an instruction and no invented data result. A
+   terminator returns the authority actually discharged.
+
+Keep the upstream organization. The inventory and opcode projections belong
+near `instr_types.rs`, option families in `operator.rs`, specialized shape
+rules in `instructions.rs`, stored payloads and structural walks in
+`instruction.rs`, public methods and entry-specific folds in `ir_builder.rs`
+and its folder modules. Keep independent checks in `verifier.rs`. The
+[operation study](erasure/operation-authority.md) compares LLVM's
+Instruction.def and MLIR's declarative operations. A list of names cannot
+derive every semantic rule. No new build-time language is proposed.
+
+### Effect and error contract
+
+A direct signature is earned separately for **every reachable path**.
+The [production effects audit](emission/refine/effects.md) is the baseline
+for that decision. Its older thread-claim example is superseded.
+
+| Operation | Direct once established | Real uncertainty |
+|---|---|---|
+| Create or select an owner | Borrowing an existing coherent owner | Finite identity issuance, registration under current D7, interrupted storage |
+| Declare or define a function | Project its admitted parameters and signature | Symbol policy, exact ABI, linkage, attributes, prior definition, type materialization |
+| Emit arithmetic | Reuse exact available inputs without repeating a width or owner check | Independent operands, literal conversion, unsupported width, remaining interning or publication errors |
+| Build a typed memory access | Select a known field and infer its element | Conflicting named schema, sizedness, target layout, address space, legal alignment, ordering and publication |
+| Name a result | Preserve the existing name on reuse | Local spelling policy, collision search, suffix capacity and exact external symbol rules |
+| Terminate | Consume an admitted position and transition to its actual continuation | Missing edge premises, external input or any unresolved write failure |
+| Reenter or recover | Continue a known coherent open body | Missing work, wrong owner, stale ID, completed body or interrupted publication |
+
+Under the [allocation decision](decisions.md#consequence-for-rust-results),
+ordinary host allocation alone does not make an operation fallible. Finite
+counters, representability, target limits and user errors remain distinct.
+No hidden panic, fallback, delayed printer check or fabricated success.
+Keep a real error on the exact call that can refuse. A caller callback
+returning an error retains its own error contract. A fold decline is a
+successful choice to emit.
+
+**Local naming policy under review.** Offer unnamed and `_named` spellings,
+with the name last. Follow LLVM collision selection for a new local.
+The [working NUL policy](decisions.md#duplicate-names) replaces a local
+NUL with `_` before suffixing. This is a documented Rust convenience and
+an exception to strict spelling. The present validator rejects NUL.
+Never apply the conversion to imported names or exact external symbol
+lookup. A fold spends no instruction name. Do not promise infallible
+naming while suffix exhaustion is reachable.
+
+### Control flow, declarations and completion
+
+A typed declaration fixes the signature, calling convention and applicable
+ABI attributes. Direct calls derive these from that very callee. Register
+mutually recursive declarations first. A legal external declaration can
+stand alone. A required internal definition remains pending. Function
+configuration is separate from the body writer. An explicit rebuild into
+a different function is available to consumers inferring a better signature.
+
+```text
+entry ── 10 ──▶ header ──▶ body
+                  ▲          │
+                  └─ next ───┘
+
+At header, use 10 on entry and next on the backedge.
+One typed definition represents that choice throughout construction.
+```
+
+A block label identifies a destination. An open block writer emits. A
+terminator consumes that writer. Sealing the predecessor list is a separate
+decision. A backedge can extend the inputs to a PHI in an already terminated
+block without reopening its ordinary instruction stream.
+
+* When a target schema is known, bind branch arguments in order and
+  publish each accepted edge with its required contributions. When
+  discovering an explicit PHI, the owner can retain pending incoming
+  slots. Keep an incomplete row out of complete-only observations.
+* Count **edge occurrences**. A switch default and two cases may all
+  reach the same destination. A PHI there needs three contributions from
+  that predecessor with the same definition. A distinct predecessor can
+  supply a different definition. Reject duplicate case keys before changing
+  the graph. Predecessor labels on a PHI describe its value uses. They are
+  not additional block uses.
+* A definition from one branch cannot be assumed available in a sibling.
+  A late bypass can break dominance even after a destination's direct
+  inputs appear settled. Require availability that all allowed growth
+  preserves, constrain that growth, pass a block input or wait. For
+  edge-defined results establish the actual edge. Never manufacture a
+  zero, undef or poison to fill a gap.
+
+| Construction authority | What a successful terminator establishes |
+|---|---|
+| Sole remaining body under a complete grammar | Return the actual surrounding authority. No redundant finish. |
+| One arm of a known split | This arm is closed. The enclosing transition needs the other real arms. |
+| One block in discovered flow | This block is closed. A natural next-block query may establish overall completion via owner state. |
+| Arbitrary producer with outstanding work | The caller can stop, but publication must distinguish complete from incomplete. |
+| Borrowed helper visit | Lend emission only. Use an owning transition for termination. A callback returning unit cannot certify completion. |
+
+[Completion research](validity/construction/recommendation.md) separates
+the end of a borrow from proof of completion. A parent that remains usable
+after both `ret` and `mem::forget` still has builder authority. Only the
+successful consuming path or a real observation can strengthen it.
+
+### Reading, editing and revalidation
+
+Classify on a short read. Traverse typed instruction identities, operand
+occurrences, successors, immediate operand keys and independently resolved
+definitions. Preserve repeated roles. Keep heterogeneous sequences in
+typed positions or owner-bound packets. A deferred replacement table
+needs both payloads and their established relationship. An equality key
+cannot later reconstruct the payloads.
+
+Read-only analysis may accumulate domain knowledge and build a separate
+destination. General editing requires its own authority and must account
+for dependent facts. A saved edit target must still identify the right
+occurrence and computation. An analysis result must still match its owner,
+run and dependencies. These checks are independent. Invalidate conservatively
+where preservation is unproved. A new constant user may change reverse
+uses without changing the body. A restored operand does not automatically
+restore an old analysis.
+
+```text
+external IR → parse where supported → unverified inspection ─┐
+builder     → complete structural product ───────────────────┼→ verify → verified access
+general edit → changed, unverified graph ────────────────────┘
+```
+
+Malformed syntax and unsupported input may fail parsing. An unverified
+reader may report unresolved or malformed relationships. No unchecked
+cast into a verified-only view follows. Full pass, parser and persistent
+SSA designs remain separate work.
