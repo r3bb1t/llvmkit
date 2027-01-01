@@ -6,6 +6,18 @@ publish = false
 
 [workspace]
 
+[features]
+default = ["lexical"]
+lexical = ["refine/lexical"]
+
+[[example]]
+name = "lexical"
+required-features = ["lexical"]
+
+[[example]]
+name = "boundary"
+required-features = ["lexical"]
+
 [dependencies]
 refine = { path = "..", default-features = false, features = ["roots"] }
 

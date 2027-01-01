@@ -73,3 +73,9 @@ loans, error recovery, retained IDs and a consuming entry.
 [Compare external IDs, batched admission and live reborrows](boundary.md).
 The separately compiled [peer](peer/src/lib.rs) requires no context
 provided by the application.
+
+## Editor and macro-free configuration
+
+[Editor findings](editor.md) explain how the context parameter disappeared
+from ordinary method completion. The check driver has an additional
+`--no-macro` configuration that excludes the lexical guard dependency.

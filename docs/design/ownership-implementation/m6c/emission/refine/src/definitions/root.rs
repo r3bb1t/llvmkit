@@ -116,8 +116,10 @@ impl<'v, S: Signature, R, B: ModuleBrand> Definition<'v, S, R, B> {
 }
 
 /// Lexical roots never share a constructor with temporarily borrowed roots.
+#[cfg(feature = "lexical")]
 pub struct Lexical<'id>(Exact<&'id ()>);
 
+#[cfg(feature = "lexical")]
 #[doc(hidden)]
 pub mod expansion {
     use super::*;
@@ -206,5 +208,15 @@ impl<S: Signature, O, B: ModuleBrand> FunctionBuilder<'_, S, O, B> {
             confinement: PhantomData,
         };
         run(&mut entry)
+    }
+}
+
+impl<R> Context<R> {
+    /// Explicit driver comparison. Does not add a context argument to unbound definitions.
+    pub fn entry<'s, 'v, S: Signature, O, B: ModuleBrand>(
+        &'v mut self,
+        body: FunctionBuilder<'s, S, O, B>,
+    ) -> Block<'s, Point<'v, R, B>, S, O, B> {
+        body.borrow_context(self)
     }
 }

@@ -234,7 +234,12 @@ pub struct Block<'s, P, S, O = (), B: ModuleBrand = DynBrand> {
 }
 impl<'s, S: Signature, O, B: ModuleBrand> FunctionBuilder<'s, S, O, B> {
     /// Open the entry block under a reusable exclusive context.
-    pub fn entry<'v, R>(self, _: &'v mut Context<R>) -> Block<'s, Point<'v, R, B>, S, O, B> {
+    #[cfg(feature = "legacy-claim")]
+    pub fn entry<'v, R>(self, cx: &'v mut Context<R>) -> Block<'s, Point<'v, R, B>, S, O, B> {
+        self.borrow_context(cx)
+    }
+    #[cfg(any(feature = "legacy-claim", feature = "roots"))]
+    fn borrow_context<'v, R>(self, _: &'v mut Context<R>) -> Block<'s, Point<'v, R, B>, S, O, B> {
         Block {
             module: self.m,
             stamp: PhantomData,

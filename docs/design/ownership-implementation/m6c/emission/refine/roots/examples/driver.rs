@@ -3,7 +3,7 @@
 use roots::{explicit::Context, *};
 type Sum = fn(i64, i64) -> i64;
 fn define(owner: &mut Module, cx: &mut Context<impl Sized>, name: &str) -> Result<(), Error> {
-    let mut entry = owner.add_function::<Sum>(name)?.entry(cx);
+    let mut entry = cx.entry(owner.add_function::<Sum>(name)?);
     let (x, y) = entry.params();
     let v = entry.int_add(x, y);
     entry.ret(v);
@@ -19,8 +19,8 @@ fn main() -> Result<(), Error> {
         }
         let (mut left, mut right) = cx.split();
         let (a, b) = owners.split_at_mut(1);
-        let mut x = a[0].add_function::<Sum>("parallel")?.entry(&mut left);
-        let mut y = b[0].add_function::<Sum>("parallel")?.entry(&mut right);
+        let mut x = left.entry(a[0].add_function::<Sum>("parallel")?);
+        let mut y = right.entry(b[0].add_function::<Sum>("parallel")?);
         let (i, j) = x.params();
         let one = x.int_add(i, j);
         let (i, j) = y.params();

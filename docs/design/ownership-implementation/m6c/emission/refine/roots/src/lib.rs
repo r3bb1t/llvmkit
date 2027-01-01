@@ -10,10 +10,12 @@ pub mod explicit {
     pub use refine::Context;
 }
 
+#[cfg(feature = "lexical")]
 #[doc(hidden)]
 pub use refine::root::expansion;
 
 /// Bind a module once for this lexical region. The owner remains a normal value.
+#[cfg(feature = "lexical")]
 #[macro_export]
 macro_rules! bind_module {
     ($name:ident = $owner:expr) => {

@@ -10,11 +10,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from oracle import check_tools, verify
 
 
-def run(toolchain):
+def run(toolchain, lexical):
     tc = "+" + toolchain
     sp.run(["rustc", tc, "-V"], check=True)
     check_tools()
-    cargo = sp.run(["cargo", tc, "build", "--locked", "--lib", "--examples",
+    selection = [] if lexical else ["--no-default-features"]
+    cargo = sp.run(["cargo", tc, "build", "--locked", "--lib", "--examples", *selection,
                     "--message-format=json"], stdout=sp.PIPE, text=True)
     libs = {}
     dirs = set()
@@ -28,6 +29,7 @@ def run(toolchain):
         name = row["target"]["name"]
         if name == "refine":
             assert "roots" in row["features"] and "legacy-claim" not in row["features"]
+            assert ("lexical" in row["features"]) == lexical
             print("refine features", row["features"])
         for path in row["filenames"]:
             dirs.add(str(Path(path).parent))
@@ -37,6 +39,9 @@ def run(toolchain):
             callers.append(row["executable"])
     cargo.check_returncode()
     assert callers and "refine" in libs
+    if not lexical:
+        assert "generativity" not in libs
+        print("No lexical guard dependency")
     for executable in callers:
         out = sp.check_output([executable], text=True)
         assert out.startswith("; case "), executable
@@ -53,6 +58,8 @@ def run(toolchain):
             sp.run([exe], check=True)
         count = 0
         for spec in sorted(Path("controls").glob("*.json")):
+            if spec.stem == "lexical" and not lexical:
+                continue
             command = [*rust, str(spec.with_suffix(".rs")), *flags]
             sp.run(command, check=True)
             sp.run([exe], check=True)
@@ -67,4 +74,4 @@ def run(toolchain):
 
 
 if __name__ == "__main__":
-    run(sys.argv[1])
+    run(sys.argv[1], "--no-macro" not in sys.argv)
