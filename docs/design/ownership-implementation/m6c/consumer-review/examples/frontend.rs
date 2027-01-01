@@ -45,12 +45,12 @@ fn generate<R>(m: &mut Bound<'_, R>, name: &str, abi: Abi) -> Result<(), Error> 
             let out = plan.with(|width| {
                 let x = b.extend(x, width);
                 let y = b.extend(y, width);
-                let mut reg = b.initialized(x);
+                let mut reg = x;
                 for _ in 0..2 {
-                    let sum = b.int_add(reg.read(), y);
-                    reg.assign(sum);
+                    let sum = b.int_add(reg, y);
+                    reg = sum;
                 }
-                b.back_to_i64(reg.read())
+                b.back_to_i64(reg)
             });
             b.ret(out);
         }

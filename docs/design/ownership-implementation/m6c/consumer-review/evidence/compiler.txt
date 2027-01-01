@@ -1,3 +1,6 @@
+no_attached type error[E0599]: no method named `assign` found for struct `Block<'_, fn(i64, i64) -> i64, Point<'_, Lexical<'_>>>` in the current scope
+wrong_assign type error[E0308]: mismatched types
+claim_twice type error[E0382]: use of moved value: `f`
 two_plans type error[E0521]: borrowed data escapes outside of closure
 wrong_layout type error[E0308]: mismatched types
 retain_mixed type error[E0521]: borrowed data escapes outside of closure

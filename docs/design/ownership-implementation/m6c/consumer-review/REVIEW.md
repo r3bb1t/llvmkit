@@ -90,12 +90,12 @@ let plan = Extension::from_i64(width)?;
 let out = plan.with(|width| {
     let x = b.extend(x, width);
     let y = b.extend(y, width);
-    let mut reg = b.initialized(x);
+    let mut reg = x;
     for _ in 0..2 {
-        let sum = b.int_add(reg.read(), y);
-        reg.assign(sum);
+        let sum = b.int_add(reg, y);
+        reg = sum;
     }
-    b.back_to_i64(reg.read())
+    b.back_to_i64(reg)
 });
 b.ret(out);
 ```
@@ -106,12 +106,12 @@ let left = dyn_math.zext_to(x, widths[0])?;
 let right = dyn_math.zext_to(y, widths[1])?;
 let pair = dyn_math.match_width(left, right)?;
 let result = pair.with(|a, b| {
-    let mut reg = dyn_math.initialized(a);
+    let mut reg = a;
     for _ in 0..3 {
-        let t = twice(&mut dyn_math, reg.read());
-        reg.assign(dyn_math.int_add(t, b));
+        let t = twice(&mut dyn_math, reg);
+        reg = dyn_math.int_add(t, b);
     }
-    dyn_math.back_to_i64(reg.read())
+    dyn_math.back_to_i64(reg)
 });
 dyn_math.ret(result);
 ```
@@ -207,19 +207,71 @@ permit it. Layout survives here. A local value fails in the other body.
 
 ```rust
 let head = b.destination::<Ptr<i64>>();
-let mut saved = b.var::<Ptr<i64>>().poison();
+let mut saved = b.local::<Ptr<i64>>().poison();
 saved.assign(p);
 let join = b.br(head.with_args(saved.read()));
 let v = join.param();
 join.ret(v);
 ```
 
-The test deliberately uses a single guaranteed predecessor. **Target**
+Here `saved` is a **Rust local**. The test deliberately uses a single guaranteed predecessor. **Target**
 a general branch consumes its source only. Keep the destination as
 a durable block key and visit it independently. Do not imply that every
 branch grants a new block or seals its predecessors. The
 [mixed-SSA contract](../mixed/decision.md) continues to govern declared
 argument order, automatic PHIs, repeated edges and late predecessors.
+
+### Local variables and graph-owned SSA
+
+**Use ordinary Rust locals by default.** The reg in the dynamic loops
+does not implicitly write a successor or change a later visit. The lab's
+`local::<T>().poison()` is a straight-line initialization control only.
+A Rust variable and an explicit typed poison value suffice for that use.
+
+[Compiled attached case](examples/attached.rs) · [IR](evidence/attached.ll)
+
+```rust
+let f = o.define(&d)?;
+let (x, y) = f.params();
+let (mut b, reg) = f.ssa_entry::<i64>(x);
+let old = b.read(&reg);
+let next = b.int_add(old, y);
+b.assign(&reg, next);
+let key = reg.id();
+```
+
+The single-slot test atomically claims SSA and initializes one variable
+at entry. Forgetting the writer leaves its actual binding in a module
+side table. `resume_ssa(&d, &key)?` returns a new admitted variable and
+writer. The original slot still holds the sum. The client cannot issue
+another plain entry, use a variable from a different function or change
+its kind. A variable ID never resolves as the saved add. Ordinary bodies
+allocate no side records. The test has one extra empty Vec header per
+module and linear lookup. It does not duplicate the optional SSA engine.
+
+**Target for multiple variables**, retaining the base's graph authority.
+The consuming `f.ssa()` claims the function before creating the first
+block. A previously observed independent function key requires a checked
+claim. Only the attached writer exposes variable operations. Here `b`
+is the resulting entry writer, `x` an available i64.
+
+```rust
+let mut b = f.ssa().entry();
+let count = b.var::<i64>();
+let count = b.initialize(count, x);
+let old = b.read(&count);
+let next = b.int_add(old, 1i64);
+b.assign(&count, next);
+```
+
+The initialization transition establishes that particular path.
+`b.initialized(x)` may combine declaration and initialization on the
+attached writer. An explicit poison policy takes a different transition.
+An admitted dynamic schema selects the same typed declaration operation.
+At a join a path-local initialized handle cannot be reused as proof
+for missing predecessors. A checked general read may create PHIs.
+No assignment is possible through an ordinary application key alone.
+Only the single straight-line form above is implemented in this laboratory.
 
 ### Concrete and classified readers
 
@@ -276,8 +328,8 @@ function. It cannot certify general dominance, editing or loop sealing.
 
 The width-dispatch microprobe yielded 17, 7 and 1 unoptimized slot bodies
 for surface-generic, canonical-generic and shared code, then 7, 7 and 1
-at O3. Median warm metadata times were 68.5, 76.2 and 74.5 ms, object
-times 135.8, 100.2 and 103.6 ms. Samples overlap and include large outliers.
+at O3. Median warm metadata times were 93.9, 85.3 and 89.6 ms, object
+times 147.7, 111.1 and 117.9 ms. Samples overlap and include large outliers.
 Keep small canonical typed fronts over a shared implementation where
 the shared code can preserve the required relationships. No speed ranking
 or production budget follows from seven samples. The consolidated

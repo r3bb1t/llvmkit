@@ -103,7 +103,7 @@ impl<R> Bound<'_, R> {
     }
     pub fn declare<S: Signature>(&mut self, name: &str) -> Result<Declaration<S>, Error> {
         let place = self.vacant(Name::new(name)?)?;
-        let body = insert::<S>(place.module, place.label, false);
+        let (body, _) = insert::<S>(place.module, place.label, false);
         Ok(Declaration {
             label: body.label.clone(),
             owner: body.owner,
@@ -137,7 +137,7 @@ impl<R> Bound<'_, R> {
             return Err(Error::Foreign);
         }
         let body = self.module.bodies.get_mut(d.body).ok_or(Error::Absent)?;
-        if body.joined {
+        if body.joined || self.module.attached.iter().any(|x| x.body == body.body) {
             return Err(Error::Unsupported);
         }
         if !body.defined || body.done {
@@ -164,6 +164,7 @@ impl<R> Bound<'_, R> {
         }
         body.defined = true;
         Ok(Function {
+            attached: &mut self.module.attached,
             body,
             stamp: PhantomData,
         })
@@ -175,12 +176,18 @@ impl<'m, R> Vacant<'m, R> {
     }
 }
 fn start<'a, S: Signature, R>(m: &'a mut Module, label: String) -> Function<'a, S, Point<'a, R>> {
+    let (body, attached) = insert::<S>(m, label, true);
     Function {
-        body: insert::<S>(m, label, true),
+        body,
+        attached,
         stamp: PhantomData,
     }
 }
-fn insert<S: Signature>(m: &mut Module, label: String, defined: bool) -> &mut Body {
+fn insert<S: Signature>(
+    m: &mut Module,
+    label: String,
+    defined: bool,
+) -> (&mut Body, &mut Vec<Attachment>) {
     let header = S::header(Key(()), &label);
     let body = Body {
         owner: m.owner,
@@ -196,7 +203,7 @@ fn insert<S: Signature>(m: &mut Module, label: String, defined: bool) -> &mut Bo
         next: 0,
         admissions: 0,
     };
-    m.bodies.push_mut(body)
+    (m.bodies.push_mut(body), &mut m.attached)
 }
 
 pub struct Global {
@@ -276,5 +283,115 @@ impl<P> Pointer<Opaque, P> {
     /// Explicit call-site interpretation. No claim about the target's ABI.
     pub fn as_callee<S: Signature>(self) -> Callee<'static, S, P> {
         Callee(Target::Indirect(self.0.atom), PhantomData)
+    }
+}
+
+// One initialized variable, one straight-line point per function. Test the
+// distinction between a Rust local and an exclusively attached binding.
+pub(super) struct Attachment {
+    body: usize,
+    current: Source,
+}
+pub struct AssignedVar<K, P>(u64, usize, Inv<(K, P)>);
+pub struct VariableId<K>(u64, usize, Inv<K>);
+impl<K, P> AssignedVar<K, P> {
+    pub fn id(&self) -> VariableId<K> {
+        VariableId(self.0, self.1, PhantomData)
+    }
+}
+pub struct WithSsa<'a, S, K, P> {
+    block: Block<'a, S, P>,
+    slot: &'a mut Source,
+    schema: Inv<K>,
+}
+impl<'a, S: Signature, P> Function<'a, S, P> {
+    pub fn ssa_entry<T: Type>(
+        self,
+        init: Local<T, P>,
+    ) -> (WithSsa<'a, S, T::Key, P>, AssignedVar<T::Key, P>) {
+        let key = AssignedVar(self.body.owner, self.body.body, PhantomData);
+        let slot = self.attached.push_mut(Attachment {
+            body: self.body.body,
+            current: raw::<T, P>(init),
+        });
+        let block = Block {
+            emit: Emitter {
+                body: self.body,
+                stamp: PhantomData,
+            },
+            stamp: PhantomData,
+        };
+        (
+            WithSsa {
+                block,
+                slot: &mut slot.current,
+                schema: PhantomData,
+            },
+            key,
+        )
+    }
+}
+impl<R> Bound<'_, R> {
+    pub fn resume_ssa<S: Signature, K: Kind>(
+        &mut self,
+        d: &Declaration<S>,
+        var: &VariableId<K>,
+    ) -> Result<
+        (
+            WithSsa<'_, S, K, Point<'_, R>>,
+            AssignedVar<K, Point<'_, R>>,
+        ),
+        Error,
+    > {
+        if self.module.owner != d.owner || d.owner != var.0 || d.body != var.1 {
+            return Err(Error::Foreign);
+        }
+        let body = self.module.bodies.get_mut(d.body).ok_or(Error::Absent)?;
+        if body.done {
+            return Err(Error::Closed);
+        }
+        let slot = self
+            .module
+            .attached
+            .iter_mut()
+            .find(|x| x.body == d.body)
+            .ok_or(Error::Absent)?;
+        let block = Block {
+            emit: Emitter {
+                body,
+                stamp: PhantomData,
+            },
+            stamp: PhantomData,
+        };
+        Ok((
+            WithSsa {
+                block,
+                slot: &mut slot.current,
+                schema: PhantomData,
+            },
+            AssignedVar(d.owner, d.body, PhantomData),
+        ))
+    }
+}
+impl<'a, S, K, P> Deref for WithSsa<'a, S, K, P> {
+    type Target = Emitter<'a, P>;
+    fn deref(&self) -> &Self::Target {
+        &self.block
+    }
+}
+impl<S, K, P> DerefMut for WithSsa<'_, S, K, P> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.block
+    }
+}
+impl<S: Signature, K: Kind, P> WithSsa<'_, S, K, P> {
+    pub fn assign(&mut self, _: &AssignedVar<K, P>, x: K::Value<P>) {
+        *self.slot = K::raw(Key(()), x)
+    }
+    pub fn read(&self, _: &AssignedVar<K, P>) -> K::Value<P> {
+        K::wrap(Key(()), *self.slot)
+    }
+    pub fn ret(self, x: Local<S::Return, P>) {
+        self.block.ret(x)
     }
 }

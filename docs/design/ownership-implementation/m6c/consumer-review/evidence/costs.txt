@@ -55,15 +55,15 @@ define void @_ZN5meter8discover17h0cec9ad05d4dcc87E(ptr dead_on_unwind noalias n
   br label %bb1
   ret void
 rustc caller trials (warm, milliseconds)
-metadata surface median 68.5 samples [47.5, 45.3, 185.6, 68.5, 116.7, 59.7, 74.4]
-metadata canonical median 76.2 samples [45.6, 462.8, 88.6, 112.0, 72.5, 61.9, 76.2]
-metadata shared median 74.5 samples [46.1, 48.1, 99.2, 74.5, 110.4, 73.6, 77.4]
+metadata surface median 93.9 samples [71.0, 93.0, 136.5, 191.1, 75.7, 93.9, 125.8]
+metadata canonical median 85.3 samples [70.4, 212.6, 65.0, 75.4, 102.1, 109.5, 85.3]
+metadata shared median 89.6 samples [219.5, 231.5, 56.2, 70.2, 89.6, 124.7, 68.8]
 surface opt 0 slot bodies 17
 surface opt 3 slot bodies 7
 canonical opt 0 slot bodies 7
 canonical opt 3 slot bodies 7
 shared opt 0 slot bodies 1
 shared opt 3 slot bodies 1
-obj surface median 135.8 samples [125.0, 126.0, 126.2, 218.6, 207.1, 290.4, 135.8]
-obj canonical median 100.2 samples [127.4, 122.5, 83.2, 77.9, 84.2, 139.3, 100.2]
-obj shared median 103.6 samples [100.5, 121.9, 86.1, 103.6, 645.1, 95.6, 122.2]
+obj surface median 147.7 samples [101.9, 106.4, 158.1, 116.2, 175.2, 147.7, 276.2]
+obj canonical median 111.1 samples [94.8, 91.3, 124.3, 111.1, 223.0, 113.2, 78.7]
+obj shared median 117.9 samples [117.9, 182.0, 150.3, 108.2, 78.3, 128.0, 84.8]

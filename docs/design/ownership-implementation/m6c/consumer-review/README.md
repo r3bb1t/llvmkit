@@ -1,5 +1,9 @@
 # Consumer API investigation
 
+**Offline visual guide** · [ZIP](review.zip) · [Print edition](guide.pdf)
+· [HTML](review.html). Download the ZIP and open `index.html` after extraction.
+Raw GitHub HTML can display the source. Use the PDF for inline reading.
+
 Start with the [recommendations and future reference](REVIEW.md).
 The [burden inventory](inventory.md) links current limitations to the
 consolidated baseline. [Refusal audit](fallibility.md) gives the counterexamples.
@@ -186,7 +190,38 @@ The latter cost probe needs curl and tar or a local STATS_ALLOC_CRATE
 archive and tar. Results include all caller samples after one warm-up,
 rotating order across 102 public projections per compilation. Timings
 include rustc startup and metadata loading and exclude the library build.
-The nine replayed cases pass both profiles. The 53 external snippets
-include eight acceptances, 36 type rejections and nine const-evaluation
+The ten replayed cases pass both profiles. The 56 external snippets
+include eight acceptances, 39 type rejections and nine const-evaluation
 failures requiring code generation. Earlier snapshots remain historical.
 The later editor log supersedes them for the current prototype.
+
+## Attached vs local bindings
+
+[One initialized slot](examples/attached.rs) · [result](evidence/attached.ll).
+This follow-up resolved an ambiguity in the earlier ergonomics experiment.
+The automatic component belongs to the function from the start. In this
+limited model consuming the fresh function claims it and initializes the
+single variable before ordinary emission. The owner retains the authoritative
+slot after mem::forget. Plain resume, a wrong function, a second claim and
+an incompatible assignment fail. An application never restores a binding
+from copied internal storage. The dynamic math loops instead use ordinary
+Rust locals. They require no attachment. The local poison test is separate.
+The corresponding production direction is in [the reference](REVIEW.md#local-variables-and-graph-owned-ssa).
+
+## Visual reproduction
+
+Using Python with Pygments 2.21.0, Playwright and local Chromium, run
+
+```sh
+python3 visual.py
+python3 visual_check.py /tmp/llvmkit-review.pdf
+```
+
+Run the check without a PDF path to skip screenshots and print output.
+The script loads the standalone document from memory with networking
+disabled. Each of twelve examples is checked at 390×840 and 1440×940.
+Use the menu to switch chapters. Select a green line to see the actual
+hover. The inspector menu contains recorded navigation and type hints.
+The recovery chapter has a real execution log instead of an editor probe.
+The printable companion uses one chapter per page. The ZIP contains
+exactly the HTML file as index.html. No network assets or hosted services.

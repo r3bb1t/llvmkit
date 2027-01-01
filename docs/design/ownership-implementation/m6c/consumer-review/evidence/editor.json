@@ -1,4 +1,135 @@
 {
+  "examples/attached.rs": {
+    "hints": [
+      [
+        6,
+        ": Module"
+      ],
+      [
+        7,
+        ": Declaration<fn(i64, i64) -> …>"
+      ],
+      [
+        7,
+        ": VariableId<I<64>>"
+      ],
+      [
+        9,
+        ": Declaration<fn(i64, i64) -> …>"
+      ],
+      [
+        10,
+        ": Function<'_, fn(i64, i64) -> …, …>"
+      ],
+      [
+        11,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        11,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        12,
+        ": WithSsa<'_, fn(i64, i64) -> …, …, …>"
+      ],
+      [
+        12,
+        ": AssignedVar<I<64>, Point<'_, …>>"
+      ],
+      [
+        13,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        14,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        16,
+        ": VariableId<I<64>>"
+      ],
+      [
+        20,
+        ": Bound<'_, Root<'_>>"
+      ],
+      [
+        22,
+        ": Declaration<fn(i64, i64) -> …>"
+      ],
+      [
+        24,
+        ": WithSsa<'_, fn(i64, i64) -> …, …, …>"
+      ],
+      [
+        24,
+        ": AssignedVar<I<64>, Point<'_, …>>"
+      ],
+      [
+        25,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        26,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        29,
+        "= {unknown}"
+      ]
+    ],
+    "hover key = reg.id": "```rust\nlet key: VariableId<I<64>>\n```\n\n---\n\nsize = 16 (0x10), align = 0x8, no Drop",
+    "hover previous = b.read": "```rust\nlet previous: IntValue<I<64>, Point<'_, Root<'_>>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "definition b.assign(&reg": [
+      "src/symbols.rs:388"
+    ],
+    "completion b.assign(&reg": [
+      "admit",
+      "admit_pair",
+      "admit_pointer",
+      "alloca",
+      "arguments",
+      "array_gep",
+      "assign",
+      "back_to_i64",
+      "bind_callee",
+      "buffer",
+      "call",
+      "call_runtime",
+      "emit_call",
+      "extend",
+      "extend_to_i64",
+      "extract",
+      "fadd",
+      "field_gep",
+      "global",
+      "int_add",
+      "int_mul",
+      "into",
+      "load",
+      "load_integer",
+      "local",
+      "match_width",
+      "null",
+      "plain",
+      "read",
+      "ret",
+      "select_pointer",
+      "store",
+      "trunc",
+      "try_into",
+      "variadic",
+      "vector_add",
+      "vector_eq",
+      "zext",
+      "zext_to"
+    ],
+    "completion reg.id()": [
+      "id",
+      "into",
+      "try_into"
+    ]
+  },
   "examples/retained.rs": {
     "hints": [
       [
@@ -107,7 +238,7 @@
       ],
       [
         50,
-        ": Assigned<IntValue<Same<'_>, …>>"
+        ": IntValue<Same<'_>, Point<'_, …>>"
       ],
       [
         57,
@@ -235,7 +366,7 @@
       ],
       [
         48,
-        ": Assigned<IntValue<Same<'_>, …>>"
+        ": IntValue<Same<'_>, Point<'_, …>>"
       ],
       [
         50,
@@ -329,7 +460,7 @@
       "try_from",
       "try_into"
     ],
-    "hover reg = b.initialized": "```rust\nlet mut reg: Assigned<IntValue<Same<'_>, Point<'_, R>>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
+    "hover reg = x": "```rust\nlet mut reg: IntValue<Same<'_>, Point<'_, R>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
     "hover sum = b.int_add(reg": "```rust\nlet sum: IntValue<Same<'_>, Point<'_, R>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
     "references fn generate<": [
       "examples/frontend.rs:74"
@@ -496,8 +627,8 @@
   },
   "src/lists.rs": {
     "implementation pub trait CallInput": [
-      "src/lists.rs:90",
-      "src/lists.rs:96"
+      "src/lists.rs:96",
+      "src/lists.rs:90"
     ]
   },
   "examples/session.rs": {
@@ -607,12 +738,12 @@
         "= {unknown}"
       ]
     ],
-    "hover reg = out.var": "```rust\nlet mut reg: Assigned<IntValue<I<64>, P>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover reg = out.local": "```rust\nlet mut reg: Assigned<IntValue<I<64>, P>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
     "hover head = b.destination": "```rust\nlet head: Destination<Ptr<I<64>>, Point<'_, Root<'_>>>\n```\n\n---\n\nsize = 0, align = 0x1, no Drop",
     "hover join = b.br": "```rust\nlet join: Join<'_, fn(Ptr<i64>) -> Ptr<i64>, Ptr<I<64>>, Point<'_, Root<'_>>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
     "hover previous = entry.admit": "```rust\nlet previous: IntValue<I<64>, Point<'_, Lexical<'_>>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
     "definition join = b.br": [
-      "src/session.rs:43"
+      "src/session.rs:40"
     ],
     "definition saved.assign": [
       "src/session.rs:9"
@@ -1014,12 +1145,12 @@
       "fadd",
       "field_gep",
       "global",
-      "initialized",
       "int_add",
       "int_mul",
       "into",
       "load",
       "load_integer",
+      "local",
       "match_width",
       "null",
       "params",
@@ -1029,7 +1160,6 @@
       "store",
       "trunc",
       "try_into",
-      "var",
       "variadic",
       "vector_add",
       "vector_eq",
@@ -1037,7 +1167,7 @@
       "zext_to"
     ],
     "definition second = block.call": [
-      "src/symbols.rs:247"
+      "src/symbols.rs:254"
     ]
   },
   "examples/vectors.rs": {
@@ -1136,13 +1266,13 @@
       "src/memory.rs:199"
     ],
     "references pub fn field_gep": [
+      "examples/frontend.rs:35",
+      "examples/frontend.rs:36",
       "examples/records.rs:31",
       "examples/records.rs:32",
       "examples/records.rs:38",
       "examples/records.rs:62",
-      "examples/records.rs:64",
-      "examples/frontend.rs:35",
-      "examples/frontend.rs:36"
+      "examples/records.rs:64"
     ]
   },
   "examples/program.rs": {
@@ -1237,7 +1367,7 @@
       ],
       [
         31,
-        ": Assigned<IntValue<Same<'_>, …>>"
+        ": IntValue<Same<'_>, Point<'_, …>>"
       ],
       [
         33,
@@ -1290,12 +1420,12 @@
       "fadd",
       "field_gep",
       "global",
-      "initialized",
       "int_add",
       "int_mul",
       "into",
       "load",
       "load_integer",
+      "local",
       "match_width",
       "null",
       "params",
@@ -1305,7 +1435,6 @@
       "store",
       "trunc",
       "try_into",
-      "var",
       "variadic",
       "vector_add",
       "vector_eq",
@@ -1331,12 +1460,12 @@
       "fadd",
       "field_gep",
       "global",
-      "initialized",
       "int_add",
       "int_mul",
       "into",
       "load",
       "load_integer",
+      "local",
       "match_width",
       "null",
       "plain",
@@ -1344,7 +1473,6 @@
       "store",
       "trunc",
       "try_into",
-      "var",
       "variadic",
       "vector_add",
       "vector_eq",
@@ -1468,6 +1596,7 @@
       "into",
       "lookup",
       "resume",
+      "resume_ssa",
       "try_into",
       "vacant"
     ]
@@ -1492,6 +1621,7 @@
       "examples/calls.rs:22",
       "examples/symbols.rs:32",
       "examples/symbols.rs:41",
+      "examples/attached.rs:14",
       "examples/session.rs:20",
       "examples/program.rs:6",
       "examples/program.rs:12",

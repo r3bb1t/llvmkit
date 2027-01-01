@@ -4,6 +4,11 @@ import subprocess as sp
 from pathlib import Path
 import sys
 cases={
+"attached":("""define i32 @main() {
+    %r = call i64 @track(i64 15, i64 6)
+    %n = trunc i64 %r to i32
+    ret i32 %n
+}""",42),
 "retained":("""define i32 @main() {
     %x = call i64 @second(i64 4)
     %r = call i64 @first(i64 31, i64 %x)

@@ -110,6 +110,7 @@ pub struct Module {
     owner: u64,
     bodies: Vec<Body>,
     unnamed: usize,
+    attached: Vec<Attachment>,
 }
 struct Body {
     owner: u64,
@@ -156,6 +157,7 @@ pub struct Bound<'a, R> {
     stamp: Inv<R>,
 }
 pub struct Function<'a, S, P> {
+    attached: &'a mut Vec<Attachment>,
     body: &'a mut Body,
     stamp: Inv<(S, P)>,
 }
@@ -193,6 +195,7 @@ impl Module {
             owner,
             bodies: Vec::new(),
             unnamed: 0,
+            attached: Vec::new(),
         })
     }
     pub fn scope<T>(&mut self, f: impl for<'r> FnOnce(Bound<'_, Root<'r>>) -> T) -> T {

@@ -76,3 +76,8 @@ Rejecting empty buffers applies only to first-slot eligibility.
 Host layout, counts and compiler trials are Rust-only experiments.
 costs.py pins stats_alloc 0.1.10 to the digest in the crates.io index.
 This is isolated measurement instrumentation, outside the implementation.
+
+The attached.rs run uses LangRef add and mul, (15+6)×2 = 42. The exclusive
+one-slot attachment, competing writer and initialization tests are Rust
+controls for the existing M6C claim rules. They have no C++ counterpart.
+The viewer reads these exact captured transcripts and compiler responses.

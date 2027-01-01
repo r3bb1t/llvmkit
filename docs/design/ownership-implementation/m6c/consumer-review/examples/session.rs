@@ -16,7 +16,7 @@ fn add<P>(
     a: IntValue<I<64>, P>,
     b: IntValue<I<64>, P>,
 ) -> IntValue<I<64>, P> {
-    let mut reg = out.var::<i64>().assign(a);
+    let mut reg = out.local::<i64>().assign(a);
     let sum = out.int_add(reg.read(), b);
     reg.assign(sum);
     reg.read()
@@ -69,7 +69,7 @@ fn main() -> Result<(), Error> {
         let b = m.add_function::<fn(Ptr<i64>) -> Ptr<i64>>("edge")?.entry();
         let (p,) = b.params();
         let head = b.destination::<Ptr<i64>>();
-        let mut saved = b.var::<Ptr<i64>>().poison();
+        let mut saved = b.local::<Ptr<i64>>().poison();
         saved.assign(p);
         let join = b.br(head.with_args(saved.read()));
         let v = join.param();

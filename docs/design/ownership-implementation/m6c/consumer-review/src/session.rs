@@ -19,12 +19,9 @@ impl<K: Kind, P> Empty<K, P> {
     }
 }
 impl<P> Emitter<'_, P> {
-    pub fn var<T: Type>(&self) -> Empty<T::Key, P> {
+    pub fn local<T: Type>(&self) -> Empty<T::Key, P> {
         let () = T::Key::CHECK;
         Empty(self.body.source(Atom::Poison), PhantomData)
-    }
-    pub fn initialized<W: Exact>(&self, x: IntValue<W, P>) -> Assigned<IntValue<W, P>> {
-        Assigned(x)
     }
 }
 /// An append-only one-predecessor grammar for comparing call spelling.

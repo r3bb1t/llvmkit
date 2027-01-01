@@ -22,6 +22,10 @@ records="""#[derive(IrStruct)] struct A{a:i32,b:i64}
 #[derive(IrStruct)] struct B{a:i32,b:i64}
 let p=e.alloca::<A>();"""
 tests={
+"no_attached":("let mut local=e.local::<i64>().assign(a);e.assign(&local,b);","E0599"),
+"wrong_assign":("e.ret(a);let f=o.fresh::<fn(i64,i32)->i64>();let (x,y)=f.params();let (mut s,r)=f.ssa_entry::<i64>(x);s.assign(&r,y);","E0308"),
+"claim_twice":("e.ret(a);let f=o.fresh::<fn(i64)->i64>();let (x,)=f.params();let _s=f.ssa_entry::<i64>(x);f.entry();","E0382"),
+
 "two_plans":("let x=Extension::from_i64(137)?; let y=Extension::from_i64(139)?;x.with(|w| y.with(|z|{let v=e.extend(a,w);let u=e.extend(b,z);e.int_add(v,u).bits()}));","E0521"),
 
 "wrong_layout":("let x=Words::new(4).on32()?;e.buffer(&x);","E0308"),
@@ -40,8 +44,8 @@ tests={
 "ambiguous":("trait Right<W>{} impl Right<I<64>> for i64{} impl Right<I<64>> for u64{} fn n(_:impl Right<I<64>>){ } n(4);","E0277"),
 "associated_native":("trait Has{type V;} impl Has for I<64>{type V=i64;} fn n<W:Has>(_:IntValue<W,impl Sized>,_:W::V){} n(a,4);",""),
 
-"uninit":("let v=e.var::<i64>();v.read();","E0599"),
-"assign":("let mut v=e.var::<i32>().poison();v.assign(a);","E0308"),
+"uninit":("let v=e.local::<i64>();v.read();","E0599"),
+"assign":("let mut v=e.local::<i32>().poison();v.assign(a);","E0308"),
 "edge":("let d=e.destination::<i32>();e.br(d.with_args(a));","E0308"),
 "branch_after":("let d=e.destination::<i64>();e.br(d.with_args(a));e.ret(a);","E0382"),
 

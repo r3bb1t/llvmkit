@@ -47,11 +47,11 @@ impl Work {
             let mut b = m.resume(&self.function)?;
             let pair = b.admit_pair(self.pair)?;
             let result = pair.with(|x, y| {
-                let mut reg = b.initialized(x);
+                let mut reg = x;
                 for _ in 0..3 {
-                    reg.assign(b.int_add(reg.read(), y));
+                    reg = b.int_add(reg, y);
                 }
-                b.back_to_i64(reg.read())
+                b.back_to_i64(reg)
             });
             b.ret(result);
             Ok::<_, Error>(())

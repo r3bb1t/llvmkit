@@ -28,12 +28,12 @@ fn compile<R>(m: &mut Bound<'_, R>, widths: [u32; 2]) -> Result<(), Error> {
     let right = dyn_math.zext_to(y, widths[1])?;
     let pair = dyn_math.match_width(left, right)?;
     let result = pair.with(|a, b| {
-        let mut reg = dyn_math.initialized(a);
+        let mut reg = a;
         for _ in 0..3 {
-            let t = twice(&mut dyn_math, reg.read());
-            reg.assign(dyn_math.int_add(t, b));
+            let t = twice(&mut dyn_math, reg);
+            reg = dyn_math.int_add(t, b);
         }
-        dyn_math.back_to_i64(reg.read())
+        dyn_math.back_to_i64(reg)
     });
     dyn_math.ret(result);
 
