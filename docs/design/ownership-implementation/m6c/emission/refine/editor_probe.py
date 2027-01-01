@@ -30,6 +30,12 @@ def probes():
         ("hover", "let b = arithmetic", "b"),
         ("hover", "let folded = entry.int_add", "int_add"),
     ], check)
+    inspect("width", [
+        ("hover", "let wide = entry.zext_to", "wide"),
+        ("hover", "let (mut e, left, right)", "left"),
+        ("hover", "let product = sequence(&mut e, left", "product"),
+        ("hover", "let result = e.low_word", "result"),
+    ])
     inspect("signature",[
         ("hover", "let f = module.add_function","add_function"),
         ("hover", "let mut entry = f.entry(cx)", "entry"),

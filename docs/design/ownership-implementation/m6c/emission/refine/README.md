@@ -18,7 +18,7 @@ parser work, analysis and performance outside this investigation.
 - [x] Keep each signature in one place. Compare immediate definition with
   an existing declaration.
 - [x] Compare concrete restricted reborrows and sealed capabilities.
-- [ ] Carry runtime exact shapes through shared generic loops.
+- [x] Carry runtime exact shapes through shared generic loops.
 - [ ] Compose selectors across nested records and arrays of records.
 - [ ] Audit each direct result against actual effects and inspect the
   external caller through rust-analyzer. Consolidate a recommendation.
@@ -53,3 +53,7 @@ the research directory.
 ## Helpers and editor
 
 [Concrete reborrow or sealed operation set](helpers.md). Run `python3 editor_probe.py` here. Both helper styles operate on the same typed values.
+
+## Exact shapes
+
+[Use a shared loop from static and admitted inputs](exact.md). The current restricted grammar also tests exclusive width binding with no callback.

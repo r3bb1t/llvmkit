@@ -30,7 +30,8 @@ def run(version):
         if not row["executable"]:
             continue
         exe = row["executable"]
-        text = sp.check_output([exe], text=True)
+        cases = [[],["0","65"],["6","97"]] if row["target"]["name"] == "width" else [[]]
+        text = "".join(sp.check_output([exe,*args], text=True) for args in cases)
         assert text.startswith("; case "), exe
         for piece in text.split("; case ")[1:]:
             name, ir = piece.split("\n",1)

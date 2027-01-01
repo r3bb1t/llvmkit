@@ -1,0 +1,8 @@
+{
+    "raw":["E0277","exact integer shape"],
+    "escape":["E0521","escapes"],
+    "other":["E0499","mutable"],
+    "rebind":["E0599","match_width"],
+    "wrong":["E0277","i64"],
+    "reuse":["E0499","mutable"]
+}

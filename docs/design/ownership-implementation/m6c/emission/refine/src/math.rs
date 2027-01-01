@@ -156,3 +156,6 @@ impl<P> IntegerOps<P> for Emitter<'_, P> {
 impl<P, S: Signature, O> IntegerOps<P> for Block<'_, P, S, O> {
     forward!();
 }
+
+mod width;
+pub use width::*;

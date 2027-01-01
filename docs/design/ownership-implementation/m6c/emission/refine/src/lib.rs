@@ -99,6 +99,8 @@ impl std::fmt::Display for Word {
 enum Row {
     Binary(math::Op, u32, Word, Word),
     FNeg(Word),
+    Zext(Word, u32),
+    Trunc(u32, Word),
 }
 impl Row {
     fn print(&self, i: usize) -> String {
@@ -106,6 +108,8 @@ impl Row {
             Self::Binary(op, bits, x, y) => {
                 format!("  %v{i} = {} i{bits} {x}, {y}\n", op.mnemonic())
             }
+            Self::Zext(x, n) => format!("  %v{i} = zext i64 {x} to i{n}\n"),
+            Self::Trunc(n, x) => format!("  %v{i} = trunc i{n} {x} to i64\n"),
             Self::FNeg(x) => format!("  %v{i} = fneg double {x}\n"),
         }
     }
