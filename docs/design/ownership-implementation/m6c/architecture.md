@@ -21,7 +21,7 @@ authoritative sealing. Public spellings and implementation remain open.
 establishes the direction for optional exclusively attached SSA storage,
 independent application snapshots, availability at the particular source
 and private reuse of evidence. Structural authority stays with the graph.
-See [multiple active functions](functions/README.md) for the next investigation
+See [multiple active functions](functions/decision.md) for the proposed extension
 and [open production findings](production-findings.md) for regression obligations.
 
 [Doctrine](#proposed-doctrine) · [Architecture](#architecture-and-responsibility)
@@ -256,7 +256,7 @@ Use one coherent transition for registered replacement, exact retirement
 and authorized SSA forwarding. The [D13 draft](doctrine-drafts.md#d13-enforce-invariants-inside-the-implementation)
 specifies the failure boundary.
 
-**Proposed placement.** The graph retains closure even outside automatic
+**Approved placement.** The graph retains closure even outside automatic
 SSA. A private construction component may hold the authoritative bindings
 while uniquely attached to the function. Exclude unsynchronized writers.
 Explicit typed merges require evidence at the actual source edge.
@@ -360,13 +360,12 @@ There is no need to duplicate the full instruction API for IDs.
 
 ```text
 module instance
-  ├─ function identity
-  │    ├─ block identity and incoming edges
-  │    └─ typed definition identity
-  └─ current exclusive writer
-       └─ one authorized block and append point
-            ├─ short arithmetic reborrow
-            └─ short memory reborrow
+  ├─ many function identities, some bodies unfinished
+  │    ├─ block identities and incoming edges
+  │    ├─ typed definitions and optional SSA attachment per function
+  │    └─ disjoint local points, each with a distinct origin
+  └─ one active publication authority
+       └─ short exclusive emission at one authorized point
 ```
 
 [Independent-owner counterexamples](emission/refine/roots/README.md)
@@ -379,6 +378,24 @@ Independent modules may have simultaneous writers. Within one module,
 retain one active publication authority. Several pending bodies, disjoint
 handles or outstanding application tasks do not split the shared use lists,
 interner, names or revision counters.
+
+**Multiple functions, proposed refinement.** Let the application choose any
+next legal visit. Do not couple the lifetime of an unfinished body to a
+module borrow. Calls depend on the admitted declaration. A retained local
+point may span compatible turns of a sibling while only one emitter can
+publish. The [pair experiment](functions/README.md#can-the-alternating-path-avoid-those-repeated-position-checks)
+preserved two checked positions through 67 publications. It does not
+establish general SSA or concurrent mutation safety. A read-only
+[module observation](functions/README.md#a-failed-observation-can-close-a-sibling)
+cannot finish a sibling. Keep parallel planning optional and keep the
+split publisher out of the default consumer workflow.
+
+The [combined two-function case](functions/README.md#two-live-functions-and-one-interrupted-publication)
+exercised sibling calls, a late predecessor, graph-owned closure, retained
+definitions and three interruption sites with the checked SSA adapter.
+The reduced position checks and these SSA results are separate experiments.
+An unfinished third body must not mask a module-wide interruption. Check
+coherence before interpreting pending work.
 
 ### Lifetime of evidence
 
@@ -1111,7 +1128,9 @@ commands. The suites overlap. They do not measure production coverage.
 | [Real downstream replacement](erasure/trust.md#a-real-custom-folder-can-change-the-answer) | Correct inverse gave 0 wrong answers in 4. Substituting an unrelated same-typed parameter gave 2 wrong in 4. Both outputs verified. The FP controls retained maytrap and strict operations. LLVMKit must never rely on a custom author's mathematics for Rust safety or graph integrity. |
 | [Production LSP](erasure/trust/production_lsp.py) | rust-analyzer navigated to the cast hook and add forwarder, reported 19 folder implementations including tests and 29 references to `checked_folded_value`. Hover showed separate `opcode` and `kind_ctor` inputs to `int_binop_outcome`. Treat navigation as a guide given watcher and dependency-cycle warnings. |
 
-**Open production problems reproduced here.** At the same baseline run
+**Open production problems reproduced here.** See the [complete register](production-findings.md)
+for the separate stale SSA wrong answer and typed `br_call` rejection gap.
+At the same baseline run
 `(cd erasure && python3 check.py 1.96.0)`. The driver intentionally pins
 the current failures. A later fix must change the expectations in the same
 change as the fix and exercise neighbouring valid cases.

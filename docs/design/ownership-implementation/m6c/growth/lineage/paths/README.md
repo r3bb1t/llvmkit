@@ -5,10 +5,11 @@ disposable experiments belong to this study. No production or M7 work.
 
 **Approved.** Three identity roles, private provisional PHIs, explicit
 typed SSA retention, construction-limited history and authoritative
-sealing. The location of the mutable SSA bindings and the rules for
-reusing a retained operand at another position are under review.
+sealing. After 8d8d7715 the attachment, snapshot and source-specific
+reuse directions below were approved. Continue with the
+[multiple functions study](../../../functions/README.md).
 
-**Recommendation for review.** Keep closure authoritative on the graph.
+**Accepted direction.** Keep closure authoritative on the graph.
 Let a function opt into a private, uniquely owned SSA component. Keep
 application snapshots independently cloneable. [Why](#decision-for-review)
 · [Worker example](examples/fork.rs) · [Ordinary reuse](examples/saved.rs)

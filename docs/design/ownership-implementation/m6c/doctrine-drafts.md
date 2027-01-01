@@ -37,13 +37,19 @@ paths. Neither event erases the established integer width. An identity
 fold inherits any provisional status of the operand it returns.
 See the [sealed join counterexample](growth/lineage/README.md#sealed-here-simplified-later).
 
-**Cross-block proposal.** Bind availability to the actual use. A PHI
+**Approved cross-block direction.** Bind availability to the actual use. A PHI
 incoming operand needs availability on its own source edge. A direct
 use in the destination needs its own proof under every permitted
 extension. Preserve established relationships across visits when
 their premises survive. Re-resolve the operand if the owner can still
 simplify it. A temporary inability to prove a use need not persist
 after closure or simplification. See the [finite check](growth/lineage/paths/README.md#independent-finite-check).
+
+**Multiple functions, proposed.** Switching the current publisher to a
+sibling does not by itself invalidate an admitted declaration or an
+exclusively retained local point. Keep the point fixed and exclude every
+operation that could invalidate it. Shared uses and publication health
+can change on that same turn. Assess each premise separately.
 
 Preserve dimensions independently and bind a relationship to the exact
 objects it describes. An unknown lane count cannot erase a known i32
@@ -102,13 +108,23 @@ Distinguish closing incoming edges from successfully completing pending
 inputs. Preserve coherent partial progress or bar further use until
 recovery. Dropping or forgetting a visitor establishes no completion.
 
-**Proposed placement.** The active owner exclusively controls pending
+**Approved placement.** The active owner exclusively controls pending
 inputs, canonical bindings and simplification links. Their storage can
 be an optional private construction component attached to the function.
 Prevent a second mutable attachment and prevent replacement by a saved
 copy. Any other writer must share the same admission and maintenance
 rules or be excluded. There is no requirement to allocate automatic
 SSA tables for manual construction. See the [layout study](growth/lineage/paths/README.md#placement).
+
+**Multiple functions, proposed.** Separate disjoint body-local authority
+from exclusive publication of shared graph changes. A callee use, global
+reference or constant can touch common state even across distinct bodies.
+Register all such effects through the same structural mechanism. An
+observation of multiple bodies cannot seal, repair or complete any of
+them. Keep interruption restrictions effective across all active points.
+Check coherence before interpreting ordinary incompleteness, including
+when the first pending body belongs to a different function.
+See the [three interruption controls](functions/README.md#two-live-functions-and-one-interrupted-publication).
 
 Only the authorized simplifier can publish a replacement for a tracked
 SSA operand. Bind it to the original owner, incarnation, exact type and
@@ -250,6 +266,12 @@ differ. A persistent identity alone grants no mutation authority. Exclusive
 access alone establishes no particular object identity. Releasing temporary
 access preserves every semantic fact whose premises remain valid.
 
+**Multiple functions, proposed.** A callable declaration, a persistent
+body key, an exclusive point and permission to publish are separate
+roles. Calling does not require the definition writer. Ending a visit
+does not end an unfinished body. Permit scheduling independently of
+borrow lifetimes. See the [comparison and remaining limits](functions/decision.md).
+
 Consider a caller that keeps a block ID, an open block builder and an
 integer defined in that block. It lends a writer to a helper, then emits
 into another block before returning to the first.
@@ -295,7 +317,7 @@ must remain independently usable after the owner releases that history.
 See the [consumer experiment](growth/lineage/README.md#retaining-an-earlier-read)
 and [settled lookup](growth/lineage/README.md#releasing-ssa-history).
 
-**Application boundary proposal.** A caller may independently copy
+**Approved application boundary.** A caller may independently copy
 its facts, deferred tasks, variable IDs and retained operands. Applying
 a path assignment is an explicit write at an admitted point. Joining
 paths associates each incoming operand with its actual source. Neither
