@@ -125,10 +125,36 @@ IR calls. The backend still converts a global reference through an erased
 view privately. Reverse-count probes also use existing erased observations.
 Neither is a proposed public escape. The adapter hides raw construction,
 uses a linear attachment search and reuses a coarse error for conflicts.
-It does not move production sealing into the graph. The test-only audit
-invokes the existing finish after explicit sealing and checks unchanged
-printed IR. That assertion cannot detect a change to hidden state. It is
-not the proposed completion contract. No production panic guarantee follows.
+It does not move production sealing into the graph. The read-only audit
+checks for empty attachments and invokes independent structural verification.
+It cannot certify every private SSA obligation. No production panic
+guarantee follows.
+
+### A failed observation can close a sibling
+
+[Regression](examples/independence.rs) · `python3 replay_frontend.py`
+
+The first research harness at `3652e7b8` called SsaBuilder::finish in
+a loop over attachments when checking the module. That method deliberately
+completes open inputs. Using it as an observer was a mistake in the
+harness. Reproduce in a disposable copy using that revision's src/lib.rs
+with the current independence example.
+
+1. Give identity a returned join whose predecessor set remains open.
+   The other function, main, still owes its first block.
+2. Ask for the module audit. It refuses main. The IR prints exactly as
+   before. The earlier helper has already sealed identity.
+3. Under the old helper an explicit seal now fails with
+   SsaBlockAlreadySealed. The operations were observably different even
+   though the IR was identical.
+
+The revised probe checks both failure and success. After the failed
+observation, supply main and observe a structurally valid graph.
+Explicitly sealing identity still succeeds, again without changing the
+text. Execution gives 1, 2, 9, 38 at those argument counts. A structural
+observation is neither an instruction to close another function nor proof
+that all construction obligations are settled. The change is limited
+to the lab. It is separate from the open production defects.
 
 ## Two simultaneous local loans
 
@@ -282,12 +308,14 @@ simplest baseline to beat.
 The frontend trace covers the whole program including setup and audit.
 The eager ten-visit driver requests 10 target and 10 global admissions,
 including visits that do not use them. The scoped batch requests two
-and one. Both have 28 selection calls, 30 SSA writer admissions, 30
+and one. Both have 28 selection calls, 28 SSA writer admissions, 22
 predecessor comparisons, 24 label admissions and five direct calls.
 The extra worker declaration accounts for 52 versus 51 publication
 starts. This is a deliberately eager stress control. An application can
 request independent operands only when needed. Holding a root saves
 adapter work but leaves production's validation underneath intact.
+The previous completing audit at `3652e7b8` made two additional writer
+admissions and eight additional comparisons on both runs.
 
 ### Can the alternating path avoid those repeated position checks?
 

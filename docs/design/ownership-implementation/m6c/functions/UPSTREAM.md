@@ -58,3 +58,10 @@ directory. The matching local sources were consulted.
   match the unchanged alternating binary's emitted IR and the independent
   arithmetic oracle. The negative Rust examples concern disjointness,
   escape, exclusive access, irreversible transitions and privacy.
+
+* examples/independence.rs checks a mistaken use of the existing
+  SsaBuilder::finish by the earlier research harness. The Rust effect
+  of an observer on a sibling's incoming-edge state has no upstream
+  equivalent. Compare the explicit completion loop in ssa_builder.rs.
+  The executed function is the identity by the semantics of call, br
+  and ret in the pinned LangRef.

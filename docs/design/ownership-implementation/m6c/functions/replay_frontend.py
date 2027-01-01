@@ -30,6 +30,8 @@ def cases():
 
 def main():
     tools()
+    observed = sp.check_output([build("independence")])
+    execute("read-only observation",observed,[(n,n) for n in (1,2,9,38)])
     exe = build("frontend")
     unique = {}
     for where in combinations(range(10), 5):

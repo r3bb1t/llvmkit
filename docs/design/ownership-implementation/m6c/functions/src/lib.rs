@@ -149,21 +149,18 @@ impl Unit<Active> {
     ) -> IrResult<T> {
         f(&mut self.borrow())
     }
-    /// Independent test harness, never a consumer completion token.
-    pub fn audit(&mut self) -> IrResult<String> {
-        let before = self.prefix();
-        let mut key = self.module.layout_token();
-        for slot in &mut self.extra.0 {
+    /// Structural test oracle plus a missing-entry check. No authority to close any body.
+    /// This does not certify every private SSA obligation.
+    pub fn audit(&self) -> IrResult<String> {
+        for slot in &self.extra.0 {
             if slot.state.block_count() == 0 {
                 return Err(IrError::SsaUnfilledBlock {
                     block: "missing entry".into(),
                 });
             }
-            writer(&mut key, slot)?.finish()?;
         }
         self.module.verify_borrowed()?;
-        assert_eq!(before, self.prefix(), "audit changed IR");
-        Ok(before)
+        Ok(self.prefix())
     }
 }
 
