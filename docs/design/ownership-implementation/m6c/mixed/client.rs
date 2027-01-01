@@ -166,7 +166,103 @@ fn join_case(unequal: bool, scoped: bool) -> IrResult<String> {
 
 fn main() -> IrResult<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let ir = join_case(args[0] == "unequal", args[1] == "scoped")?;
+    let scoped = args[1] == "scoped";
+    let ir = match args[0].as_str() {
+        "early" | "later" => loop_case(scoped, args[0] == "early")?,
+        "equal" | "unequal" => join_case(args[0] == "unequal", scoped)?,
+        _ => panic!("unknown fixture"),
+    };
     println!("{ir}");
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct Carry {
+    index: Saved,
+    bias: Saved,
+    total: Saved,
+    tag: Saved,
+    pre: Saved,
+}
+fn header(mut b: Block<'_, '_, '_>, h: Target, sum: Var, token: Var) -> IrResult<Carry> {
+    let (i, bias) = b.params(h)?;
+    let pre = b.int_add(i, 1)?;
+    let total = b.use_var(sum)?;
+    let tag = b.use_var(token)?;
+    Ok(Carry {
+        index: b.retain(i)?,
+        bias: b.retain(bias)?,
+        total: b.retain(total)?,
+        tag: b.retain(tag)?,
+        pre: b.retain(pre)?,
+    })
+}
+fn exit_block(mut b: Block<'_, '_, '_>, c: Carry) -> IrResult<()> {
+    let mut result = b.resolve(c.total)?;
+    for item in [c.bias, c.pre, c.tag] {
+        let v = b.resolve(item)?;
+        result = b.int_add(result, v)?;
+    }
+    b.ret(result)
+}
+fn loop_case(scoped: bool, early_exit: bool) -> IrResult<String> {
+    let mut s = Session::new()?;
+    let entry = s.plain("entry")?;
+    let head = s.target("header")?;
+    let body = s.plain("body")?;
+    let exit = s.plain("exit")?;
+    let total = s.variable("running")?;
+    let tag = s.variable("tag")?;
+    s.at(entry, |mut b| {
+        let n = b.argument();
+        let init = b.int_add(n, 1)?;
+        let bias = b.int_add(n, 5)?;
+        b.assign(total, init)?;
+        b.assign(tag, n)?;
+        b.br_call(head.call((n, bias)))
+    })?;
+    let c = if scoped {
+        s.at(head, |b| header(b, head, total, tag))?
+    } else {
+        open!(b = s, head);
+        header(b, head, total, tag)?
+    };
+    observe(&s, head, 1, &[0, 0], 2, false, 0)?;
+    // End emission at the header before adding the backedge.
+    s.at(head, |mut b| {
+        let i = b.resolve(c.index)?;
+        b.if_zero(i, exit, body)
+    })?;
+    s.seal(body)?;
+    s.seal(exit)?;
+    if early_exit {
+        s.at(exit, |b| exit_block(b, c))?;
+    }
+    let mut moved = std::thread::spawn(move || {
+        s.at(body, |mut b| {
+            let i = b.resolve(c.index)?;
+            let bias = b.resolve(c.bias)?;
+            let acc = b.resolve(c.total)?;
+            let next = b.int_add(acc, i)?;
+            let dec = b.int_add(i, -1)?;
+            b.assign(total, next)?;
+            b.assign(tag, b.argument())?;
+            let back = head.call((dec, bias));
+            b.switch(i, back, &[(1, back), (2, back)])
+        })
+        .map(|_| s)
+    })
+    .join()
+    .expect("consumer worker")?;
+    observe(&moved, head, 4, &[0, 0], 2, false, 0)?;
+    moved.seal(head)?;
+    observe(&moved, head, 4, &[4], 0, true, 1)?;
+    assert!(moved.retired(c.tag)?);
+    for v in [c.index, c.bias, c.total, c.pre] {
+        assert!(!moved.retired(v)?);
+    }
+    if !early_exit {
+        moved.at(exit, |b| exit_block(b, c))?;
+    }
+    moved.verified()
 }

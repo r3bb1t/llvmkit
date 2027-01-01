@@ -35,6 +35,23 @@ def run(tmp):
             z=fee+(3 if n==2 else 2)
             cases.append((n,5*x+fee+1+z))
         execute(case,ir,cases)
+    for schedule in ("early","later"):
+        ir,events=emit(exe,schedule,"ordinary")
+        assert (ir,events)==emit(exe,schedule,"scoped")
+        assert events.count("project")==2 and events.count("registered")==8
+        rows=[l for l in ir.splitlines() if b" = phi i32 " in l]
+        assert len(rows)==3
+        for row in rows:
+            assert row.count(b"%body ]")==3 and row.count(b"%entry ]")==1
+        assert rows[1].count(b"[ %2, %body ]")==3
+        assert b"%running = phi" in rows[2] and b"%tag = phi" not in ir
+        cases=[]
+        for n in (1,2,3,7,10,15):
+            acc=n+1
+            for i in range(n,0,-1):
+                acc+=i
+            cases.append((n,acc+n+5+1+n))
+        execute("mixed loop "+schedule,ir,cases)
 
 
 if __name__=="__main__":

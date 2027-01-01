@@ -110,3 +110,43 @@ entry point calls the same private constructor. A lexical macro hides
 the experimental origin guard in ordinary calls. No publisher parameter
 or new signature is required at arithmetic or branch sites. This is a
 loan experiment, not approval of a per-block macro.
+
+## Loop with a late switch backedge
+
+Run `python3 -B exercise.py` with the loop additions following
+`ff4d3f8e`. [The worker](client.rs) moves the entire owner and retained
+application state after ending the header. No parallel mutation or
+implicit current context is involved.
+
+```text
+entry   → header(index, bias)   → exit
+             ↓            ↑
+             body ────────┘ default and two cases
+```
+
+With n = argc, start index at n, bias at n + 5, automatic running at
+n + 1 and automatic tag at n. The body adds index to running, decrements
+index and passes bias through unchanged. Seal the loop after all three
+backedges. Emit the exit either before the backedges exist or after
+simplification. Use retained reads for both schedules.
+
+| Header PHI | Incoming count after backedge and seal | Role |
+|---|---:|---|
+| index | 4 | Declared, decreasing |
+| bias | 4 | Declared, three self references and one initial input |
+| running | 4 | Automatic, loop carried |
+| tag | retired | Automatic, n on every edge |
+
+Before sealing, there are four actual edges, four entries per declared
+column and two pending automatic PHIs with empty inputs. The typed
+label and both parameter identities, earlier index + 1 and running
+remain usable. Only tag redirects. In the early exit the registered
+use changes. In the later exit the retained read reaches n. The body
+used proofs for the closed path back to header without requiring header
+itself to have a closed predecessor set.
+
+For 1, 2, 3, 7, 10 and 15 the expected sum is the final running value
+plus bias, 1 and tag. Each schedule produced 11, 16, 22, 56, 92, 172
+before and after O2. Ordinary and scoped entry gave identical bytes
+within each schedule. Order-dependent local names may vary across
+schedules.

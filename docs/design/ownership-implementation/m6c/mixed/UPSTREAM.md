@@ -26,3 +26,10 @@ and the [prior prefix test](../positions/prefix.rs).
   and LLVM's [SSAUpdater.cpp](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/Transforms/Utils/SSAUpdater.cpp).
   The source arithmetic supplies independent expected answers. No LLVM
   fixture covers typed Rust declaration survival under private simplification.
+
+* [Mixed loop](client.rs) builds on the [carried consumer](../growth/lineage/paths/examples/carried.rs)
+  and LLVM's [PromoteMemoryToRegister.cpp](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/Transforms/Utils/PromoteMemoryToRegister.cpp)
+  treatment of repeated predecessors and simplifying inserted PHIs.
+  The two roles, scheduling order and transfer of a Rust owner between
+  threads are LLVMKit-specific. A separate integer loop in exercise.py
+  supplies the oracle.
