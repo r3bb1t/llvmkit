@@ -2,6 +2,8 @@
 
 The [typed value boundary](erasure/README.md) and optional equality and
 hash key are approved. Follow the [remaining precision research](erasure/precision.md).
+The [D13 typed result recommendation](erasure/issuer-recommendation.md)
+and [experiments and open defects](erasure/issuer.md) continue that work.
 The API migration and production work remain pending.
 
 Continue at [independent root identity](emission/refine/roots/recommendation.md)

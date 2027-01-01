@@ -1,5 +1,7 @@
 # D13 investigation — where does a typed result come from?
 
+**[Consolidated recommendation and proposed D13 wording](issuer-recommendation.md)**
+
 Research only, based on c236372d. [Earlier failure](retention.md) ·
 [Working D13](../doctrine-drafts.md#d13-enforce-invariants-inside-the-implementation)
 · [Provenance](UPSTREAM.md). Ordinary and scoped entry should call the
@@ -71,7 +73,7 @@ operand are all correct in the bad fold. A verifier of the resulting IR
 cannot reconstruct the discarded request. Check equivalence against the
 requested operation, including flags, poison and memory effects.
 
-## Next trials
+## Questions carried forward from checkpoint one
 
 Move issuance behind a consumed operation, try to splice two operations
 at the same privacy level, and test both natural and request-bound folder
@@ -301,9 +303,58 @@ authoritative type entry in production, with the dynamic descriptor
 available through the admitted row and optional compact typed evidence
 only where the surviving relationship actually requires it.
 
-Current lab totals are 35 expected compiler rejections, 12 compiling
+At checkpoint five the lab totals were 35 expected compiler rejections, 12 compiling
 mutations detected by tests, and four recovery points. The original
 `check.py 1.96.0` replay ran 17 examples and 53 separate rejection
 controls, including the old limitation on a legal i37 conversion.
 The two open production cases above were reproduced again. The five
 model files had no native errors on the rust-analyzer diagnostic query.
+
+## Sixth checkpoint — two additions with the exact same Rust type
+
+[Origin experiment](examples/issuance/origin.rs). The same writer inserts
+x + x and then the first result + x. Both have origin Add and shape i8.
+Nested higher-ranked calls keep one distinct invariant lifetime around
+each insertion. This trial deliberately gives the inspecting helper
+access to the private fields too.
+
+| Mutated statement | Result |
+| --- | --- |
+| Exchange the two complete stamped objects | Rust rejects the lifetime mismatch |
+| Exchange just the two unwrapped fields at the same privacy level | Compiles, producer and use assertions fail |
+| Exchange the two returned additions after the scopes end | Compiles, producer and use assertions fail |
+
+The two unrestricted cases have correct owner, shape and opcode.
+A fresh stamp protects an internal handoff if each item must return to a
+particular request. It cannot decide which variable a program intended
+after projection. In a sequential emitter keep the single operation and
+its result together. Do not wrap every instruction in a public protocol.
+
+### Final reproduction
+
+Run here with the production sources at c236372d or unchanged in this
+research series. Use rust-analyzer and Rust 1.96.0 plus llvm-as, opt and
+lli 22.1.4 on PATH or set LLVM_AS, LLVM_OPT and LLVM_LLI.
+
+```sh
+python3 issuer_lsp.py
+python3 issuer_lsp.py lab
+python3 issuer_oracle.py
+python3 issuance.py 1.96.0
+python3 issuer_cost.py
+python3 check.py 1.96.0
+cargo +1.96.0 fmt -- --check
+cargo +1.96.0 clippy --locked --all-targets -- -D warnings
+```
+
+The final issuance driver passed its clean program, **36 compiler
+rejections, 14 compiling mutations caught by behavioural tests and four
+unwind points**. The final native LSP check covered six model files.
+The separate production oracle ran 12 calls across four verified modules.
+See checkpoint five for the wider lab replay. These are isolated research
+gates. No workspace-wide CI run or production panic-freedom claim.
+
+For follow-up use the [decision boundary](issuer-recommendation.md#where-to-stop-adding-types),
+the [open defects](#two-open-production-defects) and the
+[production effect inventory](../emission/refine/effects.md). Implementation
+is pending approval. M7 remains paused.

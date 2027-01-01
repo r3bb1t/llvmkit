@@ -17,6 +17,7 @@ files = {p.stem: p.read_text() for p in source.glob("*.rs")}
 
 # File, unique expression, substitute, expected error. Preserve one clean control.
 reject = [
+    ("origin", "assert_ne!(left.value(), right.value());", "std::mem::swap(left, right);", "lifetime"),
     ("discovery", "let first = a.int_add(x, x);", "let first = a.int_add(y, x);", "E0716"),
     ("discovery", "b.extract(record, Field::<1>)", "b.extract(record, Field::<2>)", "E0277"),
     ("op", "self.insert(Extract(record, field))", "self.insert(Extract(record, Field::<0>))", "E0308"),
@@ -61,6 +62,9 @@ reject = [
 
 # Valid Rust that must fail the behavioural assertions. Same access as the real primitive.
 accept = [
+    ("origin", "assert_ne!(left.value(), right.value());",
+     "std::mem::swap(&mut left.0, &mut right.0);", "ordered insertions"),
+    ("origin", "let (a, b) = chain(writer, x);", "let (b, a) = chain(writer, x);", "ordered insertions"),
     ("discovery", "first.instruction(),", "second.instruction(),", "exact producer"),
     ("arena", "Ok(Local(id, PhantomData))",
      "Ok(Local(Id(Key { index: 0, ..id.0 }, id.1, PhantomData), PhantomData))", "assertion"),

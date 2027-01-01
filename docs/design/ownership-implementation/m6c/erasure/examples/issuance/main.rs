@@ -4,6 +4,7 @@ mod arena;
 mod discovery;
 mod fold;
 mod op;
+mod origin;
 
 use arena::{Code, Error, Graph, Id, Local, Writer};
 use op::{Address, Arithmetic, Bits, Layout, Pair, Ptr, Record, Runtime, Scalable, Static};
@@ -123,5 +124,6 @@ fn main() -> Result<(), Error> {
     });
     assert_eq!(foreign.inspect(sum), Err(Error::Foreign));
     discovery::trial()?;
+    origin::trial()?;
     Ok(())
 }
