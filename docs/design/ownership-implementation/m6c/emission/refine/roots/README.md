@@ -14,7 +14,7 @@ No production changes or M7.
 - [x] Test fresh lexical binding once per root, including repeated sites.
 - [x] Hide the context and compare temporary visit scopes with ordinary
   writers. Keep typed IDs in movable application state.
-- [ ] Locate the exact dynamic checks needed by independent owners.
+- [x] Locate the exact dynamic checks needed by independent owners.
 - [ ] Exercise nested and simultaneous libraries, abandonment, repeated
   visits, equality and nominal invariance. Run the earlier controls.
 - [ ] Compare the working caller surfaces and recommend a default.
@@ -67,3 +67,9 @@ view as the scoped form and requires no ambient state.
 
 [Movable ownership and short visits](visits.md) includes nonterminating
 loans, error recovery, retained IDs and a consuming entry.
+
+## Separate library and owner admission
+
+[Compare external IDs, batched admission and live reborrows](boundary.md).
+The separately compiled [peer](peer/src/lib.rs) requires no context
+provided by the application.

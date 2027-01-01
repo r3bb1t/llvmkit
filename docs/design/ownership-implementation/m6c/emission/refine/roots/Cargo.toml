@@ -9,5 +9,8 @@ publish = false
 [dependencies]
 refine = { path = "..", default-features = false, features = ["roots"] }
 
+[dev-dependencies]
+peer = { path = "peer" }
+
 [profile.dev]
 debug = 0

@@ -1,0 +1,7 @@
+{
+   "change_decl":["E0308","Declaration"],
+   "change_owner":["E0308","Module"],
+   "change_id":["E0308","Id<"],
+   "foreign_decl":["E0308","Declaration"],
+   "foreign_id":["E0308","Id<"]
+}

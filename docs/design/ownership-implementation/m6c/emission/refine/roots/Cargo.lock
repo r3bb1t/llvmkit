@@ -81,6 +81,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "88904434abc2901f197fe8cc55f0445e7ded921dba5911dad2e2b39b48e663c4"
 
 [[package]]
+name = "peer"
+version = "0.0.0"
+dependencies = [
+ "refine",
+]
+
+[[package]]
 name = "proc-macro-crate"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -119,6 +126,7 @@ dependencies = [
 name = "roots"
 version = "0.0.0"
 dependencies = [
+ "peer",
  "refine",
 ]
 
