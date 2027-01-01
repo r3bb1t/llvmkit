@@ -52,3 +52,9 @@ Use the sources at f7ede016 and llvmorg-22.1.4.
   wrong-source checks target LLVMKit-specific invariants. Each output
   oracle follows the arithmetic above with the specified operand change.
   Neither LLVM verifier success nor optimizer agreement is the oracle.
+
+* [chain.py](chain.py) adds a second read, shared by two use sites
+  separated by an upstream seal. It targets the two recursive cases in
+  SsaBuilder::try_remove_trivial_phi and the path compression in
+  SsaBuilder::resolve. SSAUpdater and Value.cpp above motivate the use
+  distinction. Forwarding and these optional caches are specific to Rust.

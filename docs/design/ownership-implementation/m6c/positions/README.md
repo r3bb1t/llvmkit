@@ -183,7 +183,7 @@ All three fault cuts also blocked the selective path.
 
 **Cost and decision.** On this x86-64 build the typed ID is 16 bytes.
 The diagnostic Word carrying both an ID and a possible LabTerm is 40,
-the local point is 168 including a 32-byte optional memo field, and a
+the local point at `3ef2ecc3` is 168 including a 32-byte optional memo field, and a
 short emitter is 16. The same probe type carries the field even when
 the policy ignores it. The measured savings concern repeated lookup
 work only. Avoid imposing the 40-byte diagnostic representation on
@@ -281,3 +281,55 @@ eligibility. Only the authoritative relation from that **particular**
 read supplies its representative. Re-reading a variable or picking a
 surviving PHI of matching type cannot implement resolution. Test the
 relationship, resulting uses and results independently.
+
+## When the replacement can itself retire
+
+Run [python3 chain.py](chain.py). Add two uses of a captured definition S
+to the base computation, one after each seal. One predecessor block
+already has a provisional definition M for x. At middle, demand a second
+variable before overwriting it. Its old definition will always simplify
+to n. This guarantees an unrelated retirement even if M survives.
+Give the second variable a **new** binding S will inherit on both paths,
+either n or M. Force a pending read S at join.
+
+```text
+                               join closes    middle closes
+S from n, any late input       S → n          n stays
+S from M, late n + 1           S → M          M stays, another PHI retires
+S from M, late n               S → M          M → n, X → n
+```
+
+The first use is already in the IR when middle closes. Registered uses
+carry that change. The second use still starts from the original capture.
+An implementation which caches the first answer unconditionally can use
+an erased M. One which observes only S's liveness cannot distinguish the
+last two rows. S is erased in both.
+
+**Fourth policy, Endpoint.** At a miss the existing resolver compresses
+the path. Record whether its exact winner is still an automatic PHI.
+Keep the same cheap hit when there are no new retirements. After other
+retirements reuse a permanent winner, or check only membership of the
+saved provisional winner in the tracked set. Follow again only when
+that particular winner has retired. This requires the exclusive
+non-reclaiming domain described above. A real resolver should return its
+winner and provenance together, avoiding the probe's extra map read
+and dependency on compression. No dependent list was added to the graph.
+
+| Late definition | S inherited | Selective follows | Endpoint follows | Extra winner checks on changed count | Raw and O2 results for argc 1, 2, 3, 4, 8 |
+|---|---|---:|---:|---:|---|
+| n | n | 3 | 2 | 0 | 24, 30, 46, 42, 66 |
+| n | M | 3 | 3 | 1 | 24, 30, 46, 42, 66 |
+| n + 1 | n | 2 | 1 | 0 | 24, 32, 46, 44, 68 |
+| n + 1 | M | 2 | 1 | 1 | 24, 34, 48, 46, 70 |
+
+The dependent equal case traversed two links. The dependent unequal
+case checked membership once and avoided the second follow. Four
+policies × two styles emitted identical bytes within each scenario.
+There were 25 publication starts and 26 conservative versus 3 retained
+position admissions. Counts include X's own follow where applicable.
+No machine-speed claim follows. With the optional destination added
+to the common diagnostic layout the point is now 176 bytes and its
+memo field 40. An extra check can cost more than an occasional walk.
+Prefer the existing forwarding relation as the implementation baseline.
+The experiment establishes **which relationship** can expire. It does
+not justify installing this cache by default.

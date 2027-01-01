@@ -12,7 +12,7 @@ def run(tmp):
     for branch in ("equal","unequal"):
         for pattern in ("repeat","stripe"):
             seen=set()
-            for policy in ("checked","retained","selective"):
+            for policy in ("checked","retained","selective","endpoint"):
                 p=sp.run([exe,policy,branch,"ordinary",pattern],
                          env=dict(os.environ,PAIR_CUT=""),check=True,capture_output=True,timeout=20)
                 seen.add(p.stdout)
@@ -22,7 +22,7 @@ def run(tmp):
                       {k:v for k,v in counts.items() if "(" not in k},flush=True)
                 assert counts["position"]==(31 if policy=="checked" else 3)
                 assert counts["publish"]==28
-                if policy=="selective":
+                if policy in ("selective","endpoint"):
                     if branch=="equal":
                         assert counts["memo"]==(8 if pattern=="repeat" else 4)
                         assert counts["hops 1"]==1

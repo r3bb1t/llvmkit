@@ -142,6 +142,7 @@ fn main() -> IrResult<()> {
     let policy = match args[0].as_str() {
         "retained" => Policy::Retain,
         "selective" => Policy::Selective,
+        "endpoint" => Policy::Endpoint,
         "checked" => Policy::Recheck,
         _ => panic!("mode"),
     };

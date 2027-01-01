@@ -34,7 +34,7 @@ def check(tmp):
     exe=build(tmp)
     for branch in ("equal","unequal"):
         outputs=set()
-        for policy in ("checked","retained","selective"):
+        for policy in ("checked","retained","selective","endpoint"):
             a=program(exe,policy,branch,"ordinary")
             b=program(exe,policy,branch,"scoped")
             assert a==b
@@ -50,7 +50,7 @@ def check(tmp):
             fee=n+(20 if n==2 else 10)
             cases.append((argc,(x+2)+x+fee+(n+4)+5+3))
         execute(branch,outputs.pop(),cases)
-    for policy in ("checked","retained","selective"):
+    for policy in ("checked","retained","selective","endpoint"):
         for fault in ("incoming","call","replace"):
             program(exe,policy,"equal","ordinary",fault)
             print(policy,"blocked",fault)

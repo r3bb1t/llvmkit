@@ -16,6 +16,7 @@ pub enum Policy {
     Recheck,
     Retain,
     Selective,
+    Endpoint,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
@@ -33,6 +34,7 @@ struct Body {
 }
 pub struct Session {
     module: Module<B>,
+    auxiliary: Option<Var>,
     compute: Body,
     caller: Body,
     late: Label,
@@ -56,6 +58,9 @@ fn writer<'s, 'm>(
 impl Session {
     /// A frontend fixture. Only the two session roots below can resume its bodies.
     pub fn new() -> IrResult<(Self, Vars)> {
+        Self::fixture(None)
+    }
+    pub fn fixture(chain: Option<bool>) -> IrResult<(Self, Vars)> {
         let mut module = Module::dynamic("retained")?;
         let mut key = module.layout_token();
         let m = key.module();
@@ -87,10 +92,19 @@ impl Session {
         b.seal_block(early)?;
         b.seal_block(late)?;
         b.switch_to_block(early)?;
+        let auxiliary = chain.map(|_| spare);
+        if let Some(var) = auxiliary {
+            b.def_int_var(var, n)?;
+        }
         b.def_int_var(x, n)?;
         b.br(mid)?;
         b.switch_to_block(mid)?;
-        let _mid_pending = b.use_int_var(x)?;
+        let mid_pending = b.use_int_var(x)?.id();
+        if let Some(dependent) = chain {
+            // A second pending read will simplify even when mid_pending survives.
+            let _earlier_spare = b.use_int_var(spare)?;
+            b.def_int_var(spare, if dependent { mid_pending } else { n })?;
+        }
         let test = b
             .ins()?
             .int_cmp::<i32, _, _, _>(IntPredicate::Eq, n, 2i32, "two")?;
@@ -112,6 +126,7 @@ impl Session {
         Ok((
             Self {
                 module,
+                auxiliary,
                 compute: Body {
                     id: f,
                     state: s,
@@ -136,6 +151,7 @@ impl Session {
             key,
             a,
             b,
+            auxiliary: self.auxiliary,
             late: self.late,
             mid: self.mid,
         })
@@ -162,6 +178,7 @@ impl Session {
 }
 pub struct Pair<'m, 'x, 'y> {
     key: LayoutToken<'m, B>,
+    auxiliary: Option<Var>,
     a: Point<'m, 'x>,
     b: Point<'m, 'y>,
     late: Label,
@@ -172,6 +189,7 @@ struct Memo {
     from: ValueSlot,
     links: usize,
     to: Id,
+    provisional: Option<ValueSlot>,
 }
 struct Point<'m, 'd> {
     body: &'m mut Body,
@@ -265,7 +283,8 @@ impl Source {
                     return b.lab_follow(term);
                 }
                 let links = b.state.resolved.len();
-                if policy == Policy::Selective {
+                let memoize = matches!(policy, Policy::Selective | Policy::Endpoint);
+                if memoize {
                     // Forwarding keys are added once and never removed during this loan.
                     if links == 0 {
                         eprintln!("no-retirements");
@@ -273,10 +292,22 @@ impl Source {
                     }
                     if let Some(hit) = memo
                         && hit.from == term.start
-                        && hit.links == links
                     {
-                        eprintln!("memo");
-                        return Ok(hit.to);
+                        if hit.links == links {
+                            eprintln!("memo");
+                            return Ok(hit.to);
+                        }
+                        if policy == Policy::Endpoint {
+                            if hit.provisional.is_none_or(|dest| {
+                                eprintln!("endpoint-probe");
+                                b.state.created_phis.contains(&dest)
+                            }) {
+                                eprintln!("survives");
+                                hit.links = links;
+                                return Ok(hit.to);
+                            }
+                            eprintln!("retired-again");
+                        }
                     }
                 }
                 eprintln!("link-probe");
@@ -284,11 +315,20 @@ impl Source {
                     return Ok(id);
                 }
                 let to = b.lab_follow(term)?;
-                if policy == Policy::Selective {
+                if memoize {
+                    // lab_follow calls resolve, which compresses the source link to the winner.
+                    let mut provisional = None;
+                    if policy == Policy::Endpoint {
+                        let Some(&dest) = b.state.resolved.get(&term.start) else {
+                            return Ok(to);
+                        };
+                        provisional = b.state.created_phis.contains(&dest).then_some(dest);
+                    }
                     *memo = Some(Memo {
                         from: term.start,
                         links,
                         to,
+                        provisional,
                     });
                 }
                 Ok(to)
@@ -417,6 +457,9 @@ impl<'m, 'x, 'y> Pair<'m, 'x, 'y> {
         let mut b = writer(&mut self.key, body.id, &mut body.state)?;
         b.switch_to_block(self.late)?;
         let n = self.a.arg;
+        if let Some(aux) = self.auxiliary {
+            b.def_int_var(aux, n)?;
+        }
         let value = if unequal {
             b.ins()?.int_add(n, 1i32, "more")?
         } else {
