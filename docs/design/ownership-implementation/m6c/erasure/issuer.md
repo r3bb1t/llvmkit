@@ -146,3 +146,49 @@ argument placeholder even passes through instruction insertion internally.
 Narrow these boundaries next. The flat reverse log tests multiplicity,
 not a production lookup strategy. The unwind guard only covers the model's
 two private vectors. Interruption and folder behaviour need separate tests.
+
+## Third checkpoint — keep the operation until the last write
+
+The [first version](https://github.com/r3bb1t/llvmkit/tree/bb551c1f/docs/design/ownership-implementation/m6c/erasure/examples/issuance)
+retained the output marker only. The revised private type is
+`Inserted<'g, O>`. Its sole payload is a local with shape `O::Out`.
+The operation itself is not retained. Only a real instruction has the
+instruction projection. Only a data result has the value projection.
+Project early at the outer API to keep operation generics out of helpers.
+
+Two small **internal** macros test whether mechanical code can have less
+authority. One rule name binds the source operation and storage variant.
+The field schema drives both traversal and slot conversion, including
+operand arity. With the original rule body there was a separate free
+opcode choice. The macro removes that choice from each invocation. It
+does not prove correctness of a schema, an individual type formula or a
+field ordinal. Prefer integration with the existing D5 machinery over
+introducing two new production registries. No consumer macro is involved.
+
+Run the same commands as checkpoint two. Rust 1.96.0 rejected 24 cases,
+including switching Add to Equal before projection, returning Parameter in
+place of an add, accessing a parameter's instruction, reversing typed store
+arguments and handing a value back where insertion is required. The last
+conversion to positional slots is still trusted. Move the reversal **inside**
+store_args, or rewrite the already packed opcode in the arena, and the
+program compiles. The corresponding tests fail. Seven such behavioural
+mutations remain in the suite. This distinction matters for D13.
+
+### Publication and identity
+
+[Fault harness](interrupt_issuer.rs) is compiled by issuance.py against
+temporary copies of the current model. Under panic=unwind it injects a
+failure before editing, after reverse occurrences zero and one, and after
+the final row append. All four restore both lengths, preserve the exact
+two earlier reverse occurrences and allow one clean retry. No typed ID
+escapes until commit. A provisional index may be retried only because it
+never became observable. Published IDs must never be reused.
+
+The guard is private, holds exclusive access and never crosses a callback.
+Its rows and uses contain plain data. Nothing outside can forget it.
+The deliberate panics exist only in the injected copies. Ordinary storage
+capacity limits and nested production effects are outside this model.
+Do not extrapolate to names, parent layout, constants with uses, caches or
+edits across owners. Keep the production interruption barrier until the
+whole production write set is covered. Dropping an ordinary caller result
+after the call leaves an immediately published instruction.

@@ -1,5 +1,5 @@
 //! One append-only block. Private storage, no general (slot, marker) constructor.
-use super::op::{Data, Layout, Operation, Shape};
+use super::op::{Data, Definition, Layout, Operation, Shape};
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -36,56 +36,52 @@ impl<'g, S: Data> Local<'g, S> {
 }
 
 // A single key. A store has an instruction identity but no value projection.
-#[derive(Clone, Copy)]
-pub struct Inserted<'g, S>(Local<'g, S>);
+pub struct Inserted<'g, O: Operation<'g>>(Local<'g, O::Out>, Invariant<O>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Instruction(Key);
 
-impl<S> Inserted<'_, S> {
+impl<'g, O: Definition<'g>> Inserted<'g, O> {
     pub fn instruction(&self) -> Instruction {
         Instruction(self.0.0.0)
     }
 }
 
-impl<'g, S: Data> Inserted<'g, S> {
-    pub fn value(self) -> Local<'g, S> {
+impl<'g, O: Operation<'g>> Inserted<'g, O>
+where
+    O::Out: Data,
+{
+    pub fn value(&self) -> Local<'g, O::Out> {
         self.0
     }
 }
 
-// The same schema is used locally, in storage and with unit operands in tests.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Code<E> {
-    Parameter,
-    Add([E; 2]),
-    Equal([E; 2]),
-    Truncate([E; 1]),
-    Load([E; 1]),
-    Store([E; 2]),
-    Extract([E; 1], u32),
+// The schema owns the only mechanical rewrite from bound operands to slots.
+// Extras (such as the field number) are never visited as operands.
+macro_rules! schema {
+    ($($tag:ident($n:literal $(, $field:ident : $ty:ty)?)),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub(super) enum Code<E> {
+            $($tag([E; $n] $(, $ty)?)),+
+        }
+        impl<E> Code<E> {
+            fn map<T>(self, f: impl FnMut(E) -> T) -> Code<T> {
+                match self {
+                    $(Self::$tag(xs $(, $field)?) => Code::$tag(xs.map(f) $(, $field)?)),+
+                }
+            }
+            fn edges(&self) -> &[E] {
+                match self {
+                    $(Self::$tag(xs, ..) => xs),+
+                }
+            }
+        }
+    }
 }
 
-impl<E> Code<E> {
-    fn map<T>(self, f: impl FnMut(E) -> T) -> Code<T> {
-        match self {
-            Self::Parameter => Code::Parameter,
-            Self::Add(xs) => Code::Add(xs.map(f)),
-            Self::Equal(xs) => Code::Equal(xs.map(f)),
-            Self::Truncate(xs) => Code::Truncate(xs.map(f)),
-            Self::Load(xs) => Code::Load(xs.map(f)),
-            Self::Store(xs) => Code::Store(xs.map(f)),
-            Self::Extract(xs, n) => Code::Extract(xs.map(f), n),
-        }
-    }
-
-    fn edges(&self) -> &[E] {
-        match self {
-            Self::Parameter => &[],
-            Self::Add(xs) | Self::Equal(xs) | Self::Store(xs) => xs,
-            Self::Truncate(xs) | Self::Load(xs) | Self::Extract(xs, _) => xs,
-        }
-    }
+schema! {
+    Parameter(0), Add(2), Equal(2), Truncate(1), Load(1), Store(2),
+    Extract(1, field: u32),
 }
 
 struct Row {
@@ -199,7 +195,7 @@ impl<'g> Writer<'_, 'g> {
         Ok(Local(id, PhantomData))
     }
 
-    pub(super) fn insert<O: Operation<'g>>(&mut self, op: O) -> Inserted<'g, O::Out> {
+    pub(super) fn insert<O: Operation<'g>>(&mut self, op: O) -> Inserted<'g, O> {
         let shape = op.result();
         let row = Row {
             ty: shape.layout(),
@@ -224,6 +220,6 @@ impl<'g> Writer<'_, 'g> {
         }
         edit.graph.rows.push(row);
         edit.done = true;
-        Inserted(Local(Id(key, shape, PhantomData), PhantomData))
+        Inserted(Local(Id(key, shape, PhantomData), PhantomData), PhantomData)
     }
 }

@@ -135,6 +135,8 @@ pub(super) trait Operation<'g>: closed::Rule {
     fn code(self) -> Code<Operand<'g>>;
 }
 
+pub(super) trait Definition<'g>: Operation<'g> {}
+
 struct Parameter<S>(S);
 impl<S> closed::Rule for Parameter<S> {}
 impl<'g, S: Data> Operation<'g> for Parameter<S> {
@@ -143,52 +145,17 @@ impl<'g, S: Data> Operation<'g> for Parameter<S> {
         self.0
     }
     fn code(self) -> Code<Operand<'g>> {
-        Code::Parameter
+        Code::Parameter([])
     }
 }
 
 #[derive(Clone, Copy)]
 pub struct Pair<'g, S>(Local<'g, S>, Local<'g, S>);
-
-struct Add<'g, S>(Pair<'g, S>);
-impl<S> closed::Rule for Add<'_, S> {}
-impl<'g, S: Arithmetic> Operation<'g> for Add<'g, S> {
-    type Out = S;
-    fn result(&self) -> S {
-        self.0.0.shape()
-    }
-    fn code(self) -> Code<Operand<'g>> {
-        let Pair(x, y) = self.0;
-        Code::Add([x.operand(), y.operand()])
-    }
-}
-
+pub(super) struct Add<'g, S>(Pair<'g, S>);
 struct Equal<'g, S>(Pair<'g, S>);
-impl<S> closed::Rule for Equal<'_, S> {}
-impl<'g, S: Arithmetic> Operation<'g> for Equal<'g, S> {
-    type Out = S::Mask;
-    fn result(&self) -> S::Mask {
-        self.0.0.shape().mask()
-    }
-    fn code(self) -> Code<Operand<'g>> {
-        let Pair(x, y) = self.0;
-        Code::Equal([x.operand(), y.operand()])
-    }
-}
-
 struct Truncate<'g, I, D> {
     input: Local<'g, I>,
     to: D,
-}
-impl<I, D> closed::Rule for Truncate<'_, I, D> {}
-impl<'g, I: Integer, D: Integer> Operation<'g> for Truncate<'g, I, D> {
-    type Out = D;
-    fn result(&self) -> D {
-        self.to
-    }
-    fn code(self) -> Code<Operand<'g>> {
-        Code::Truncate([self.input.operand()])
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -203,41 +170,51 @@ impl<'g, S: Data, const A: u32> Address<'g, S, A> {
     }
 }
 
-struct Load<'g, S, const A: u32>(Address<'g, S, A>);
-impl<S, const A: u32> closed::Rule for Load<'_, S, A> {}
-impl<'g, S: Data, const A: u32> Operation<'g> for Load<'g, S, A> {
-    type Out = S;
-    fn result(&self) -> S {
-        self.0.view
-    }
-    fn code(self) -> Code<Operand<'g>> {
-        Code::Load([self.0.pointer.operand()])
+pub(super) struct Load<'g, S, const A: u32>(Address<'g, S, A>);
+pub(super) struct Store<'g, S, const A: u32>(Local<'g, S>, Address<'g, S, A>);
+pub(super) struct Extract<'g>(Local<'g, Record>);
+
+impl<'g, S: Arithmetic> Pair<'g, S> {
+    fn operands(self) -> [Operand<'g>; 2] {
+        [self.0.operand(), self.1.operand()]
     }
 }
 
-struct Store<'g, S, const A: u32>(Local<'g, S>, Address<'g, S, A>);
-impl<S, const A: u32> closed::Rule for Store<'_, S, A> {}
-impl<'g, S: Data, const A: u32> Operation<'g> for Store<'g, S, A> {
-    type Out = Void;
-    fn result(&self) -> Void {
-        Void
-    }
-    fn code(self) -> Code<Operand<'g>> {
-        Code::Store([self.0.operand(), self.1.pointer.operand()])
+// Last positional conversion. The field names disappear only here.
+fn store_args<'g, S: Data, const A: u32>(
+    value: Local<'g, S>,
+    dest: Address<'g, S, A>,
+) -> [Operand<'g>; 2] {
+    [value.operand(), dest.pointer.operand()]
+}
+
+// Each rule names the operation once. The same name chooses the storage tag.
+// No user macros. This is an experiment in reducing the manual match surface.
+macro_rules! rule {
+    ([$l:lifetime $(,$($bound:tt)*)?] $name:ident <$($arg:tt),+> -> $out:ty, $op:ident,
+        $shape:expr, $inputs:expr $(, $extra:expr)?) => {
+        impl<$l $(,$($bound)*)?> closed::Rule for $name<$($arg),+> {}
+        impl<$l $(,$($bound)*)?> Definition<$l> for $name<$($arg),+> {}
+        impl<$l $(,$($bound)*)?> Operation<$l> for $name<$($arg),+> {
+            type Out = $out;
+            fn result(&self) -> Self::Out {
+                let $op = self;
+                $shape
+            }
+            fn code(self) -> Code<Operand<$l>> {
+                let $op = self;
+                Code::$name($inputs $(, $extra)?)
+            }
+        }
     }
 }
 
-struct ByteField<'g>(Local<'g, Record>);
-impl closed::Rule for ByteField<'_> {}
-impl<'g> Operation<'g> for ByteField<'g> {
-    type Out = Bits<8>;
-    fn result(&self) -> Self::Out {
-        Bits
-    }
-    fn code(self) -> Code<Operand<'g>> {
-        Code::Extract([self.0.operand()], 1)
-    }
-}
+rule!(['g,S: Arithmetic] Add<'g,S> -> S, op, op.0.0.shape(), op.0.operands());
+rule!(['g,S: Arithmetic] Equal<'g,S> -> S::Mask, op, op.0.0.shape().mask(), op.0.operands());
+rule!(['g,I: Integer,D: Integer] Truncate<'g,I,D> -> D, op, op.to, [op.input.operand()]);
+rule!(['g,S: Data,const A:u32] Load<'g,S,A> -> S, op, op.0.view, [op.0.pointer.operand()]);
+rule!(['g,S: Data,const A:u32] Store<'g,S,A> -> Void, _op, Void, store_args(_op.0,_op.1));
+rule!(['g] Extract<'g> -> Bits<8>, _op, Bits, [_op.0.operand()], 1);
 
 impl<'g, S: Arithmetic> Pair<'g, S> {
     pub fn admit(x: Local<'g, S>, y: Local<'g, S>) -> Result<Self, Error> {
@@ -265,7 +242,11 @@ impl<'g> Writer<'_, 'g> {
         self.insert(Parameter(shape)).value()
     }
 
-    pub fn int_add<S: Static>(&mut self, x: Local<'g, S>, y: Local<'g, S>) -> Inserted<'g, S> {
+    pub fn int_add<S: Static>(
+        &mut self,
+        x: Local<'g, S>,
+        y: Local<'g, S>,
+    ) -> Inserted<'g, Add<'g, S>> {
         self.insert(Add(Pair(x, y)))
     }
 
@@ -283,7 +264,7 @@ impl<'g> Writer<'_, 'g> {
     pub fn load_outcome<S: Data, const A: u32>(
         &mut self,
         addr: Address<'g, S, A>,
-    ) -> Inserted<'g, S> {
+    ) -> Inserted<'g, Load<'g, S, A>> {
         self.insert(Load(addr))
     }
 
@@ -291,11 +272,11 @@ impl<'g> Writer<'_, 'g> {
         &mut self,
         x: Local<'g, S>,
         addr: Address<'g, S, A>,
-    ) -> Inserted<'g, Void> {
+    ) -> Inserted<'g, Store<'g, S, A>> {
         self.insert(Store(x, addr))
     }
 
-    pub fn byte_outcome(&mut self, record: Local<'g, Record>) -> Inserted<'g, Bits<8>> {
-        self.insert(ByteField(record))
+    pub fn byte_outcome(&mut self, record: Local<'g, Record>) -> Inserted<'g, Extract<'g>> {
+        self.insert(Extract(record))
     }
 }

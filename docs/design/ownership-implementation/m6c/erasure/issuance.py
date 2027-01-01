@@ -11,15 +11,21 @@ files = {p.stem: p.read_text() for p in source.glob("*.rs")}
 
 # File, unique expression, substitute, expected error. Preserve one clean control.
 reject = [
-    ("op", "self.to\n", "self.input.shape()\n", "E0308"),
+    ("op", "op.to, [op.input", "op.input.shape(), [op.input", "E0308"),
     ("op", "Ok(self.insert(Truncate { input, to }).value())", "Ok(input)", "E0308"),
-    ("op", "self.0.0.shape().mask()", "self.0.0.shape()", "E0308"),
-    ("op", "self.0.view\n", "self.0.pointer.shape()\n", "E0308"),
-    ("op", "self.insert(ByteField(record))", "self.insert(Parameter(Bits::<64>))", "E0308"),
+    ("op", "op.0.0.shape().mask()", "op.0.0.shape()", "E0308"),
+    ("op", "op.0.view,", "op.0.pointer.shape(),", "E0308"),
+    ("op", "self.insert(Extract(record))", "self.insert(Parameter(Bits::<64>))", "E0308"),
     ("op", "self.insert(Add(Pair(x, y)))", "x", "E0308"),
     ("op", "self.insert(Store(x, addr))", "self.insert(Store(addr.pointer, addr))", "E0308"),
     ("op", "self.insert(Load(addr))", "self.insert(Load(addr), Bits::<8>)", "E0061"),
-    ("op", "self.insert(Load(addr))", "super::arena::Inserted(addr.pointer)", "E0603"),
+    ("op", "self.insert(Load(addr))", "super::arena::Inserted(addr.pointer, std::marker::PhantomData)", "E0603"),
+    ("op", "store_args(_op.0,_op.1)", "store_args(_op.1,_op.0)", "E0308"),
+    ("op", "self.insert(Add(Pair(x, y)))", "self.insert(Equal(Pair(x, y)))", "E0308"),
+    ("op", "self.insert(Add(Pair(x, y)))", "self.insert(Parameter(x.shape()))", "E0308"),
+    ("op", "self.insert(Parameter(shape)).value()",
+     "{ let p = self.insert(Parameter(shape)); let _ = p.instruction(); p.value() }", "E0599"),
+    ("op", "self.insert(Load(addr))", "self.insert(Load(addr)).value()", "E0308"),
     ("main", "let low = b.trunc_to", "let low: Local<'_, Bits<64>> = b.trunc_to", "E0308"),
     ("main", "b.int_add(old, field)", "b.int_add(old, scalar)", "E0308"),
     ("main", "b.store(next, address)", "b.store(scalar, address)", "E0308"),
@@ -37,10 +43,11 @@ reject = [
 # Valid Rust that must fail the behavioural assertions. Same access as the real primitive.
 accept = [
     ("main", "b.int_add(x, x).value()", "{ let _ = b.int_add(x, x); x }", "wrong same-type result"),
-    ("op", "Code::Store([self.0.operand(), self.1.pointer.operand()])",
-     "Code::Store([self.1.pointer.operand(), self.0.operand()])", "pointer role"),
-    ("op", "Code::Extract([self.0.operand()], 1)", "Code::Extract([self.0.operand()], 0)", "selector"),
-    ("op", "Code::Add([x.operand(), y.operand()])", "Code::Equal([x.operand(), y.operand()])", "Equal"),
+    ("op", "[value.operand(), dest.pointer.operand()]",
+     "[dest.pointer.operand(), value.operand()]", "pointer role"),
+    ("op", "[_op.0.operand()], 1", "[_op.0.operand()], 0", "selector"),
+    ("arena", "code: op.code().map(|arg| arg.0.index),",
+     "code: match op.code().map(|arg| arg.0.index) { Code::Add(xs) => Code::Equal(xs), other => other },", "Equal"),
     ("arena", "index: edit.rows,", "index: edit.rows.saturating_sub(1),", "assertion"),
     ("arena", "user: key.index,", "user: key.index.saturating_sub(1),", "occurrences"),
     ("arena", "                ordinal,\n", "                ordinal: ordinal + 1,\n", "occurrences"),
@@ -76,5 +83,26 @@ def run(tmp):
         path.write_text(src)
 
 
+def interrupted(tmp):
+    (tmp/"main.rs").write_text(Path("interrupt_issuer.rs").read_text())
+    for after, cond in [
+        ("let mut edit = Pending {", None),
+        ("                ordinal,\n            });", "ordinal == 0"),
+        ("                ordinal,\n            });", "ordinal == 1"),
+        ("edit.graph.rows.push(row);", "true"),
+    ]:
+        src = files["arena"]
+        assert src.count(after) == 1
+        replace = ("crate::interrupt();\n" + after if cond is None
+                   else after + f"\nif {cond} {{ crate::interrupt(); }}")
+        (tmp/"arena.rs").write_text(src.replace(after, replace))
+        sp.run(["rustc", tc, "--edition=2024", "-Adead_code", "-Dunused_imports",
+                str(tmp/"main.rs"), "-o", str(tmp/"interrupt")], check=True)
+        p = sp.run([tmp/"interrupt"], capture_output=True, text=True)
+        assert not p.returncode and "deliberate interruption" in p.stderr, p.stderr
+        print("recovered", after.strip().splitlines()[0], cond)
+
+
 with tempfile.TemporaryDirectory() as tmp:
     run(Path(tmp))
+    interrupted(Path(tmp))
