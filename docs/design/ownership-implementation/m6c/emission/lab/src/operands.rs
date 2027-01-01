@@ -34,31 +34,52 @@ impl fmt::Display for Raw {
     }
 }
 #[derive(Debug, Copy, Clone)]
-pub struct Value<'id, T> {
+pub struct Value<'id, T: Typed> {
+    pub(crate) facts: T::Facts,
     pub(crate) raw: Raw,
     owner: PhantomData<fn(&'id (), T) -> (&'id (), T)>,
 }
+impl<T: Typed> Value<'_, T> {
+    pub(crate) fn restore(raw: Raw, facts: T::Facts) -> Self {
+        Self {
+            raw,
+            facts,
+            owner: PhantomData,
+        }
+    }
+}
 pub type Int<'id, W = i64> = Value<'id, W>;
-impl<T> Value<'_, T> {
+impl<T: Typed<Facts = ()>> Value<'_, T> {
     pub(crate) fn from_raw(raw: Raw) -> Self {
         Self {
             raw,
+            facts: (),
             owner: PhantomData,
         }
     }
 }
 impl<'id, C> Block<'id, C> {
-    pub(crate) fn instruction<T>(&mut self, text: String) -> Value<'id, T> {
-        let b = self.body();
-        let v = Raw::Local(b.prefix, b.operations.len());
-        b.operations.push(format!("{v} = {text}"));
-        Value::from_raw(v)
+    pub(crate) fn instruction<T: Typed<Facts = ()>>(&mut self, text: String) -> Value<'id, T> {
+        self.write(text, None, ())
     }
-    fn named<T>(&mut self, text: String, name: &'static str) -> Value<'id, T> {
+    fn write<T: Typed>(
+        &mut self,
+        text: String,
+        name: Option<&'static str>,
+        facts: T::Facts,
+    ) -> Value<'id, T> {
         let b = self.body();
-        let v = Raw::Named(name, b.prefix, b.operations.len());
+        let n = b.operations.len();
+        let v = match name {
+            Some(label) => Raw::Named(label, b.prefix, n),
+            None => Raw::Local(b.prefix, n),
+        };
         b.operations.push(format!("{v} = {text}"));
-        Value::from_raw(v)
+        Value {
+            raw: v,
+            owner: PhantomData,
+            facts,
+        }
     }
     pub fn poison<T: Shape>(&self) -> Value<'id, T> {
         T::llvm();
@@ -72,6 +93,23 @@ mod closed {
     pub trait Shape {}
     pub trait Input {}
     pub trait Test<T> {}
+    pub trait IntegerKind {}
+}
+pub trait Typed: Copy {
+    type Facts: Copy;
+}
+impl<T: Shape> Typed for T {
+    type Facts = ();
+}
+#[diagnostic::on_unimplemented(message = "expected an exact integer shape, found `{Self}`")]
+pub trait Arithmetic: Typed + closed::IntegerKind {
+    fn spelling(facts: Self::Facts) -> String;
+}
+impl<T: Integer> closed::IntegerKind for T {}
+impl<T: Integer> Arithmetic for T {
+    fn spelling(_: ()) -> String {
+        T::llvm()
+    }
 }
 pub trait Shape: closed::Shape + Copy {
     type Mask: Integer + Condition<Self>;
@@ -107,11 +145,15 @@ impl<T: Scalar, L: Count> Shape for Vector<T, L> {
 impl<T: Scalar + Integer, L: Count> Integer for Vector<T, L> {}
 impl<T: Scalar + Floating, L: Count> Floating for Vector<T, L> {}
 
-pub trait Operand<'id, T>: closed::Input {
+#[diagnostic::on_unimplemented(
+    message = "expected an operand of shape `{T}`, found `{Self}`",
+    label = "use an exact literal or a value available at this block"
+)]
+pub trait Operand<'id, T: Typed>: closed::Input {
     fn operand(self) -> Value<'id, T>;
 }
-impl<T> closed::Input for Value<'_, T> {}
-impl<'id, T> Operand<'id, T> for Value<'id, T> {
+impl<T: Typed> closed::Input for Value<'_, T> {}
+impl<'id, T: Typed> Operand<'id, T> for Value<'id, T> {
     fn operand(self) -> Self {
         self
     }
@@ -160,6 +202,9 @@ impl<'id> Operand<'id, f64> for f64 {
 }
 impl<T: Shape> closed::Test<T> for bool {}
 impl<T: Scalar, L: Count> closed::Test<Vector<T, L>> for Vector<bool, L> {}
+#[diagnostic::on_unimplemented(
+    message = "expected i1 or the matching vector mask for `{T}`, found `{Self}`"
+)]
 pub trait Condition<T: Shape>: Integer + closed::Test<T> {}
 impl<T: Shape> Condition<T> for bool {}
 impl<T: Scalar, L: Count> Condition<Vector<T, L>> for Vector<bool, L> {}
@@ -179,8 +224,8 @@ impl AddOptions {
         self
     }
 }
-pub struct Add<'id, T>(Value<'id, T>);
-impl<'id, T> Add<'id, T> {
+pub struct Add<'id, T: Typed>(Value<'id, T>);
+impl<'id, T: Typed> Add<'id, T> {
     pub fn result(self) -> Value<'id, T> {
         self.0
     }
@@ -189,7 +234,7 @@ pub enum Emission<I, V> {
     Inserted(I),
     Reused(V),
 }
-impl<'id, T> Emission<Add<'id, T>, Value<'id, T>> {
+impl<'id, T: Typed> Emission<Add<'id, T>, Value<'id, T>> {
     pub fn value(self) -> Value<'id, T> {
         match self {
             Self::Inserted(a) => a.result(),
@@ -208,14 +253,14 @@ impl Int<'_, i64> {
 }
 impl<'id, C> Block<'id, C> {
     /// Add two integers with the same exact scalar or vector shape.
-    pub fn int_add<T: Integer>(
+    pub fn int_add<T: Arithmetic>(
         &mut self,
         x: impl Operand<'id, T>,
         y: impl Operand<'id, T>,
     ) -> Value<'id, T> {
         self.int_add_with(x, y, AddOptions::default()).value()
     }
-    pub fn int_add_named<T: Integer>(
+    pub fn int_add_named<T: Arithmetic>(
         &mut self,
         x: impl Operand<'id, T>,
         y: impl Operand<'id, T>,
@@ -224,37 +269,48 @@ impl<'id, C> Block<'id, C> {
         self.int_add_with(x, y, AddOptions::default().named(name))
             .value()
     }
-    pub fn int_add_with<T: Integer>(
+    pub fn int_add_with<T: Arithmetic>(
         &mut self,
         x: impl Operand<'id, T>,
         y: impl Operand<'id, T>,
         options: AddOptions,
     ) -> Emission<Add<'id, T>, Value<'id, T>> {
-        let (x, y) = (x.operand().raw, y.operand().raw);
+        let x = x.operand();
+        let facts = x.facts;
+        let ty = T::spelling(facts);
+        let (x, y) = (x.raw, y.operand().raw);
         if let (Raw::Number(a), Raw::Number(b)) = (x, y) {
-            if T::llvm() == "i64" && (!options.signed || a.checked_add(b).is_some()) {
-                return Emission::Reused(Value::from_raw(Raw::Number(a.wrapping_add(b))));
+            if ty == "i64" && (!options.signed || a.checked_add(b).is_some()) {
+                return Emission::Reused(Value {
+                    raw: Raw::Number(a.wrapping_add(b)),
+                    facts,
+                    owner: PhantomData,
+                });
             }
         }
         let flags = if options.signed { " nsw" } else { "" };
-        let text = format!("add{flags} {} {x}, {y}", T::llvm());
-        Emission::Inserted(Add(match options.name {
-            Some(name) => self.named(text, name),
-            None => self.instruction(text),
-        }))
+        let text = format!("add{flags} {ty} {x}, {y}");
+        Emission::Inserted(Add(self.write(text, options.name, facts)))
     }
-    pub fn int_mul<T: Integer>(
+    pub fn int_mul<T: Arithmetic>(
         &mut self,
         x: impl Operand<'id, T>,
         y: impl Operand<'id, T>,
     ) -> Value<'id, T> {
-        let (x, y) = (x.operand().raw, y.operand().raw);
+        let x = x.operand();
+        let facts = x.facts;
+        let ty = T::spelling(facts);
+        let (x, y) = (x.raw, y.operand().raw);
         if let (Raw::Number(a), Raw::Number(b)) = (x, y)
-            && T::llvm() == "i64"
+            && ty == "i64"
         {
-            return Value::from_raw(Raw::Number(a.wrapping_mul(b)));
+            return Value {
+                raw: Raw::Number(a.wrapping_mul(b)),
+                facts,
+                owner: PhantomData,
+            };
         }
-        self.instruction(format!("mul {} {x}, {y}", T::llvm()))
+        self.write(format!("mul {ty} {x}, {y}"), None, facts)
     }
     pub fn icmp<T: Integer>(
         &mut self,
@@ -289,7 +345,7 @@ impl<'id, C> Block<'id, C> {
     pub fn fneg<T: Floating>(&mut self, x: Value<'id, T>) -> Value<'id, T> {
         self.instruction(format!("fneg {} {}", T::llvm(), x.raw))
     }
-    pub fn float_add<T: Floating>(
+    pub fn fp_add<T: Floating>(
         &mut self,
         x: Value<'id, T>,
         y: impl Operand<'id, T>,
@@ -320,7 +376,7 @@ impl<'id, C> Block<'id, C> {
         &mut self,
         x: Value<'id, impl Integer + Scalar + StaticIntWidth>,
     ) -> Value<'id, D> {
-        fn check<D: StaticIntWidth, S: StaticIntWidth>(_: Value<'_, S>) {
+        fn check<D: StaticIntWidth, S: StaticIntWidth + Typed>(_: Value<'_, S>) {
             const {
                 assert!(
                     D::STATIC_BITS > S::STATIC_BITS,
@@ -335,7 +391,7 @@ impl<'id, C> Block<'id, C> {
         &mut self,
         x: Value<'id, impl Integer + Scalar + StaticIntWidth>,
     ) -> Value<'id, D> {
-        fn check<D: StaticIntWidth, S: StaticIntWidth>(_: Value<'_, S>) {
+        fn check<D: StaticIntWidth, S: StaticIntWidth + Typed>(_: Value<'_, S>) {
             const {
                 assert!(
                     D::STATIC_BITS < S::STATIC_BITS,
@@ -395,4 +451,77 @@ impl<const N: u32, const M: u32> SameScale<Len<M>> for Len<N> {}
 impl<const N: u32, const M: u32> SameScale<ScalableLen<M>> for ScalableLen<N> {}
 fn shape_of<T: Shape>(_: Value<'_, T>) -> String {
     T::llvm()
+}
+
+#[derive(Copy, Clone)]
+pub struct Runtime;
+impl Typed for Runtime {
+    type Facts = u32;
+}
+#[derive(Copy, Clone)]
+pub struct ExactWidth<'w> {
+    bits: u32,
+    origin: PhantomData<fn(&'w ()) -> &'w ()>,
+}
+impl Typed for ExactWidth<'_> {
+    type Facts = Self;
+}
+impl closed::IntegerKind for ExactWidth<'_> {}
+impl Arithmetic for ExactWidth<'_> {
+    fn spelling(width: Self) -> String {
+        format!("i{}", width.bits)
+    }
+}
+#[derive(Debug, PartialEq)]
+pub enum WidthError {
+    Invalid(u32),
+    Mismatch(u32, u32),
+}
+impl<'id, C> Block<'id, C> {
+    pub fn zext_to(&mut self, x: Int<'id>, bits: u32) -> Result<Value<'id, Runtime>, WidthError> {
+        if !(65..=llvmkit_ir::MAX_INT_BITS).contains(&bits) {
+            return Err(WidthError::Invalid(bits));
+        }
+        Ok(self.write(format!("zext i64 {} to i{bits}", x.raw), None, bits))
+    }
+    pub fn match_width<'w>(
+        &self,
+        x: Value<'id, Runtime>,
+        y: Value<'id, Runtime>,
+        _: Guard<'w>,
+    ) -> Result<(Value<'id, ExactWidth<'w>>, Value<'id, ExactWidth<'w>>), WidthError> {
+        if x.facts != y.facts {
+            return Err(WidthError::Mismatch(x.facts, y.facts));
+        }
+        let facts = ExactWidth {
+            bits: x.facts,
+            origin: PhantomData,
+        };
+        Ok((
+            Value {
+                raw: x.raw,
+                facts,
+                owner: PhantomData,
+            },
+            Value {
+                raw: y.raw,
+                facts,
+                owner: PhantomData,
+            },
+        ))
+    }
+    pub fn with_same_width<T>(
+        &mut self,
+        x: Value<'id, Runtime>,
+        y: Value<'id, Runtime>,
+        f: impl for<'w> FnOnce(&mut Self, Value<'id, ExactWidth<'w>>, Value<'id, ExactWidth<'w>>) -> T,
+    ) -> Result<T, WidthError> {
+        make_guard!(identity);
+        let (x, y) = self.match_width(x, y, identity)?;
+        Ok(f(self, x, y))
+    }
+    pub fn low_word(&mut self, x: Value<'id, ExactWidth<'_>>) -> Int<'id> {
+        // Runtime values in this fixture can only originate in zext_to.
+        self.instruction(format!("trunc i{} {} to i64", x.facts.bits, x.raw))
+    }
 }

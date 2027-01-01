@@ -57,3 +57,9 @@ array-of-records trait bound separately from the prototype.
 [Control flow](flow.md) compares an ordinary branch arm with a scoped
 visit, duplicate switch admission, a late incoming value and a restricted
 tail call. Run the same lab driver. Keep M7 separate.
+
+## Dynamic equality
+
+[Width experiment](width.md) and [caller](lab/examples/width.rs) share
+an arithmetic helper across static and runtime integers. The normal
+runner exercises persistence, mismatch, foreign relations and escape.

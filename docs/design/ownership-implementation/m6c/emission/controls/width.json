@@ -1,0 +1,5 @@
+{
+    "unmatched":["E0277","exact integer shape"],
+    "independent":["E0716","temporary value"],
+    "escape_width":["E0521","escapes"]
+}

@@ -4,7 +4,7 @@
     "narrow_store":["E0308","i32"],
     "wrong_member":["E0271","i32"],
     "array_record":["E0277","Layout"],
-    "no_admission":["E0277","Operand"],
+    "no_admission":["E0277","expected an operand"],
     "bad_release":["E0599","Release"],
     "bad_acquire":["E0599","Acquire"],
     "bad_fence":["E0599","Monotonic"],

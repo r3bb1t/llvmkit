@@ -1,9 +1,9 @@
 {
     "wrong_width":["E0277","i32"],
     "native_for_wide":["E0277","Width"],
-    "wrong_kind":["E0277","Integer"],
+    "wrong_kind":["E0277","exact integer shape"],
     "wrong_predicate":["E0308","FloatPredicate"],
-    "wrong_mask":["E0277","Condition"],
+    "wrong_mask":["E0277","expected i1"],
     "lanes":["E0277","ScalableLen"],
     "shuffle":["E0308","ScalableLen"],
     "narrow":["E0080","wider destination"],

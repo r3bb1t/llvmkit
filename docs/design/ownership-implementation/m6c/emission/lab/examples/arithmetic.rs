@@ -24,7 +24,7 @@ fn arithmetic<C>(mut entry: Block<'_, C>) -> C {
     let narrow = entry.trunc::<i64>(total);
     let score = entry.sitofp::<f64>(narrow);
     let negative = entry.fneg(score);
-    let offset = entry.float_add(negative, 0.25f64);
+    let offset = entry.fp_add(negative, 0.25f64);
     let test = entry.fcmp(FloatPredicate::Olt, score, offset);
     let selected = entry.select(test, narrow, c);
 

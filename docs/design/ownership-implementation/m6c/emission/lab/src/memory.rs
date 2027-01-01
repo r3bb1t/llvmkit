@@ -17,7 +17,7 @@ pub struct Page {
 mod sealed {
     pub trait Layout {}
 }
-pub trait Layout: sealed::Layout + IrField + Copy {
+pub trait Layout: sealed::Layout + IrField + Typed<Facts = ()> {
     const TEXT: &'static str;
     const ALIGN: u32;
 }
@@ -64,7 +64,8 @@ impl<'id, T: Layout> Address<'id, T> {
 }
 
 #[derive(Clone)]
-pub struct Id<T> {
+pub struct Id<T: Typed> {
+    facts: T::Facts,
     owner: Rc<()>,
     raw: Raw,
     shape: PhantomData<fn(T) -> T>,
@@ -79,17 +80,33 @@ pub enum RecordField<'id> {
 pub struct FieldOutOfRange(pub u32);
 #[derive(Copy, Clone)]
 pub struct CompareExchange;
+impl Typed for CompareExchange {
+    type Facts = ();
+}
+impl Typed for Pointer {
+    type Facts = ();
+}
+impl Typed for Record {
+    type Facts = ();
+}
+impl Typed for Page {
+    type Facts = ();
+}
+impl Typed for [i64; 4] {
+    type Facts = ();
+}
 impl<'id, C> Block<'id, C> {
-    pub fn id<T>(&mut self, v: Value<'id, T>) -> Id<T> {
+    pub fn id<T: Typed>(&mut self, v: Value<'id, T>) -> Id<T> {
         Id {
             owner: self.body().owner.clone(),
             raw: v.raw,
+            facts: v.facts,
             shape: PhantomData,
         }
     }
-    pub fn admit<T>(&mut self, id: &Id<T>) -> Result<Value<'id, T>, WrongBlock> {
+    pub fn admit<T: Typed>(&mut self, id: &Id<T>) -> Result<Value<'id, T>, WrongBlock> {
         if Rc::ptr_eq(&id.owner, &self.body().owner) {
-            Ok(Value::from_raw(id.raw))
+            Ok(Value::restore(id.raw, id.facts))
         } else {
             Err(WrongBlock)
         }
