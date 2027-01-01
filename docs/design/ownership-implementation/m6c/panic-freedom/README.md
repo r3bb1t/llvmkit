@@ -4,7 +4,57 @@
 The prior readiness recommendation is on hold. Research only. No
 production, published doctrine, CI configuration or M7 changes.
 
-## Plan and gates
+## Start here
+
+[Proposed D18](../doctrine-drafts.md#d18-panic-freedom-across-safe-calls)
+· [Acceptance criteria](acceptance.md)
+· [Failure boundaries](boundary.md)
+· [Open defects](../production-findings.md)
+
+The four original sites have no demonstrated safe trigger under the
+recorded invariants. The original filter missed other edges. The closed
+write removes the relevant operations, including the rollback path.
+In contrast, two production APIs panic on safe inputs before allocation.
+An optimized leaf is feasible. A production guarantee is still open.
+
+## Reproduce from this directory
+
+Use x86_64-unknown-linux-gnu, Rust 1.96.0 with rust-src, Clippy, rustfmt
+and rust-analyzer, Python 3.12 and LLVM 22.1.4. Set `LLVM_AS`,
+`LLVM_OPT`, `LLVM_USELISTORDER` and `LLVM_LLI` to the corresponding
+tools, including verify-uselistorder. Use a fresh Cargo target and an
+executable temporary directory with space for all three builds. Keep
+the default unwind strategy and leave Python assertions enabled.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1
+python3 navigation.py
+python3 origins.py
+python3 gate.py
+python3 trial.py
+python3 capacity.py
+python3 integrated.py
+python3 lint.py --workspace
+rustfmt +1.96.0 --edition 2024 --check *.rs
+```
+
+The successful run includes **expected failures** in child processes
+and compiler controls. Treat stale failure expectations as failures of
+the replay. Runs use the checked-in research and root lockfiles for
+different tasks. The opt-1 configuration changes optimization in the
+isolated research manifest. It does not activate the whole workspace.
+
+| Checkpoint | Evidence |
+|---|---|
+| 4661fdc0 | Pause and scope |
+| 5b3abf99 | Four origins and LSP production trace |
+| 9d99ba7b | Exception reconciliation and external LLVMKit replay |
+| 7de022da | Closed write, rejected links, execution and cost controls |
+| edc45e09 | PF-1 and PF-2 production reproducers and shape alternative |
+| cb61c05c | Transitive checks, Clippy inventory and negative controls |
+| d1092a79 | Checked opt 1, expanded LSP and bounded mutation tests |
+
+## Investigation gates
 
 1. Reconcile production behavior, AGENTS.md, published D1–D11 and the
    [drafts](../doctrine-drafts.md) using source, history, compiler and LSP.

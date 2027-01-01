@@ -1,7 +1,9 @@
 # M6C construction and ownership discussion
 
 After 23ae5804 · [Panic freedom](panic-freedom/README.md).
-Consolidation is paused pending review of this requirement.
+Consolidation is paused. Review [proposed D18](doctrine-drafts.md#d18-panic-freedom-across-safe-calls),
+the [acceptance gates](panic-freedom/acceptance.md) and
+[two open production panics](panic-freedom/capacity.md) first.
 
 After bc72da1c · [Infallible publication investigation](publication/README.md)
 · [Recommendation for consolidation](publication/decision.md)

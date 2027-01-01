@@ -1,5 +1,15 @@
 # Open production findings
 
+**Panic audit at 23ae5804.** Both failures were reproduced in ordinary
+public calls on the unmodified crate in debug and release with overflow
+checks. Run [the capacity controls](panic-freedom/capacity.md) and
+reverse the failure expectations when fixed.
+
+| Boundary | What goes wrong today | Required regression |
+|---|---|---|
+| PF-1, `create_replicated_mask` | Two maximum u32 factors panic in Vec capacity calculation before allocation. | Preserve valid masks, reject unrepresentable materialization or support a lazy description. |
+| PF-2, `create_interleave_mask` | The same arguments panic before the documented lane rejection. | Check lane domain before materializing and handle the host byte limit separately. Preserve the last representable lane. |
+
 **Publication gate after da1ce562.** The current SSA capacity check
 can first refuse at sealing after a pending PHI has acquired too many
 predecessor occurrences. [Reduced-bound reproduction and earlier admission](publication/README.md#a-deferred-failure-at-sealing).

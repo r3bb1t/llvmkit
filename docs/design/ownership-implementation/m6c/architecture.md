@@ -43,7 +43,12 @@ before the first block exists. A forgotten visit cannot release this
 claim. [Publication research](publication/README.md) examines which
 operations on that owner can genuinely return directly.
 
-**For consolidation after b4e4bdb9.** See the [recommendation](publication/decision.md)
+**Consolidation paused after 23ae5804.** The [panic freedom audit](panic-freedom/README.md)
+and [proposed D18](doctrine-drafts.md#d18-panic-freedom-across-safe-calls)
+add a separate host execution requirement. No earlier readiness statement
+establishes this property or authorizes implementation.
+
+**Publication research after b4e4bdb9.** See the [recommendation](publication/decision.md)
 and [operation matrix](publication/matrix.md). A direct emitter needs a
 closed publication path across every sibling operation available during
 its loan. The [counterexample](publication/commit.md#which-operations-may-share-a-direct-writer)
