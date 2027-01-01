@@ -19,3 +19,18 @@ Use the sources at f7ede016 and llvmorg-22.1.4.
   specifies PHI placement, incoming use, integer add, call and branch semantics.
   No upstream test specifies retention across Rust loans or the purity of
   a private construction query.
+
+* [lab.py](lab.py) calls prepare from the earlier
+  [combined experiment](../functions/combined_check.py), reusing the graph seal,
+  SSA history probe and three fault injections in an isolated workspace.
+  It derives a private re-entry helper from SsaCursor::position and uses
+  the pre-existing trusted positioning primitive. It adds generativity
+  1.2.1 to the copy and instruments selected production paths. Compare
+  [the plain window](../functions/window.rs) and [original lowering](../../../../../crates/llvmkit-ir/src/ssa_builder.rs).
+* positions.rs, client.rs and exercise.py use an original branch-sensitive
+  source calculation. The equal and unequal branches, unchanged join
+  and recursively simplified PHI are Rust-specific composition tests of
+  the pinned semantics above. The source computation supplies expected
+  arithmetic independently from graph traversal. The previous
+  [external runner](../growth/replay.py) invokes assembly, use-list checks,
+  verification, O2 and lli. Never execute an interrupted module.
