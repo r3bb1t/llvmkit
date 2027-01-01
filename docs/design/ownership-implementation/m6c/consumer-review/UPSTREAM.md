@@ -40,3 +40,12 @@ and cast-specific visitors. The independent small-scalar oracle computes
 3×(2+3)×2 + (((1×2+2)×2+2)×2+2) + 42 = 94. The symbol control
 expects 40+2. The actual Rust declaration test retains its existing provenance
 in the production registry. See [production function authority tests](../../../../../crates/llvmkit-ir/tests/function_declaration_authority.rs).
+
+records, calls, vectors and controls.py use Type.cpp ArrayType and
+VectorType legality, GetElementPtrInst::getIndexedType, IRBuilder.h
+CreateGEP, CreateLoad, CreateStore, CreateCall, CreateSelect and the
+Verifier visitors for these operations. The two-field macro and Rust
+owner, normalized scalar, point and ordinal controls are Rust-only.
+replay.py independently checks 3×(10+4)+1+6+6 = 55 using a self-linked
+node, 41+42+42 = 125 with the global, and lane two 7+11 = 18. The invalid
+ordinal mutation tests the field mapping using the LLVM assembler.

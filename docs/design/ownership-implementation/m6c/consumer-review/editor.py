@@ -6,6 +6,26 @@ spec=importlib.util.spec_from_file_location('wire',here.parent/'emission/editor.
 wire=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wire)
 probes={
+"examples/records.rs":[
+("expand","derive(IrStruct)]\npub struct Header","IrStruct"),
+("hover","records = entry","records"),
+("hover","record = entry.array_gep","record"),
+("hover","header = entry.field","header"),
+("hover","offset = entry.field","offset"),
+("hover","next = entry.int_add(old, 4","next"),
+("hover","tail = list","tail"),
+("hover","loaded = pick","loaded"),
+("hover","access = p.interpret","access"),
+("hover","input = dynamic","input"),
+("completion","header = entry.field_gep(record, Record::HEADER)","Record::"),
+("completion","let word = p.interpret","p."),
+("definition","offset = entry.field_gep(header, Header::OFFSET)","OFFSET"),
+("references","pub struct Header","Header"),
+("definition","header = entry.field_gep","field_gep")],
+"examples/calls.rs":[("hover","indirect = target","indirect"),("hover","first = block.call","first"),
+("completion","callee = block.bind","block."),("definition","second = block.call","call")],
+"examples/vectors.rs":[("hover","runtime = sum","runtime"),("hover","mask = s.vector","mask"),("hover","lane = f.extract","lane"),("definition","result = real.fadd","fadd")],
+"src/memory.rs":[("implementation","pub trait Path:","Path"),("references","pub fn field_gep","field_gep")],
 "examples/program.rs":[
 ("hover","a = entry.int_add","a"),
 ("hover","b = wide.zext","b"),

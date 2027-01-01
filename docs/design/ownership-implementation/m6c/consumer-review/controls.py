@@ -18,7 +18,24 @@ let x=e.zext_to(a,139)?; let y=e.zext_to(b,139)?;
 let q=e.match_width(x,y)?;
 p.with(|x,_| q.with(|y,_| {let _ = e.int_add(x,y);}));
 """
+records="""#[derive(IrStruct)] struct A{a:i32,b:i64}
+#[derive(IrStruct)] struct B{a:i32,b:i64}
+let p=e.alloca::<A>();"""
 tests={
+"opaque":("let p=e.alloca::<i64>().opaque(); e.load(p);","E0277"),
+"bad_space":("let p=e.alloca::<Ptr<i32,16777216>>();","E0080"),
+"bad_ref":("let p=e.alloca::<Ptr<I<0>>>();","LLVM integer width out of range"),
+"field":(records+"e.field_gep(p,B::A);","E0271"),
+"field_order":(records+"let _= A::A.then(A::B);","E0271"),
+"field_index":(records+"let _=Field::<A,2>::new();","E0599"),
+"store":("let p=e.alloca::<i32>();e.store(a,p);","E0271"),
+"store_ptr":("let p=e.alloca::<Ptr<i32>>();let q=e.alloca::<i64>();e.store(q,p);","E0271"),
+"space":("let p=e.alloca::<Ptr<i32,3>>();let q=e.alloca::<i32>();e.store(q,p);","E0271"),
+"nominal":(records+"let q=e.alloca::<B>();let flag=e.int_add(true,false);e.select_pointer(flag,p,q);","E0308"),
+"vector_record":(records+"let _=e.alloca::<Vector<A,4>>();","E0277"),
+"vector_zero":("let _=e.alloca::<Vector<i32,0>>();","empty vector"),
+"callee":("let p=e.alloca::<i32>();let t=p.opaque().as_callee::<fn(Ptr<i32>)->i32>();e.call(&t,(a,));","E0308"),
+"vector_mix":("e.ret(a);let mut f=o.fresh::<fn(Vector<i32,4>,Scalable<i32,4>)->i32>().entry();let (u,v)=f.params();f.vector_add(u,v);","E0308"),
 "ordinary":("let x=e.int_add(a,b); e.ret(x);",""),
 "unsigned":("let x=e.int_add(a,7u64); e.ret(x);",""),
 "natural":("let x=e.int_add(a,7); e.ret(x);","E0271"),

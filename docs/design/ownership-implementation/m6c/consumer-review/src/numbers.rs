@@ -25,6 +25,9 @@ impl<const N: u32> Exact for I<N> {
     }
 }
 impl<const N: u32> Kind for I<N> {
+    const CHECK: () = {
+        let _ = Self::BITS;
+    };
     type Value<P> = IntValue<Self, P>;
     fn ir() -> String {
         format!("i{}", Self::BITS)
@@ -59,7 +62,7 @@ impl<P> Pair<P> {
         )
     }
 }
-pub struct IntValue<W, P>(Source, W, Inv<P>);
+pub struct IntValue<W, P>(pub(super) Source, W, Inv<P>);
 impl<W: Copy, P> Copy for IntValue<W, P> {}
 impl<W: Copy, P> Clone for IntValue<W, P> {
     fn clone(&self) -> Self {

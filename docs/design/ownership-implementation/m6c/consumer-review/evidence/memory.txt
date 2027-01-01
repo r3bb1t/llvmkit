@@ -1,0 +1,14 @@
+opaque type error[E0277]: the trait bound `Opaque: Fixed` is not satisfied
+bad_space mono error[E0080]: evaluation panicked: assertion failed: A < 1 << 24
+bad_ref mono error[E0080]: evaluation panicked: LLVM integer width out of range
+field type error[E0271]: type mismatch resolving `<Field<B, 0> as Path>::From == Struct<A>`
+field_order type error[E0271]: type mismatch resolving `<Field<A, 1> as Path>::From == I<32>`
+field_index type error[E0599]: the associated function or constant `new` exists for struct `surface::Field<A, 2>`, but its trait bounds were not satisfied
+store type error[E0271]: type mismatch resolving `<I<32> as Kind>::Value<Point<'_, Lexical<'_>>> == IntValue<I<64>, Point<'_, Lexical<'_>>>`
+store_ptr type error[E0271]: type mismatch resolving `<Ptr<I<32>> as Kind>::Value<Point<'_, Lexical<'_>>> == Pointer<I<64>, Point<'_, Lexical<'_>>>`
+space type error[E0271]: type mismatch resolving `<Ptr<I<32>, 3> as Kind>::Value<...> == Pointer<I<32>, ...>`
+nominal type error[E0308]: mismatched types
+vector_record type error[E0277]: the trait bound `surface::Struct<A>: Lane` is not satisfied
+vector_zero mono error[E0080]: evaluation panicked: empty vector
+callee type error[E0308]: mismatched types
+vector_mix type error[E0308]: mismatched types

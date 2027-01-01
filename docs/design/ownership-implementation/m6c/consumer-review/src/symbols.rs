@@ -73,6 +73,7 @@ pub struct Vacant<'m, R> {
     stamp: Inv<R>,
 }
 pub struct Declaration<S> {
+    label: std::sync::Arc<str>,
     owner: u64,
     body: usize,
     stamp: Inv<S>,
@@ -85,7 +86,7 @@ impl<R> Bound<'_, R> {
     }
     pub fn vacant(&mut self, name: Name<'_>) -> Result<Vacant<'_, R>, Error> {
         let label = label(name.0);
-        if self.module.bodies.iter().any(|b| b.label == label) {
+        if self.module.bodies.iter().any(|b| b.label.as_ref() == label) {
             return Err(Error::Collision);
         }
         Ok(Vacant {
@@ -104,6 +105,7 @@ impl<R> Bound<'_, R> {
         let place = self.vacant(Name::new(name)?)?;
         let body = insert::<S>(place.module, place.label, false);
         Ok(Declaration {
+            label: body.label.clone(),
             owner: body.owner,
             body: body.body,
             stamp: PhantomData,
@@ -115,12 +117,13 @@ impl<R> Bound<'_, R> {
             .module
             .bodies
             .iter()
-            .find(|f| f.label == label)
+            .find(|f| f.label.as_ref() == label)
             .ok_or(Error::Absent)?;
         if b.signature != TypeId::of::<S::Canonical>() {
             return Err(Error::Signature);
         }
         Ok(Declaration {
+            label: b.label.clone(),
             owner: b.owner,
             body: b.body,
             stamp: PhantomData,
@@ -160,7 +163,8 @@ fn insert<S: Signature>(m: &mut Module, label: String, defined: bool) -> &mut Bo
     let body = Body {
         owner: m.owner,
         body: m.bodies.len(),
-        label,
+        label: label.into(),
+        global: false,
         header,
         signature: TypeId::of::<S::Canonical>(),
         defined,
@@ -170,4 +174,83 @@ fn insert<S: Signature>(m: &mut Module, label: String, defined: bool) -> &mut Bo
         admissions: 0,
     };
     m.bodies.push_mut(body)
+}
+
+pub struct Global {
+    owner: u64,
+    number: usize,
+}
+impl<R> Bound<'_, R> {
+    pub fn fresh_global(&mut self, init: i32) -> Global {
+        let number = self.module.unnamed;
+        self.module.unnamed += 1;
+        let label = number.to_string();
+        let body = Body {
+            owner: self.module.owner,
+            body: self.module.bodies.len(),
+            global: true,
+            header: format!("@{number} = internal global i32 {init}\n"),
+            label: label.into(),
+            signature: TypeId::of::<Global>(),
+            defined: true,
+            done: true,
+            lines: Vec::new(),
+            next: 0,
+            admissions: 0,
+        };
+        self.module.bodies.push(body);
+        Global {
+            owner: self.module.owner,
+            number,
+        }
+    }
+}
+enum Target<'a> {
+    Named(&'a str),
+    Indirect(Atom),
+}
+pub struct Callee<'a, S, P>(Target<'a>, Inv<(S, P)>);
+impl<P> Emitter<'_, P> {
+    pub fn bind_callee<'a, S: Signature>(
+        &mut self,
+        key: &'a Declaration<S>,
+    ) -> Result<Callee<'a, S, P>, Error> {
+        if self.body.owner != key.owner {
+            return Err(Error::Foreign);
+        }
+        Ok(Callee(Target::Named(&key.label), PhantomData))
+    }
+    pub fn call<S: Signature>(
+        &mut self,
+        callee: &Callee<'_, S, P>,
+        args: S::Params<P>,
+    ) -> Local<S::Return, P> {
+        let target = match callee.0 {
+            Target::Named(s) => format!("@{s}"),
+            Target::Indirect(atom) => atom.to_string(),
+        };
+        let op = format!(
+            "call {} {target}({})",
+            ty::<S::Return>(),
+            S::args::<P>(Key(()), args)
+        );
+        wrap::<S::Return, P>(self.body.emit(op))
+    }
+    pub fn global(&mut self, g: &Global) -> Result<Pointer<I<32>, P>, Error> {
+        if self.body.owner != g.owner {
+            return Err(Error::Foreign);
+        }
+        Ok(wrap::<Ptr<i32>, P>(
+            self.body.source(Atom::Global(g.number)),
+        ))
+    }
+    pub fn null<T: Type>(&self) -> Pointer<T::Key, P> {
+        wrap::<Ptr<T>, P>(self.body.source(Atom::Null))
+    }
+}
+impl<P> Pointer<Opaque, P> {
+    /// Explicit call-site interpretation. No claim about the target's ABI.
+    pub fn as_callee<S: Signature>(self) -> Callee<'static, S, P> {
+        Callee(Target::Indirect(self.0.atom), PhantomData)
+    }
 }

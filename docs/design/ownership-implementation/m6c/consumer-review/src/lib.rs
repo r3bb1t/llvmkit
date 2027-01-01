@@ -8,7 +8,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 mod numbers;
+mod vectors;
 pub use numbers::*;
+pub use vectors::*;
 mod memory;
 pub use memory::*;
 mod symbols;
@@ -46,6 +48,7 @@ enum Atom {
     Temp(usize),
     Constant(u128),
     Global(usize),
+    Null,
 }
 impl std::fmt::Display for Atom {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -53,16 +56,21 @@ impl std::fmt::Display for Atom {
             Self::Param(i) => write!(f, "%p{i}"),
             Self::Temp(i) => write!(f, "%t{i}"),
             Self::Constant(n) => write!(f, "{n}"),
+            Self::Null => write!(f, "null"),
             Self::Global(n) => write!(f, "@{n}"),
         }
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Source {
-    owner: u64,
-    body: usize,
-    atom: Atom,
+mod storage {
+    use super::Atom;
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub struct Source {
+        pub(super) owner: u64,
+        pub(super) body: usize,
+        pub(super) atom: Atom,
+    }
 }
+use storage::Source;
 
 /// A source spelling chooses one closed mathematical representation.
 pub trait Type: 'static {
@@ -71,6 +79,7 @@ pub trait Type: 'static {
 /// Only the library implements Kind. Even inferred associated types cannot
 /// mint or extract an operand. All wiring methods require the private key.
 pub trait Kind: private::Closed + 'static + Sized {
+    const CHECK: () = ();
     type Value<P>: Copy;
     fn ir() -> String;
     #[doc(hidden)]
@@ -97,7 +106,8 @@ pub struct Module {
 struct Body {
     owner: u64,
     body: usize,
-    label: String,
+    label: std::sync::Arc<str>,
+    global: bool,
     header: String,
     signature: std::any::TypeId,
     defined: bool,
@@ -185,6 +195,10 @@ impl Module {
     pub fn ir(&self) -> Result<String, Error> {
         let mut text = String::new();
         for f in &self.bodies {
+            if f.global {
+                text += &f.header;
+                continue;
+            }
             if !f.defined {
                 text += &format!("declare {}\n", f.header);
                 continue;

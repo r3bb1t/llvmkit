@@ -76,3 +76,17 @@ python3 replay.py
 The example package has its own Cargo.lock. Use a distinct target for
 workspace tests. The editor script writes the rust-analyzer version then JSON.
 Use `replay.py --record` only when intentionally updating the snapshots.
+
+## Typed memory and shape slice
+
+[Pointer rules](pointers.md) · [selectors, pointer slots and nested arrays](examples/records.rs)
+· [global and indirect callers](examples/calls.rs) · [vectors and FP](examples/vectors.rs)
+· [editor log](evidence/memory-editor.json) · [compiler controls](evidence/memory.txt).
+
+Replay with the commands above. Both build profiles passed. LLVM raw and
+O2 execution returned 55 for the record harness, 125 for calls, 18 for
+the fixed vector. The scalable comparison and non-native declarations
+were verified only. Go-to-definition on OFFSET navigated to the derive
+and its invocation. Associated completion included HEADER and COUNT.
+The hint for a record pointer includes Struct and Point. The derive does
+not provide perfect source-field navigation.
