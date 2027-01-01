@@ -4,7 +4,10 @@
 · [Shape and property reference](../emission/reference.md)
 · [Closed write path](commit.md) · [Storage](limits.md)
 
-**Recommendation for consolidation.** Production totality remains unproven.
+**Historical coverage input.** Retained for `coverage.py` and the
+original experiments. Use the [canonical instruction contracts](../architecture.md#instruction-and-fallibility-contracts)
+for decisions, including checked compact owners, typed lookup and D18.
+Production totality remains unproven.
 Every direct emission below requires a healthy exclusive append issuer,
 total internal storage and registration for that case, admitted layout
 and operands available **here**, and a trusted total folding path. This

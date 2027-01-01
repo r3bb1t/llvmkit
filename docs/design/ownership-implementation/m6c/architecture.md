@@ -12,6 +12,7 @@ compatibility or migration shim is required for pre-0.1 APIs.
 · [Publication](#one-immediate-emission-path)
 · [Control flow](#control-flow-declarations-and-completion)
 · [Writing Rust](#future-consumer-experience)
+· [Instruction contracts](#instruction-and-fallibility-contracts)
 · [Superseded choices](#decision-audit) · [Counterexamples](#composition-review)
 · [Evidence](#evidence-and-limits) · [Delivery](#before-implementation)
 
@@ -381,7 +382,7 @@ checking may still need a separate derivation.
 ### Ownership and identity
 
 One movable owner holds the authoritative graph, including pending work.
-A declaration, a body under construction and its completed definition
+A declaration, its in-progress body and its completed definition
 refer to the same function. The application owns its state. A persistent
 session can be returned from a factory, queued and moved between visits.
 It does not keep a writer borrow alive.
@@ -624,8 +625,8 @@ fool both generator and checker, so keep independent semantic fixtures.
 A direct signature is earned separately for **every reachable path**.
 The [production effects audit](emission/refine/effects.md) is the baseline
 for that decision. Its older thread-claim example is superseded.
-The [new matrix](publication/matrix.md) refines these conditions for
-all release opcodes. Keep errors until their last cause is discharged.
+The [instruction contracts](#instruction-and-fallibility-contracts) give
+the target rules by family. Keep errors until their last cause is discharged.
 
 | Operation | Direct once established | Real uncertainty |
 |---|---|---|
@@ -645,15 +646,43 @@ Keep a real error on the exact call that can refuse. A caller callback
 returning an error retains its own error contract. A fold decline is a
 successful choice to emit.
 
-**Local naming policy under review.** Offer unnamed and `_named` spellings,
-with the name last. Follow LLVM collision selection for a new local.
-The [earlier NUL exception](decisions.md#duplicate-names) proposed
-substitution. Under the no-repair requirement the [publication study](publication/commit.md#real-downstream-callbacks)
-recommends retaining rejection for actual insertion, with borrowed
-spelling. A fold spends no instruction name. Keep exact external symbols
-and imported names intact. An exhausted suffix sequence can still refuse.
+**Local naming.** Keep `int_add(x, y)` and
+`int_add_named(x, y, "sum")?` with the name last. Apply to nameable
+results. A reused value spends no name. A call whose insertion may
+refuse has the checked signature even on a folding invocation. For
+actual insertion, an empty spelling requests no name. Reject an
+embedded NUL without replacement or truncation. Follow the pinned LLVM
+collision sequence for locals including representability and suffix
+exhaustion. Do not silently rename an exact external symbol, alter
+an imported byte string or apply local policy to external IR.
+
+**Configuration.** Keep flags and properties on the operation family
+that accepts them. A consuming configurator can express combinations
+of naming, flags and a detailed outcome without multiplying independent
+methods. Admission happens when conflicting facts first meet. A terminal
+builder call emits immediately. A block terminator consumes authority.
+Neither needs a separate job, completion receipt or flush. Keep diagnostic
+types narrow, with named public results and errors per repository rules.
 
 ### Control flow, declarations and completion
+
+| Owner operation | State change | Refusal or interruption |
+|---|---|---|
+| `declare::<Signature>(name)` | Reserve exact symbol and ABI, return a typed declaration ID. | Reject a collision, incompatible attributes or invalid signature before reservation. |
+| `add_function::<Signature>(name)`, `define(&decl)` | Create or claim an in-progress definition. Attach to the same module. | A competing definition or wrong owner is a real error. Dropping a claimed body leaves open work. |
+| `entry()`, `append_block(...)`, `visit(&id, ...)` | Explicitly create or select a legal position. An ordinary reborrow preserves its evidence. | Reopening an independently named point checks identity, openness and owner health. No silent repositioning. |
+| `ret`, `br`, `switch`, exceptional exit | Successful termination consumes the outgoing authority of this exact block. | On typed refusal return the still-open authority or make that exact point revisitable with the accepted prefix. |
+| `progress()` on a coherent owner | Purely report outstanding work or observed completion. | Check interruption before answering. A stale report grants no authority. |
+| `into_module(self)` when transferring a dynamic graph | Check outstanding work and transfer the same complete graph as unverified. A statically complete owner transfers directly. | Return ownership with a precise error for real incompleteness. Preserve the recovery barrier on interruption. No second finish for an already discharged transition. |
+| `verify(self)` | Independently check the IR, granting verified access on success. | Report the broken predicate. Preserve the unverified product for inspection. Never synthesize missing IR. |
+
+The completion check covers required bodies, terminators, pending
+edges and inputs, attached construction work, ABI and other supported
+module obligations. A declared external symbol is legal where LLVM
+permits a declaration. An explicitly started body cannot silently revert
+to one. Known contradictions are rejected earlier. `into_module` is an
+ownership transfer when a consumer needs a complete product, never a
+routine workflow step between instructions.
 
 A typed declaration fixes the signature, calling convention and applicable
 ABI attributes. Direct calls derive these from that very callee. Register
@@ -821,8 +850,8 @@ preserve these boundaries.
 · [Memory](#typed-memory) · [Observations](#classified-observations)
 · [Folders](#custom-folders)
 
-**Proposed Rust sketches.** These examples share one vocabulary. They
-are not a compiled public API. The links under each example lead to
+**Target Rust sketches.** These are intended downstream call shapes.
+They have not been compiled together as a public library. The links under each example lead to
 the actual, narrower experiments. They use earlier names and sometimes
 different representations. No spelling below requires preserving a
 pre-0.1 API.
@@ -838,8 +867,14 @@ pre-0.1 API.
 * `BuildError` abbreviates the relevant real errors. A direct return
   illustrates the target after the [effect gate](#effect-and-error-contract)
   is established. In these single-block examples function admission
-  includes the initial block. `entry()` only transfers its authority.
-  An API creating a new block at that call must account for its effects.
+  establishes eligibility for an unnamed entry. `entry()` explicitly
+  opens that first block. Its direct return requires a total creation
+  path. A named block, an independent ID or an arbitrary old body needs
+  the corresponding admission. No implicit block appears on Drop.
+* `function_params()` projects the admitted function's argument tuple.
+  `params()` on a block projects its declared block arguments. A function
+  builder may expose its own `params()` when the same origin is bound.
+  A restricted `Emitter` borrows a point. It cannot change the continuation.
 
 ### Ordinary construction
 
@@ -851,8 +886,9 @@ fn twice<P>(mut out: Emitter<'_, P>, v: Int<P, i64>) -> Int<P, i64> {
 }
 
 fn build<R>(m: &mut Bound<'_, R>, name: &str) -> Result<(), BuildError> {
-    let mut entry = m.add_function::<Binary>(name)?.entry();
-    let (x, y) = entry.params();
+    let function = m.add_function::<Binary>(name)?;
+    let mut entry = function.entry();
+    let (x, y) = entry.function_params();
     let a = entry.int_add(x, y);
     let b = twice(entry.emitter(), a);
     let c = entry.int_add(a, b);
@@ -883,13 +919,15 @@ let mut owner = ModuleBuilder::new("driver")?;
 owner.scope(|mut m| {
     build(&mut m, "first")?;
     let later = m.declare::<Binary>("later")?;
-    let mut caller = m.add_function::<Binary>("caller")?.entry();
-    let (x, y) = caller.params();
+    let function = m.add_function::<Binary>("caller")?;
+    let mut caller = function.entry();
+    let (x, y) = caller.function_params();
     let answer = caller.call(&later, (x, y))?;
     caller.ret(answer);
 
-    m.define(&later)?.with_entry(|mut entry| {
-        let (a, b) = entry.params();
+    let definition = m.define(&later)?;
+    definition.with_entry(|mut entry| {
+        let (a, b) = entry.function_params();
         let sum = entry.int_add(a, b);
         let result = twice(entry.emitter(), sum);
         entry.ret(result)
@@ -898,8 +936,12 @@ owner.scope(|mut m| {
 })?;
 ```
 
-The first call reuses the ordinary helper. The declaration supplies the
-signature exactly once. The stored callee requires admission at use.
+Here `declare` returns an owned typed declaration key. Ordinary code can
+create it in one visit and pass it to `define` in another. No extra
+`typed()` conversion or repeated type argument is required for a key
+that already fixes the signature. Importing an untyped declaration is
+a separate checked match. The first call reuses the ordinary helper.
+The stored callee requires admission at use.
 A bound callee can eliminate an already settled error. The owning callback
 can consume its block. An ordinary borrowed visit cannot. Completion must
 refer to the correct body even if another body of the same signature is
@@ -911,15 +953,16 @@ available inside the callback. [Module scope](emission/refine/roots/examples/out
 
 ```rust
 struct Session {
-    body: OwnedFunction<Binary>,
+    module: ModuleBuilder,
+    at: BlockId<Binary>,
     total: Option<IntId<i64>>,
 }
 
 impl Session {
     fn step(&mut self, rounds: usize) -> Result<(), BuildError> {
         let saved = self.total.as_ref();
-        let next = self.body.visit(|block| {
-            let (initial, delta) = block.params();
+        let next = self.module.visit(&self.at, |block| {
+            let (initial, delta) = block.function_params();
             let mut x = match saved {
                 Some(id) => block.admit(id)?,
                 None => initial,
@@ -935,16 +978,17 @@ impl Session {
 }
 ```
 
-Here `OwnedFunction` denotes a possible owning form of the same builder
-with its storage, not a second graph. Another application can hold the
-module, typed function and block IDs and reopen a particular body instead.
-A factory may return the session. A `Vec<Session>` can be reordered
-between calls. A later owning visit can return the saved result after
-admission. On a failed owning callback the original owner must remain
-available with its actual prefix, including any successful termination.
+This loan is restricted to emission. `visit` admits a persistent open
+position and propagates the callback result. The sample uses a common
+diagnostic type at the application boundary. Preserve distinct errors
+where the caller needs them. Use an owning block visit for a consuming
+terminator. A factory can return this owner and typed keys, move them
+across a work queue and resume. Do not retain the loan. The owner
+contains the sole graph. Neither a session clone nor an application
+snapshot can duplicate its construction authority.
 
-The example updates application state after a successful visit. This is
-**not** an implicit transaction across the graph and application. A later
+The example updates application state after a successful visit. Graph and
+application updates are separate. A later
 error after several accepted operations must not cause blind replay.
 [Movable queue](emission/refine/roots/examples/movable.rs) ·
 [Before and after termination errors](emission/refine/roots/examples/reopen.rs)
@@ -957,16 +1001,17 @@ alternative is to store a variable or explicitly retain the earlier
 operand as appropriate.
 
 ```rust
-// Local words are ordinary arithmetic operands.
-let price = b.read(rate)?;
-let next = b.increment(price)?;
-let quote = b.retain(price)?;
-b.set(rate, next)?;
+// A variable has been admitted in this attachment.
+let price = b.read(rate)?;           // may create a pending merge
+let next = b.int_add(price, 1i64);
+let quote = b.retain(price);         // earlier definition
+b.assign(rate, next);
 
-// Another visit to the same open block, possibly after PHI simplification.
-let earlier = b.resolve_ssa(quote)?.value;
+// Another visit. Re-admit the stored variable and capture at this point.
+let rate = b.admit_variable(&saved_rate)?;
+let earlier = b.resolve_ssa(&quote)?;
 let now = b.read(rate)?;
-let sum = b.int_add(earlier, now)?;
+let sum = b.int_add(earlier, now);
 ```
 
 The [compiling receipt](growth/lineage/examples/receipt.rs) uses today's
@@ -987,11 +1032,48 @@ use or refuses it. An earlier proof remains useful where a closed
 region preserves availability. The [queue and incoming edge example](growth/lineage/paths/README.md#forks-belong-to-the-application)
 compares automatic SSA with an explicit typed merge.
 
+### Typed branch arguments and active functions
+
+```rust
+// A previously admitted source, with an attached SSA component.
+// head declares (i64, i64). Its private reads add no public arguments.
+let next = body.int_add(acc, i);
+let dec = body.int_add(i, -1i64);
+body.assign(total, next);
+let back = head.call((dec, bias));
+body.switch(i, back, &[(1i64, back), (2i64, back)])?;
+```
+
+Here `head.call` binds a typed argument packet. It emits no call
+instruction. The packet can be shared within this branch because its
+members are admitted at the same source. Each occurrence still needs
+its own PHI input. With one edge write `body.br_call(back)?`. A simple
+closed branch need not be fallible. If the switch is discovered over
+time, retain its original source on the restricted case-adding
+authority. Do not reopen ordinary instruction emission there.
+
+```rust
+// Two disjoint points already selected in one module.
+let a = points.first().argument();
+let x = points.first().int_add(a, 4i64);
+let b = points.second().argument();
+let y = points.second().int_add(b, 1i64);
+let z = points.first().int_add(x, a);
+```
+
+`x` remains usable in the first position across the sibling operation.
+Using `y` there must fail. The short selector borrows the shared
+publisher internally. Retaining both full mutable emitters would violate
+that exclusivity. Prefer a single ordinary visit when simultaneous
+points buy nothing. [Compiled checked callers](positions/client.rs)
+and [loop with shared destinations](mixed/client.rs) illustrate the
+control flow in a narrower grammar.
+
 ### Static and dynamic mathematics
 
 ```rust
 fn recurrence<P, W: ExactInteger>(
-    out: &mut impl IntegerOps<P>,
+    mut out: Emitter<'_, P>,
     mut x: Int<P, W>,
     y: Int<P, W>,
     rounds: usize,
@@ -1003,13 +1085,13 @@ fn recurrence<P, W: ExactInteger>(
     x
 }
 
-let (x, y) = entry.params();              // both i64
-let seed = recurrence(&mut entry, x, y, n);
+let (x, y) = entry.function_params();              // both i64
+let seed = recurrence(entry.emitter(), x, y, n);
 let left = entry.zext_to(seed, left_bits)?;
 let right = entry.zext_to(y, right_bits)?;
 let result = {
     let (mut exact, a, b) = entry.match_width(left, right)?;
-    let wide = recurrence(&mut exact, a, b, n);
+    let wide = recurrence(exact.emitter(), a, b, n);
     exact.trunc::<i64>(wide)
 };
 entry.ret(result);
@@ -1047,7 +1129,7 @@ fn bump<P>(mut out: Emitter<'_, P>, at: Address<P, i64>) -> Int<P, i64> {
     next
 }
 
-let (seed, index) = entry.params();
+let (seed, index) = entry.function_params();
 let path = RecordFields::HEADER.then(HeaderFields::OFFSET);
 let records = entry.alloca::<[Record; 4]>()?;
 let i = entry.int_and(index, 3i64);
@@ -1055,7 +1137,7 @@ let record = entry.array_gep(records, i);
 let offset = entry.field_gep(record, &path);
 entry.store(seed, offset);
 let next = bump(entry.emitter(), offset);
-let counters = entry.field_gep(record, RecordFields::COUNTERS);
+let counters = entry.field_gep(record, &RecordFields::COUNTERS);
 let slot = entry.array_gep(counters, i);
 entry.store(next, slot);
 let result = entry.load(slot);
@@ -1065,7 +1147,9 @@ entry.ret(result);
 The caller bounds the index explicitly. The field path determines the
 access type. Preserve address space and justified alignment independently.
 A plain pointer requires an explicit interpretation such as
-`entry.load_as::<i8>(ptr)`. A plain store takes its type from the value.
+`entry.load_as::<i8>(ptr)?` when admission is needed. A plain store
+takes its type from the value. With an admitted layout use
+`entry.alloca(layout)` for the direct path.
 For new ordinary non-atomic accesses, use the strongest established
 alignment and explicit `align 1` when nothing stronger is justified.
 Do not infer `inbounds`, dereferenceability, initialization or aliasing
@@ -1081,7 +1165,7 @@ array layout from vector-element eligibility in production.
 while let Some(id) = pending.pop() {
     let inst = id.observe(&read)?;
     for occurrence in inst.classify().operand_occurrences()? {
-        *frequency.entry(occurrence.resolved_key()).or_default() += 1;
+        record_use(occurrence.resolved_key())?;
         if let Some(def) = occurrence.definition() {
             if seen.insert(def) {
                 pending.push(def);
@@ -1100,6 +1184,18 @@ projection for arithmetic. The generic occurrence supplies no universal
 operand. Release the read before requesting incompatible editing authority.
 [Working graph consumer](erasure/examples/graph.rs) ·
 [Classified boundary](../../classified-instruction-operands.md).
+
+Use an occurrence's role to project a typed input. For backward DCE,
+collect instruction predecessors with multiplicity as needed before
+erasure, end the read loan, perform the checked edit, then reevaluate
+their actual uses. A comparison key is sufficient for a frequency table.
+It cannot recover an operand. For a heterogeneous merge, store typed
+fields or use a destination-bound ordered packet. Bind each field once
+against that signature and keep the source-edge evidence. Never pass
+an arbitrary slice of erased values to `br_with_args`. A global reference
+may require both a wrapper identity and a separately resolved symbol.
+Reverse traversal preserves both incoming index and predecessor when
+the user is a PHI. [Structural roles](erasure/catalog/structure.md).
 
 ### Custom folders
 
@@ -1127,7 +1223,7 @@ impl CustomFolder for MyFolder {
 }
 ```
 
-**Proposed API distinction.** `Recognized` contains a library-created
+**Required API distinction.** `Recognized` contains a library-created
 answer for this request. No public constructor accepts an arbitrary
 candidate as recognized. `Custom` takes a different private payload
 created by explicitly assuming semantic responsibility. A third party
@@ -1169,9 +1265,271 @@ when it usually selects library rules. Delegate only the recognized
 surface when that power must be withheld. In either case the writer
 admits the same structural facts. Reuse evidence already present.
 
+## Instruction and fallibility contracts
+
+This section is the target signature reference for both ordinary and
+scoped calls. It incorporates the [release matrix](publication/matrix.md)
+at the review baseline, with the root, name, lookup, provisional ID and
+publication decisions above taking precedence. The [method index](publication/methods.md)
+maps legacy methods to families. Retain the checked form whenever an
+implementation still has a real refusal. A reachable panic blocks that
+implementation even if it returns Result.
+
+Apply the following order to a row.
+
+1. Reject a statically ineligible operand or property at compilation.
+   Check dynamic inputs once at the first sufficient boundary.
+2. Select the most specific admitted result, preserving independent
+   type dimensions and stability. A general `Type` is a descriptor.
+   Prove integer, vector element, aggregate field, memory access, GEP
+   source, parameter or return eligibility for that role. Never promote
+   "first class" or "sized" into permission for unrelated roles.
+3. Include literal conversion, configuration, folder and name effects,
+   publication and every reachable sibling. If the row and shared
+   effects are total, return directly. A dynamic operand **already**
+   admitted to the exact group has the same result and errors as a static
+   one. A remaining uncertainty contributes a specific diagnostic once.
+4. Save exact typed IDs or an explicit SSA capture as appropriate.
+   Copying an ID does not save placement, access promises or writer
+   authority. Preserve the [lifetime rules](#lifetime-of-evidence).
+
+`I<T>`, `F<T>`, `P<S>` and `A<T,S>` denote integer, FP, pointer and
+interpreted address families. T includes scalar or precise vector shape
+where applicable. `Of<T>` means the concrete associated family for T,
+never a common value container. `Mask<T>` preserves lane count and
+scalability with i1 elements. `End` means the receiver is consumed,
+usually returning unit. A specialized continuation may be inferred.
+`R<X>` means a **real** `Result<X, relevant diagnostic>` for the
+uncertainty in the last column. A fallible consuming terminator must
+return the still-open authority on refusal or leave that same point
+revisitable with all prior successes. No implicit retry.
+
+### Shared effects
+
+| Input or operation | Strongest signature | Where a refusal survives |
+|---|---|---|
+| Compose configuration, properties, selectors, names and helper views | Direct pure builder or projection | A raw alignment, enum, ordering pair, flag conflict or incompatible property set requires admission at selection. A builder's final emission inherits the corresponding row. No generic policy allowing irrelevant flags. |
+| Unnamed emit | Direct for rows with established facts | While a writer can observe interruption, printing, revision exhaustion or unproven storage, keep `R<Output>`. [Observed cases](publication/README.md#faults-inside-real-construction). |
+| `op_named(..., &str)` | `R<Output>` for an actual insertion | Invalid local name, unrepresentable suffix or exhausted LLVM sequence. Borrow spelling, do not sanitize. A reused value spends no name. A known valid unique admitted binding can be installed directly inside the same private commit. |
+| Detailed outcome | Same errors as original operation, `Emission<Of<T>, Inst<Op>>` on success | Inserted carries exact instruction and typed result, reused carries only the typed result. Void and guaranteed writes do not need a reuse variant. |
+| Exact host bits or exact-width primitive | Direct `I<T>` or `F<T>` through a sealed conversion | Wrong static width fails compilation. An arbitrary numeral, incompatible encoding, excess bits, rounding policy or caller conversion needs `R` where discovered. No implicit sign extension or truncation. |
+| Structural types, pure leaf constants | Direct after exact kind, shape and representability are established | Raw integer width, vector count, address space, illegal element, recursive body or unsupported target needs `R`. Avoid hidden registration and observable half-interning. |
+| Aggregate, expression, block-address and global-reference constants | Direct only for fully admitted bounded constructors with total user publication | `R` for element count/type, scalable form, opcode/flags, referenced owner, unresolved/illegal target or remaining user effects. A constant with operands publishes uses, even outside a block. |
+| Built-in folding, no-fold mode | Direct reuse, constant, or ordinary insertion in the supported grammar | Genuine unsupported materialization or a still-fallible fold path propagates `R`. Preserve recognized non-direct replacements. Never silently turn an error into a decline. |
+| Operation-relative custom folder | Direct for a total choice among bound eligible candidates or decline | `R` for arbitrary candidate admission or a callback returning an error. Recheck only missing ownership, type, availability, stability or role facts. Explicit custom substitutions retain downstream semantic responsibility. [Evidence](publication/commit.md#real-downstream-callbacks). |
+| Metadata or debug attachment | Direct only for an already eligible local record and destination | `R` for imported/independent identity, invalid scope, unsupported attachment, bad placement, incompatible metadata or dependent writes outside the closed path. |
+| Callback, iterator or notification | Preserve its own return type | Fallible callbacks propagate their errors. Prepare dynamic input before publication. A post-commit error cannot erase a successful operation. Rust cannot promise downstream non-panicking behavior. |
+
+Do not choose a different return type based on whether this invocation
+happened to fold. The signature must cover the most demanding reachable
+path. A partial static shape retains all known dimensions. An admitted
+exact runtime witness carries its identity through loops and repeated
+helpers. Two independent dynamic markers do not prove equality.
+
+### Identity and loans
+
+| Public operation | Strongest signature | Remaining evidence |
+|---|---|---|
+| Create owner, bind fresh scope | `R<ModuleBuilder>` for a new compact owner. Binding an existing owner returns the closure's result. | Tag exhaustion, requested exclusive brand registration or invalid raw configuration. Bind without allocating a fresh escaping owner per visit. [Alternatives](publication/limits.md). |
+| Reserve or define a named struct, admit schema/layout | `R<Schema<T>>` from independent descriptions | Exact name, conflicting body, unfinished recursion, sizedness, target and actual layout. Reuse an admitted schema directly. |
+| Declare a function, global or global string | `R<TypedId>` on raw requests | Reserved or duplicate exact symbol, name validity, linkage, signature, initializer, section, address space, contained-type count or data layout. No implicit renaming of exact linkage contracts. |
+| Define, attach, reopen, resume, position, restore point | `R<Writer>` for an external ID, direct reborrow of a known healthy position | Check owner, function, incarnation, membership, definition status, attachment, insertion and interrupted state. No arbitrary repositioning of the append-only emitter. |
+| `params`, `argument`, `emitter`, save a known position, persistent `id` of a permanent result, scoped entry on established point | Direct typed reads and reborrows | Dynamic index or independent restoration can miss. Pure observation cannot create a PHI or spend a revision. |
+| `resolve`, `admit`, `match_shape` | `R` on independently supplied identities and relations. Use `Option` for genuine search absence | Foreign/stale IDs, sibling source, insufficient dominance or independently discovered relation. A live local proof is reused. Persistent identity alone grants no permission. |
+| Inspect or expose module | Direct immutable loan of a known coherent graph, `R` on independent recovery or demand for completeness | Interrupted owner, missing work or incompatible state. Verification is separate and still fallible. Completing a closed single block needs no redundant finish. |
+
+### Arithmetic
+
+| LLVM instruction | Direct after admission | When the checked form is required |
+|---|---|---|
+| Add, Sub, Mul | `int_add(x,y) -> I<T>`, likewise subtract and multiply | Unknown equality, width or flag legality. Legal no-wrap promises belong to execution semantics. |
+| UDiv, SDiv, URem, SRem | `int_udiv`, `int_sdiv`, `int_urem`, `int_srem -> I<T>` | Same exact shapes. Exactness only on eligible divisions. No runtime nonzero test, sanitization or host trap to implement folding. |
+| Shl, LShr, AShr | `int_shl`, `int_lshr`, `int_ashr -> I<T>` | Match amount shape. Overlarge shift follows LLVM semantics. Restrict exact and overflow flags by opcode. |
+| And, Or, Xor | `int_and`, `int_or`, `int_xor -> I<T>` | Admit independent shapes and applicable properties such as disjoint OR. Integer negate and complement inherit their underlying operations. |
+| FAdd, FSub, FMul, FDiv, FRem | `fp_add`, `fp_sub`, `fp_mul`, `fp_div`, `fp_rem -> F<T>` | Missing FP type equality or incompatible explicit FP policy. Require the precise format and lane relation. |
+| FNeg | `fp_neg(x) -> F<T>` | Admit FP eligibility and applicable fast-math flags. |
+| ICmp | `int_cmp(pred,x,y)` or pointer comparison → `Mask<T>` | Match eligible shapes and pointer spaces. Null tests inherit pointer admission. |
+| FCmp | `fp_cmp(pred,x,y) -> Mask<T>` | Match FP shape and legal predicate family. |
+| Freeze | `freeze(x) -> Of<T>` | Admit freeze eligibility. An existing provisional value is not proof of semantic equality under future extensions. |
+
+The same cases cover admitted fixed and scalable vectors. Do not equate
+a scalable minimum with a fixed lane count. D10 preserves LLVM poison
+and execution preconditions. D17 forbids malformed **structure**.
+
+### Casts
+
+| LLVM instruction | Direct for a proven relation | Otherwise require admission |
+|---|---|---|
+| Trunc, ZExt, SExt | `trunc::<D>(x)`, `zext`, `sext -> I<D>` with source lanes | Strict direction, equal lanes, integer eligibility, legal flags. A dynamic source still yields the known destination. |
+| FPTrunc, FPExt | `fp_trunc::<D>`, `fp_ext -> F<D>` | Legal ordered FP widths, unchanged lanes, properties. |
+| FPToUI, FPToSI, UIToFP, SIToFP | Cast to exact destination family | Admit source and destination categories and lane relation. Out-of-range runtime data is a semantic question. |
+| PtrToInt, IntToPtr | `ptr_to_int::<D>`, `int_to_ptr::<S>` → corresponding integer or pointer | Address space and supported pointer interpretation, lanes and relevant target constraints. |
+| PtrToAddr | `ptr_to_addr(p)` → address-width integer | Need the address width for that space from the admitted layout. |
+| BitCast | `bitcast::<D>(x) -> Of<D>` | Legal categories, equal total size and scalability, pointer rules. Equal input and destination may legitimately reuse only where that operation permits. |
+| AddrSpaceCast | `addrspace_cast::<S>(p)` → pointer in S | Require distinct spaces and applicable pointer shape. [Same-space defect](production-findings.md) stays open. |
+
+Reject known mismatches at compilation where Rust can express them.
+Otherwise establish the exact relation once before the emitter. Do
+not recast or narrow a result to recover information just established.
+
+### Selection and projections
+
+| LLVM instruction | Direct for an established contract | Otherwise require admission |
+|---|---|---|
+| Select | `select(c,x,y) -> Of<T>` | Check exact arm agreement, selectable type and condition. Scalar i1 selects the whole value. A vector mask must agree on lanes and scalability. |
+| ExtractValue, InsertValue | `extract_value(r,path) -> Of<Field>`, `insert_value(r,v,path) -> Of<Record>` | Nonempty legal in-range constant path through structs and arrays, matching nested element, exact schema and representable indices. Static selectors compose. Dynamic selectors need one path admission. |
+| ExtractElement, InsertElement | `extract_element(v,i) -> Of<E>`, `insert_element(v,e,i) -> Of<Vector>` | Integer scalar index, vector, exact element. Runtime out-of-range behavior follows LLVM. No bounds check on the running program. |
+| ShuffleVector | `shuffle_vector(a,b,mask) -> Of<ResultVector>` | Same input shapes, legal constant mask, index domain, output length and scalable mask constraints. Preserve known element independently of dynamic length. A splat helper inherits every constituent effect. |
+
+### Memory
+
+| LLVM instruction | Direct with evidence | Otherwise require admission |
+|---|---|---|
+| Alloca | `alloca(layout) -> A<T,S>`, `array_alloca(layout,n)` | An arbitrary `alloca::<T>()` is `R` if it can register a schema or discover illegal size, alignment, address space or placement. Admit dynamic count type, specialized inalloca and swifterror constraints. |
+| GetElementPtr | `field_gep(p,key)`, `array_gep(p,i)`, `gep(p,path) -> A<Leaf,S>` with correct lanes | Admit source interpretation, sizedness, legal path, constant i32 struct selectors, array/sequence index kinds, vector agreement, operand count and applicable flags. A runtime array index is legal without checking execution-time bounds. No implicit inbounds. |
+| Load | `load(p) -> Of<T>` | A raw opaque pointer does not select T. Require explicit admitted interpretation, legal access type, alignment and placement. Validate atomic width, ordering and scope when applicable. |
+| Store | `store(v,p) -> ()` | Same address evidence, exact value type and compatible store ordering. No inference of pointee from unrelated pointer provenance. |
+| Fence | `fence(order) -> ()` | Only an admitted fence order and synchronization scope. Reject a raw incompatible ordering at admission. |
+| AtomicRMW | `atomic_rmw(op,p,v,order) -> Of<T>` | Operation-specific category, target-legal size, matching access, ordering at least monotonic, alignment, scope and applicable flags. |
+| AtomicCmpXchg | `cmpxchg(p,old,new,orders) -> Of<CmpXchg<T>>` | Exact matching eligible type, legal success/failure pair, width, scope and alignment. Preserve the aggregate. Explicit projections produce old value or i1. No hidden extraction. |
+
+An address carries an interpretation and structural access evidence.
+It cannot prove allocation lifetime, provenance, actual alignment, race
+freedom or soundness of a caller's semantic promises. Keep those D10
+responsibilities explicit. Volatile and atomic effects cannot disappear
+as an ordinary arithmetic fold. [Detailed eligibility](emission/reference.md#atomics).
+A typed access helper is direct only when each operation it performs
+is direct and no later refusal could strand an unannounced prefix.
+
+### Block contracts
+
+| LLVM instruction | Strongest signature | Where a refusal survives |
+|---|---|---|
+| Ret | `ret(self,v) -> End`, `ret_void(self) -> End` | Exact function return and eligible point, with any musttail, pad or special return constraints discharged. An independently supplied value or dynamic signature needs admission. No implicit function/module completion. |
+| Unreachable | `unreachable(self) -> End` | Direct at an eligible terminator point. Never invented on drop. |
+| Br | `br(self,target)`, `cond_br(self,i1,a,b)`, typed `br_call` → `End` for fresh known eligible edges | General edges return `R<End>`. Destination membership, open incoming set, public argument tuple, source availability, repeated destination agreement, delta capacity and automatic demand must hold together. A typed tuple alone proves only part. |
+| Switch | `switch(self,key,default,cases) -> R<End>` for a runtime list | Check exact integer width, constant case uniqueness, destination contracts, count and repeated-edge consistency. A statically closed, distinct and eligible set can be direct. Incremental case addition can refuse one addition while preserving earlier ones. |
+| IndirectBr | `indirect_br(self,address,targets) -> R<End>` for discovered labels | Eligible pointer and address-taken destinations as applicable, function, counts and all edge obligations. A fully certified finite group removes those checks. Execution must choose a listed destination. |
+| PHI | `params() -> Tuple` directly for a typed declared block. General explicit creation or `add_incoming` → `R` | Admit placement, legal exact type, membership, multiplicity, equal repeated-source identity, source-edge availability, representability and open input set. A statically tied fresh edge can install its contribution directly. |
+
+An unnamed empty block on an eligible ordinary function can be direct.
+A dynamic signature, pending registration, special entry restrictions or
+a local name retains `R` on block creation. Bind the typed declaration,
+parameter PHIs and any attached SSA membership together. Preserve those
+PHIs through construction. Simplify automatic definitions independently
+and only substitute uses on established evidence. Branch arguments never
+include private PHIs. [Mixed evidence](mixed/decision.md).
+
+For llvmorg-22.1.4 derive the User limit from
+`Value::NumUserOperandsBits` and `User::setNumHungOffUseOperands`.
+Treat that as a release representation constraint, distinct from a
+host layout or a LangRef type rule. Count PHI
+occurrences even when destinations coincide. A switch counts condition,
+default and each case destination. Its case constants have separate
+storage in this release. See `SwitchInst::init`, `SwitchInst::addCase`,
+`SwitchInst::getNumCases` and `CaseHandleImpl::getCaseValue` in the
+pinned IR sources. Indirectbr reserves one operand for the address. See
+[HungOffOperands](../../../../crates/llvmkit-ir/src/instr_types.rs)
+and [provenance](publication/UPSTREAM.md).
+
+### SSA construction
+
+| SSA operation | Strongest signature | Reason |
+|---|---|---|
+| Attach or claim | `R<Attached>` on independent request, direct on fresh exclusive authority | Duplicate authors, wrong function or lost authority. No second claim before the first block. The graph owns the claim, even after forget. |
+| Declare variable | Direct typed key for an admitted unnamed declaration and explicit initialization rule | Unadmitted type, name, policy or fixed counter remains fallible. Private generated names must not introduce a late suffix failure. Use unnamed private PHIs by contract or resolve naming at first commitment. |
+| Define, read established local, retain | Direct `assign(var,x)`, established local projection and `retain(x)` on an admitted attached receiver | Bind the variable, local source and owner first. Retention is distinct from exporting a provisional LLVM ID. |
+| New automatic `read(var)`, merge, incoming edge | `R<Of<T>>` or `R<End>` as appropriate | New demand can require a PHI elsewhere. Check capacity when the dependency is created. Reject an already impossible strict definition. A still-open predecessor list may be legitimately incomplete. [Transitive counterexample](publication/README.md#why-local-phi-checks-are-insufficient). |
+| Seal predecessors | `R` for discovery, direct for a closed proven case | Only now might a missing strict input, unseeded cycle, incompatible predecessor set or incomplete source become knowable. Reject before closing an impossible set. Preserve prior independent successes. Prohibit deferring an already provable capacity or naming failure to sealing. |
+| Simplify automatically | Internal direct rewrite only after closed proof | If not proven, retain the legal PHI. Update every registered use, retained representative, availability evidence and affected dependents coherently. A declined optimization cannot erase an outstanding verification obligation. |
+| Switch function, visit or resume | Direct reborrow of admitted active state. `R` at independent reentry | Preserve unrelated function-local evidence. Owner, function, live point, current attachment and coherence are prerequisites. Visitation must not consume a fresh persistent ordinal. |
+| Complete function | No separate finish for a statically closed grammar. `R` if completion is requested for discovered work | Open blocks, pending incoming work or unresolved strict reads. Do not equate termination, sealing, SSA completion and independent verification. |
+
+### Calls and special control
+
+| LLVM instruction | Strongest signature | Where a refusal survives |
+|---|---|---|
+| Call | `call(callee,args) -> Of<R>` or unit on a fully admitted ordinary call | `R` for discovered callee, signature, intrinsic restrictions, fixed or variadic inputs, operand counts, ABI, attributes, calling convention, tail legality, bundles and assembly constraints. An opaque pointer alone supplies no callable schema. |
+| Invoke | `invoke(self,callee,args,normal,unwind) -> R<End>` for discovered destinations | Call rules and both edges, legal normal/unwind split and pad environment. Supply result only where the normal edge makes it available. Direct only on a specialized fully closed capability. |
+| CallBr | `call_br(self,asm,args,next,labels) -> R<End>` in the general case | Eligible asm-goto contract, label constraints, successor legality, distinctness where required and count. Restrict results by actual outgoing-edge rules. |
+| VAArg | `va_arg(list,layout) -> Of<T>` after eligibility | Type, list address, context and ABI admission. Runtime list validity is a caller obligation. |
+| LandingPad | `landing_pad(clauses) -> R<Of<Exception>>` | First eligible non-PHI position, compatible personality, exception type, cleanup or legal clauses and count. Direct only when all are established. |
+| Resume | `resume(self,exception) -> End` on an eligible exceptional receiver | Dynamic personality, handler relationship, exception type or placement needs checking. |
+| CatchSwitch | `catch_switch(self,parent,handlers,unwind) -> R<End>` | Parent, placement, nonempty handlers, count including unwind form, destinations and ancestry. Bind handler token to its role. |
+| CatchPad, CleanupPad | `catch_pad`, `cleanup_pad -> PadToken` with fully bound role | `R` for unknown parent, ancestry, placement or arguments. No universal token-as-value escape hatch. |
+| CatchRet, CleanupRet | `catch_ret`, `cleanup_ret -> End` only with legal pad exit and edge capability | Otherwise `R` for association, unwind-to-caller form, target and incoming obligations. |
+
+Count callee and fixed control operands (one for call, three for invoke,
+two plus indirect destinations for callbr), arguments and all bundle
+inputs. Check descriptor storage separately, even for empty bundles.
+Function-contained types have a separate unsigned count including the
+return. [Production accounting](../../../../crates/llvmkit-ir/src/instr_types.rs)
+and [diagnostics](../../../../crates/llvmkit-ir/src/error.rs).
+A musttail call constrains the following return. Bind the required
+continuation when choosing musttail. A normal call must not inherit that
+restriction.
+
+### Excluded surface
+
+| LLVM instruction | Recommendation | Reason |
+|---|---|---|
+| UserOp1, UserOp2 | No emitter | Internal placeholders. |
+
+Current erased helpers migrate to typed operation families and classified
+observations. Intrinsic-specific design remains deferred. No independent
+public `Value` or universally resolvable key is introduced. Existing
+dynamic or named suffixes in the [method index](publication/methods.md) describe today's source.
+They do not require a separate proposed variant for every combination.
+
+### Additional admission and property rules
+
+* Use `Width<N>` for literal arbitrary widths and one invariant exact
+  runtime binding for independently discovered equal shapes. Retain
+  known vector element, length and scalable form independently.
+  Reject wrong static casts through sealed relations or const evaluation
+  on instantiation. An imported unknown relationship requires a precise
+  runtime test. Test both type-check and code-generation diagnostics.
+* `int_neg` and `int_not` use subtraction from zero and XOR with all ones.
+  Preserve the selected LLVM entry point for folding. Distinguish
+  integer compare predicates from FP predicates. Restrict no-wrap,
+  exact, disjoint, same-sign, FP and GEP promises to their actual domains.
+  Do not default-enable promises, fuse operations or silently choose
+  signedness. Preserve distinct freeze operations where required.
+* **Masks.** Repeated-mask description is direct. Check interleave lane
+  representability before traversal. Zero dimensions produce an empty
+  description. For positive dimensions the last index is product minus
+  one. Compute the full product in a sufficient domain. Admit a
+  contiguous allocation separately by element count and byte layout.
+  Streaming avoids that allocation but still needs LLVM operand limits.
+  See [PF-1 and PF-2](panic-freedom/capacity.md).
+* Distinguish memory type interpretation from address identity. A typed
+  address may store independently stable schema, space and alignment
+  evidence. An address reconstructed from an independent pointer must
+  reacquire missing interpretation and access facts. Preserve typed
+  nested path output even when an array subscript is dynamic.
+* Atomic loads admit unordered, monotonic, acquire or sequentially
+  consistent. Stores admit unordered, monotonic, release or sequentially
+  consistent. Fences admit acquire, release, acquire-release or sequentially
+  consistent. Compare-exchange success is at least monotonic. Failure is
+  monotonic, acquire or sequentially consistent. Check LLVM's ordering
+  domains, size, scope, placement and type restrictions independently.
+  Use typed RMW operations, including the release-specific FP/vector
+  subset, with explicit weak and volatile settings where applicable.
+* Bind calling convention, ABI attributes, fixed arguments, result,
+  variadic tail, operand bundles and target-specific constraints to the
+  actual callable. An indirect pointer needs an explicit signature.
+  A declared recursive callee can be used before its body exists.
+  Include special placement and continuation constraints before selecting
+  directness. A declaration lookup never silently changes its prototype.
+  Keep token and exception roles distinct.
+
+[Release property evidence](emission/reference.md) ·
+[Upstream folder correspondence](erasure/fold-coverage.md) ·
+[Typed result projections](erasure/results.md).
+
 ## Decision audit
 
-Use the [published rules](../../../../README.md#type-safety-doctrine) for
+Use the [repository instructions](../../../../AGENTS.md) for
 current obligations and the [implementation checklist](../../ownership-implementation.md)
 for delivery status. The [approved M6 design](../../semantic-instructions.md)
 supplies the underlying semantic instruction model. This proposal resolves
