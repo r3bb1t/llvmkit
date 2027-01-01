@@ -1,0 +1,282 @@
+{
+  "examples/program.rs": {
+    "hints": [
+      [
+        9,
+        ": Function<'_, fn(i32, u32) -> …, …>"
+      ],
+      [
+        10,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        10,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        11,
+        ": Block<'_, fn(i32, u32) -> …, …>"
+      ],
+      [
+        12,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        13,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        14,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        17,
+        ": Block<'_, fn(i32) -> u32, …>"
+      ],
+      [
+        18,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        19,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        20,
+        ": IntValue<I<137>, Point<'_, …>>"
+      ],
+      [
+        21,
+        ": IntValue<I<137>, Point<'_, …>>"
+      ],
+      [
+        22,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        25,
+        ": Block<'_, fn(i64, i64) -> …, …>"
+      ],
+      [
+        26,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        26,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        27,
+        ": Wide<Point<'_, R>>"
+      ],
+      [
+        28,
+        ": Wide<Point<'_, R>>"
+      ],
+      [
+        29,
+        ": Pair<Point<'_, R>>"
+      ],
+      [
+        30,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        30,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        30,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        32,
+        ": IntValue<Same<'_>, Point<'_, …>>"
+      ],
+      [
+        39,
+        ": Block<'_, fn() -> i32, Point<'_, …>>"
+      ],
+      [
+        40,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        45,
+        ": Module"
+      ],
+      [
+        50,
+        ": Module"
+      ],
+      [
+        51,
+        ": Bound<'_, Root<'_>>"
+      ]
+    ],
+    "hover a = entry.int_add": "```rust\nlet a: IntValue<I<32>, Point<'_, R>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover b = wide.zext": "```rust\nlet b: IntValue<I<137>, Point<'_, R>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover pair = dyn_math": "```rust\nlet pair: Pair<Point<'_, R>>\n```\n\n---\n\nsize = 128 (0x80), align = 0x10, no Drop",
+    "hover t = twice(&mut dyn_math": "```rust\nlet t: IntValue<Same<'_>, Point<'_, R>>\n```\n\n---\n\nsize = 64 (0x40), align = 0x10, no Drop",
+    "hover entry.int_add(x, y)": "```rust\nsurface::numbers::Emitter\n```\n\n```rust\nimpl<P> Emitter<'_, P>\npub fn int_add<L>(&mut self, l: L, r: impl Operand<P, W = L::W>) -> IntValue<L::W, P>\nwhere\n    L: Operand<P>,\n```\n\n---\n\n`P` = `Point<'_, R>`, `L` = `IntValue<I<32>, Point<'_, …>>`",
+    "completion entry.int_add(x, y)": [
+      "admit",
+      "back_to_i64",
+      "int_add",
+      "int_mul",
+      "into",
+      "match_width",
+      "params",
+      "ret",
+      "trunc",
+      "try_into",
+      "zext",
+      "zext_to"
+    ],
+    "completion out.int_add(x, x)": [
+      "admit",
+      "back_to_i64",
+      "int_add",
+      "int_mul",
+      "into",
+      "match_width",
+      "trunc",
+      "try_into",
+      "zext",
+      "zext_to"
+    ],
+    "definition wide.zext::<i64>": [
+      "src/numbers.rs:225"
+    ],
+    "references fn twice<": [
+      "examples/program.rs:21",
+      "examples/program.rs:32"
+    ],
+    "expand bind_module!(m": "let branded_place = unsafe { generativity::Id::new() };\n#[allow(unused)]\nlet lifetime_brand = unsafe { generativity::LifetimeBrand::new(&branded_place) };\nlet g = unsafe { generativity::Guard::new(branded_place) };\nif let generativity::__private::Some(x) = generativity::__private::None {\n    return x;\n};\nlet mut m = surface::bind((&mut first), g);\n"
+  },
+  "examples/symbols.rs": {
+    "hints": [
+      [
+        5,
+        ": Name<'_>"
+      ],
+      [
+        9,
+        ": Declaration<fn(i32, u32) -> …>"
+      ],
+      [
+        30,
+        ": Block<'_, fn(i32, u32) -> …, …>"
+      ],
+      [
+        31,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        31,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        32,
+        ": IntValue<I<32>, Point<'_, …>>"
+      ],
+      [
+        33,
+        ": IntId<I<32>>"
+      ],
+      [
+        36,
+        ": Block<'_, fn(i64) -> i64, …>"
+      ],
+      [
+        38,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        39,
+        ": IntId<I<64>>"
+      ],
+      [
+        40,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        41,
+        ": IntValue<I<64>, Point<'_, …>>"
+      ],
+      [
+        46,
+        ": Module"
+      ],
+      [
+        47,
+        ": Declaration<fn(i32, u32) -> …>"
+      ],
+      [
+        47,
+        ": Bound<'_, Root<'_>>"
+      ],
+      [
+        49,
+        ": Module"
+      ],
+      [
+        50,
+        ": Bound<'_, Root<'_>>"
+      ],
+      [
+        52,
+        ": Vacant<'_, Root<'_>>"
+      ],
+      [
+        53,
+        ": Block<'_, fn(i32, u32) -> …, …>"
+      ],
+      [
+        55,
+        "= {unknown}"
+      ]
+    ],
+    "hover key = v.id": "```rust\nlet key: IntId<I<64>>\n```\n\n---\n\nsize = 48 (0x30), align = 0x10, no Drop",
+    "hover slot = m.vacant": "```rust\nlet slot: Vacant<'_, Root<'_>>\n```\n\n---\n\nneeds Drop",
+    "definition m.declare::<Sum>": [
+      "src/symbols.rs:103"
+    ],
+    "completion Name::new(\"decl\")": [
+      "clone",
+      "clone_from",
+      "clone_into",
+      "from",
+      "into",
+      "new",
+      "to_owned",
+      "try_from",
+      "try_into"
+    ],
+    "completion m.declare::<Sum>": [
+      "add_function",
+      "declare",
+      "define",
+      "fresh",
+      "into",
+      "lookup",
+      "try_into",
+      "vacant"
+    ]
+  },
+  "src/numbers.rs": {
+    "implementation pub trait Exact:": [
+      "src/numbers.rs:22",
+      "src/numbers.rs:43"
+    ],
+    "references pub fn int_add": [
+      "examples/program.rs:6",
+      "examples/program.rs:12",
+      "examples/program.rs:14",
+      "examples/program.rs:33",
+      "examples/program.rs:40",
+      "examples/symbols.rs:32",
+      "examples/symbols.rs:41"
+    ]
+  }
+}

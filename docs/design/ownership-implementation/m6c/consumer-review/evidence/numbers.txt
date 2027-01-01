@@ -1,0 +1,20 @@
+ordinary accept
+unsigned accept
+natural type error[E0271]: type mismatch resolving `<i32 as Operand<Point<'_, Lexical<'_>>>>::W == I<64>`
+wrong_typed type error[E0271]: type mismatch resolving `<i32 as Operand<Point<'_, Lexical<'_>>>>::W == I<64>`
+narrow mono error[E0080]: evaluation panicked: zext must increase width
+equal mono error[E0080]: evaluation panicked: trunc must decrease width
+zero mono error[E0080]: evaluation panicked: LLVM integer width out of range
+maximum accept
+large mono error[E0080]: evaluation panicked: LLVM integer width out of range
+pattern accept
+negative_overflow mono error[E0080]: evaluation panicked: signed literal out of range
+literal_overflow mono error[E0080]: evaluation panicked: unsigned literal out of range
+reuse type error[E0382]: borrow of moved value: `e`
+helper_ret type error[E0599]: no method named `ret` found for mutable reference `&mut surface::Emitter<'_, P>` in the current scope
+reposition type error[E0599]: no method named `position_at_end` found for mutable reference `&mut surface::Emitter<'_, P>` in the current scope
+retarget type error[E0499]: cannot borrow value as mutable more than once at a time
+root type error[E0716]: temporary value dropped while borrowed
+mixed type error[E0521]: borrowed data escapes outside of closure
+broad type error[E0277]: the trait bound `Wide<Point<'_, Lexical<'_>>>: Operand<Point<'_, Lexical<'_>>>` is not satisfied
+constwhere type error: generic parameters may not be used in const operations

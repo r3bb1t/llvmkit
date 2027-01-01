@@ -1,0 +1,18 @@
+[package]
+name = "surface"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+members = ["fields"]
+
+[dependencies]
+generativity = "=1.2.1"
+fields = {path="fields"}
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+overflow-checks = true

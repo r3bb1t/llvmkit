@@ -34,3 +34,45 @@ python3 oracle.py
   needs one shared object. Printing both at the same name fails. An alias
   byte store changed the following i32 read from 0 to 7, raw and optimized.
   Its typed access interpretation survived. Its memory contents did not.
+
+## Arithmetic and declaration slice
+
+* [Downstream frontend](examples/program.rs) and [symbol/identity cases](examples/symbols.rs)
+  drove the first API. [Compiler verdicts](evidence/numbers.txt),
+  [actual initial hovers and completions](evidence/initial-editor.json),
+  [program IR](evidence/program.ll), [symbols IR](evidence/symbols.ll).
+  The caller uses the same helper with static and exact runtime widths.
+  Checked release and debug, LLVM assembly, use-list checks, verification,
+  raw and O2 execution gave 94 and 42. The first snapshot predates memory
+  methods. Re-run the editor probe for the final surface.
+* [Declaration and step navigation](evidence/hooks.txt).
+  rust-analyzer found no ordinary references to next_function_param.
+  Source inspection found it in the tuple expansion in function_signature.rs.
+  Do not conclude it is unused. The production function_declaration_authority
+  release test confirmed validation can refuse **after** publication.
+* An integer source spelling selects one canonical mathematical key.
+  Even function identity lookup compares normalized parameter and result
+  keys. Inline const checks fail at monomorphization. Metadata alone admits
+  bad-width examples. A distinct RHS i32 fails for i64, and so does a
+  bare 7 in this trait design. Keep native suffixes and explicit exact bits.
+  An emitter reborrow from &mut Block admits arithmetic. Only Block offers ret.
+* The isolated package uses a textual transcript with real owner, function
+  and point distinctions and a small scalar constant folder. It deliberately
+  omits production interners, verifier, full structural registration and
+  total storage. It is not D18 certification. It uses no unsafe code.
+  Vec, formatting, counters and recursive type rendering remain harness costs.
+  Its diagnostic Source has no public constructor, inverse or lookup.
+  Private wiring requires a library-only key.
+
+```sh
+python3 hooks_lsp.py
+cargo test --manifest-path ../../../../../Cargo.toml --release --locked -p llvmkit-ir --test function_declaration_authority
+cargo fmt --all -- --check
+python3 controls.py
+python3 editor.py
+python3 replay.py
+```
+
+The example package has its own Cargo.lock. Use a distinct target for
+workspace tests. The editor script writes the rust-analyzer version then JSON.
+Use `replay.py --record` only when intentionally updating the snapshots.

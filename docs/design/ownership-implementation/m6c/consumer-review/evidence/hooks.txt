@@ -1,0 +1,50 @@
+rust-analyzer 1.96.0 (ac68faa 2026-05-25)
+next_function_param refs 0 []
+FunctionParamList impl 19 ['function_declaration_authority.rs', 'function_signature.rs', 'struct_schema.rs']
+FunctionParam impl 16 ['function_signature.rs', 'struct_schema.rs']
+CallArgs impl 18 ['function_signature.rs', 'struct_schema.rs']
+add_typed_function_of refs 15 ['address_space_pointers.rs', 'function_signature.rs', 'main.rs', 'struct_schema.rs']
+call refs 3 ['basic_block.rs', 'block_params_typed.rs', 'clone_loop.rs']
+br_call refs 10 ['block_call_typed.rs', 'block_params_typed.rs', 'clone_loop.rs', 'ownership_boundaries.rs', 'spill_invoke.rs', 'typed_call_projection.rs']
+operand_occurrences ```rust
+llvmkit_ir::instruction::Classified
+```
+
+```rust
+impl<'ctx, B, C> Classified<'ctx, B, C>
+pub fn operand_occurrences(&self) -> IrResult<impl DoubleEndedIterator<Item = Use<'ctx, B, C>> + use<'ctx, B, C> >
+where
+    // Bounds from impl:
+    B: ModuleBrand,
+    C: Capability,
+```
+
+---
+
+Implements notable traits: `Future<Output = <fn operand_occurrences<'_, {unknown}, {unknown}>(&Classified<'_, {unknown}, {unknown}>) -> Result<impl DoubleEndedIterator<Item = Use<'_, {unknown}, {unknown}>>, IrError> as Future>::Output>`, `Iterator<Item = <fn operand_occurrences<'_, {unknown}, {unknown}>(&Classified<'_, {unknown}, {unknown}>) -> Result<impl DoubleEndedIterator<Item = Use<'_, {unknown}, {unknown}>>, IrError> as Iterator>::Item>`, `Read`, `Write`
+
+---
+
+Snapshot the instruction's data operand occurrences in registration
+order. Repeated values keep distinct roles. PHI occurrences keep their
+predecessor; successor edges are separate from data operands.
+
+Use the concrete opcode handle for shape-preserving named operands.
+Worklists can retain an occurrence's [`Use::operand_id`](https://docs.rs/llvmkit_ir/0.0.4/llvmkit_ir/use/struct.Use.html#method.operand_id) explicitly.
+declare_int_var refs 43 ['block_args_terminators.rs', 'cross_module_handles.rs', 'main.rs', 'module.rs', 'ssa_builder.rs', 'ssa_publication.rs']
+step refs 2 ['main.rs']
+next ```rust
+let next: IntValueId<i32, B>
+```
+
+---
+
+no Drop
+int_sub defn 1 ['ir_builder.rs']
+regs ```rust
+let regs: [IntVariable<i32, B>; 2]
+```
+
+---
+
+no Drop

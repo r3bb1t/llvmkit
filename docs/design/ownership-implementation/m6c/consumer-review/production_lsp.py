@@ -28,4 +28,5 @@ def inspect():
         else:
             paths=sorted({(a.get("uri") or a["targetUri"]).split("/")[-1] for a in answer})
             print(symbol,kind,len(answer),paths[:10],flush=True)
-editor.run(ROOT,inspect)
+if __name__=="__main__":
+    editor.run(ROOT,inspect)

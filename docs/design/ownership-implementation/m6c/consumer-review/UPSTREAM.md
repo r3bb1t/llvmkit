@@ -32,3 +32,11 @@ acceptance, diagnostics and execution. Preserve the existing
   They define no LLVMKit rule. The consumer owns machine semantics.
 * production_lsp.py asks about Rust-only signatures and use sites. It
   has no upstream equivalent. The navigation log identifies this checkout.
+
+The Rust controls cover ownership, generated signatures and language limits
+without upstream counterparts. The instruction probes use LangRef integer
+types, add/mul and strict zext/trunc rules, and Verifier::visitCastInst
+and cast-specific visitors. The independent small-scalar oracle computes
+3×(2+3)×2 + (((1×2+2)×2+2)×2+2) + 42 = 94. The symbol control
+expects 40+2. The actual Rust declaration test retains its existing provenance
+in the production registry. See [production function authority tests](../../../../../crates/llvmkit-ir/tests/function_declaration_authority.rs).

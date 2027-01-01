@@ -1,0 +1,61 @@
+"""Compile real external clients. Distinguish check-time from mono failures."""
+import os,subprocess as sp,tempfile,pathlib,sys,json
+from pathlib import Path
+base="""use surface::*;
+fn main()->Result<(),Error>{
+    let mut m=Module::new()?;
+    bind_module!(o=&mut m);
+    let mut e=o.fresh::<fn(i64,i64)->i64>().entry();
+    let (a,b)=e.params();
+    BODY
+    Ok(())
+}
+"""
+mixed="""
+let x=e.zext_to(a,137)?; let y=e.zext_to(b,137)?;
+let p=e.match_width(x,y)?;
+let x=e.zext_to(a,139)?; let y=e.zext_to(b,139)?;
+let q=e.match_width(x,y)?;
+p.with(|x,_| q.with(|y,_| {let _ = e.int_add(x,y);}));
+"""
+tests={
+"ordinary":("let x=e.int_add(a,b); e.ret(x);",""),
+"unsigned":("let x=e.int_add(a,7u64); e.ret(x);",""),
+"natural":("let x=e.int_add(a,7); e.ret(x);","E0271"),
+"wrong_typed":("e.int_add(a,7i32);","E0271"),
+"narrow":("e.zext::<i32>(a);","zext must increase width"),
+"equal":("e.trunc::<I<64>>(a);","trunc must decrease width"),
+"zero":("e.trunc::<I<0>>(a);","LLVM integer width out of range"),
+"maximum":("e.zext::<I<8388608>>(a);",""),
+"large":("e.zext::<I<8388609>>(a);","LLVM integer width out of range"),
+"pattern":("e.int_add(I::<37>::signed::<-1>(),I::<37>::unsigned::<7>());",""),
+"negative_overflow":("e.int_add(I::<7>::signed::<-65>(),I::<7>::unsigned::<7>());","signed literal out of range"),
+"literal_overflow":("e.int_add(I::<7>::unsigned::<128>(),I::<7>::unsigned::<7>());","unsigned literal out of range"),
+"reuse":("e.ret(a); e.int_add(a,b);","E0382"),
+"helper_ret":("fn bad<P>(x:&mut Emitter<'_,P>,v:IntValue<I<64>,P>){x.ret(v)}","E0599"),
+"reposition":("fn bad<P>(x:&mut Emitter<'_,P>){x.position_at_end()}","E0599"),
+"retarget":("e.ret(a); let mut next=o.fresh::<fn(i64)->i64>().entry(); next.int_add(a,a);","E0499"),
+"root":("let mut m=Module::new()?; bind_module!(other=&mut m);let mut next=other.fresh::<fn(i64)->i64>().entry();next.int_add(a,a);","E0716"),
+"mixed":(mixed,"E0521"),
+"broad":("let x=e.zext_to(a,137)?;e.int_add(x,x);","E0277"),
+"constwhere":("fn wider<const A:u32,const B:u32>() where [();(A<B) as usize]:Sized {}","generic parameters may not be used in const operations"),
+}
+def run(cases):
+    r=sp.check_output(["cargo","build","--lib","--locked","--message-format=json"],text=True)
+    lib=next(Path(v["filenames"][0]) for v in map(json.loads,r.splitlines()) if v.get("target",{}).get("name")=="surface" and v["reason"]=="compiler-artifact")
+    bad=[]
+    with tempfile.TemporaryDirectory() as d:
+        for name,(body,expected) in cases.items():
+            src=Path(d)/"user.rs"
+            src.write_text(body if body.startswith("use surface") else base.replace("BODY",body))
+            def build(mode):
+                return sp.run(["rustc","--edition=2024","--crate-type=bin","--emit="+mode,"--out-dir",d,"-L","dependency="+str(lib.parent/"deps"),"--extern","surface="+str(lib),str(src)],capture_output=True,text=True)
+            meta=build("metadata")
+            link=build("link") if meta.returncode==0 else meta
+            passed=expected in link.stderr and bool(link.returncode)==bool(expected)
+            stage="type" if meta.returncode else "mono" if link.returncode else "accept"
+            print((name+" "+stage+" "+next((s for s in link.stderr.splitlines() if s.startswith("error")),"")).strip())
+            if not passed: bad.append((name,expected,link.stderr[:220]))
+    assert not bad,bad
+if __name__=="__main__":
+    run(tests)
