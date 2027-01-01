@@ -1,0 +1,86 @@
+rust-analyzer 1.96.0 (ac68faa 2026-05-25)
+TypedPointerValue refs 34 ['address_space_pointers.rs', 'dynamic_pointer_value.rs', 'ir_builder.rs', 'lib.rs', 'position.rs', 'typed_pointer_value.rs']
+TypedPointerValueId refs 21 ['address_space_pointers.rs', 'lib.rs', 'position.rs', 'typed_pointer_value.rs', 'value_id.rs']
+slot_trusting_same_module defn 1 ['type.rs']
+access_type
+impl<'ctx, T, A, B, C> TypedPointerValue<'ctx, T, A, B, C>
+pub fn access_type(self) -> Type<'ctx, B, C>
+where
+    // Bounds from impl:
+    T: IrField,
+    A: AddrSpace,
+    B: ModuleBrand,
+    C: Capability,
+
+IrField impl 24 ['derived_struct_schema.rs', 'dynamic_pointer_value.rs', 'struct_schema.rs']
+IntWidth impl 8 ['int_width.rs']
+Width refs 147 ['access_schema.rs', 'builder_atomic_load_store.rs', 'comparison_shapes.rs', 'custom_width.rs', 'demanded_bits.rs', 'element.rs', 'forward_references.rs', 'function_signature.rs', 'generic_narrowing.rs', 'instruction_memory.rs']
+field_gep
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+pub fn field_gep<Schema, A, const I: u32, Name>(&self, ptr: impl IntoAccessPointer<'ctx, Schema, B, Space = A>, field: FieldSelector<Schema, I>, name: Name) -> IrResult<TypedPointerValue<'ctx, FieldOf<Schema, I>, A, B>>
+where
+    Schema: StructSchema,
+    A: crate::AddrSpace,
+    Schema::Fields: StructFieldAt<I>,
+    Name: AsRef<str>,
+    F: TrustedFolder<'ctx, B>,
+    // Bounds from impl:
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: OrdinaryPosition,
+    R: ReturnMarker,
+
+typed_load
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+pub fn typed_load<T, A, Name>(&self, ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>, name: Name) -> IrResult<StaticAccessValue<'ctx, T, B>>
+where
+    T: IrField,
+    A: crate::AddrSpace,
+    Name: AsRef<str>,
+    // Bounds from impl:
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: OrdinaryPosition,
+    R: ReturnMarker,
+
+typed_load refs 12 ['address_space_pointers.rs', 'builder_typed_memory.rs', 'dynamic_pointer_value.rs', 'signature_publication_tests.rs', 'spill_invoke.rs', 'struct_schema.rs']
+zext
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+pub fn zext<Src, Dst, V, Name>(&self, value: V, dst_ty: IntType<'ctx, Dst, B, impl Capability>, name: Name) -> IrResult<IntValueId<Dst, B>>
+where
+    Name: AsRef<str>,
+    Src: IntWidth,
+    Dst: WiderThan<Src>,
+    V: IntoIntValue<'ctx, Src, B>,
+    // Bounds from impl:
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: OrdinaryPosition,
+    R: ReturnMarker,
+
+trunc_dyn
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+pub fn trunc_dyn<V, Name>(&self, value: V, dst_ty: IntType<'ctx, IntDyn, B, impl Capability>, name: Name) -> IrResult<IntValueId<IntDyn, B>>
+where
+    Name: AsRef<str>,
+    V: IntoIntValue<'ctx, IntDyn, B>,
+    // Bounds from impl:
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: OrdinaryPosition,
+    R: ReturnMarker,
+
+typed_store
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+pub fn typed_store<T, A, V>(&self, value: V, ptr: impl IntoAccessPointer<'ctx, T, B, Space = A>) -> IrResult<StoreInst<'ctx, B>>
+where
+    T: IrField,
+    A: crate::AddrSpace,
+    V: StoreOperand<'ctx, T, B>,
+    // Bounds from impl:
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: OrdinaryPosition,
+    R: ReturnMarker,
+
+load_dynamic_access refs 1 ['dynamic_pointer_value.rs']

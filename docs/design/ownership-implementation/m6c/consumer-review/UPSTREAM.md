@@ -1,0 +1,34 @@
+# Source map and test provenance
+
+Use [llvmorg-22.1.4](https://github.com/llvm/llvm-project/tree/llvmorg-22.1.4)
+for all LLVM and Clang comparisons unless explicitly marked. The study is
+independent of production fixtures. Its new programs test Rust API choices
+and their compositions. They are original differential probes, not claimed
+translations of upstream tests. The release tools provide independent
+acceptance, diagnostics and execution. Preserve the existing
+[production registry](../../../../../UPSTREAM.md) and [earlier records](../publication/UPSTREAM.md).
+
+* [Opaque pointers](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/docs/OpaquePointers.rst)
+  explains why no-op bitcasts complicated passes, why load/store type
+  agreement needs checking separately and why frontends can carry extra
+  information. Compare [12.0.1 PointerType](https://github.com/llvm/llvm-project/blob/llvmorg-12.0.1/llvm/include/llvm/IR/DerivedTypes.h)
+  with its PointeeTy and getElementType. In 22.1.4 inspect
+  llvm/include/llvm/IR/IRBuilder.h CreateAlloca, CreateGEP, CreateLoad and
+  CreateCall. The operation has its own type. [Clang Address.h](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/clang/lib/CodeGen/Address.h)
+  RawAddress and Address separate pointer, ElementType, alignment and
+  known-nonnull. withElementType changes interpretation. Do not copy
+  Clang's unchecked assertions or conflate these fields.
+* oracle.py targets llvm/lib/IR/Value.cpp Value::setNameImpl,
+  ValueSymbolTable.cpp makeUniqueName, Module.cpp getOrInsertFunction,
+  Function.cpp Function::Create, Verifier.cpp verifyFunction,
+  AsmParser/LLParser.cpp parseFunctionHeader, DerivedTypes.h
+  IntegerType::MAX_INT_BITS, Type.cpp IntegerType::get, FunctionType
+  and the LangRef on identifiers, linkage, allocated objects, lifetime,
+  pointer aliasing, load and store. A requested FunctionCallee type
+  paired with an existing GlobalValue cannot prove schema agreement.
+* Compare [Mergen at 1998057](https://github.com/NaC-L/Mergen/blob/1998057/lifter/core/LifterClass.hpp)
+  typed memory reads and writes and lifter/test/Tester.hpp base/index
+  GEP and i64 loads. They motivate explicit per-use interpretations.
+  They define no LLVMKit rule. The consumer owns machine semantics.
+* production_lsp.py asks about Rust-only signatures and use sites. It
+  has no upstream equivalent. The navigation log identifies this checkout.
