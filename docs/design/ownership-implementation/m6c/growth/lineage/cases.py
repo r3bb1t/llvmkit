@@ -25,8 +25,26 @@ def receipts():
         execute(name, ir, expected)
 
 
+def cycles():
+    for mode,second in [("equal",42),("distinct",43)]:
+        ir,_=run("cascade",mode)
+        assert ir.count(b"phi i32") == (0 if mode=="equal" else 2)
+        execute("cascade "+mode,ir,[(1,42),(2,second),(3,42)])
+    scores=[(1,3),(2,22),(3,48),(4,88),(5,135)]
+    for mode in ["early","late"]:
+        ir,_=run("nested",mode)
+        for link in (b"[ %following, %latch ]", b"[ %current, %latch ]", b"[ %next, %inner ]"):
+            assert link in ir
+        assert b"%unit = phi" not in ir and b"add i32 %current, 1" in ir
+        execute("nested "+mode,ir,scores)
+    ir,_=run("unseeded")
+    assert b"poison" not in ir
+    execute("strict cycle (entry only)",ir,[(1,1),(2,2)])
+
+
 if __name__ == "__main__":
     check_tools()
     for tool in (LLI,ORDER):
         assert b"LLVM version 22.1.4" in sp.check_output([tool,"--version"])
     receipts()
+    cycles()

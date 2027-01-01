@@ -22,3 +22,17 @@ accessor and path length measurements on a disposable copy of
 `ssa_builder.rs`. Compare its `resolved` map and `resolve` with
 llvmorg-22.1.4 include/llvm/IR/ValueHandle.h WeakTrackingVH. LLVM does
 not supply this typed Rust identity or SSA session protocol.
+
+### Cycles and late simplification
+
+`examples/{nested,cascade,unseeded}.rs` and `cases.py` extend the
+Rust-only loop and strict variable cases in
+`crates/llvmkit-ir/tests/ssa_builder.rs`, particularly
+`loop_backedge_completes_incomplete_phi_on_seal` and
+`sealed_single_pred_cycle_read_errors_for_strict_variable`. Compare
+Braun et al. figures 3 and 4 and llvmorg-22.1.4 lib/IR/Instructions.cpp
+PHINode::hasConstantValue, lib/IR/Verifier.cpp visitPHINode and
+docs/LangRef.rst for integer comparisons, branches, PHI edges and add.
+The swap recurrence and prices specify the application semantics.
+The order of visits, retirement assertions and strict missing seed
+diagnostic are LLVMKit-specific. No imported LLVM fixture.

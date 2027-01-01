@@ -139,3 +139,51 @@ ID for its assertion. That assertion and the write-once fallback are
 experiment machinery. The existing map is also used by ordinary variable
 lookup, so an absence of public retention would not on its own remove
 the map. No claim about total allocations or lookup latency follows.
+
+## Sealed here, simplified later
+
+[Counterexample](examples/cascade.rs) · [Nested loops](examples/nested.rs) ·
+[Missing seed](examples/unseeded.rs)
+
+```text
+prices P = phi(42, ?)       bill Q = phi(P, 42)
+     │                           │
+     │                      seal bill    Q complete, unequal inputs
+     ├─ late 42, seal prices   → P becomes 42 → Q becomes 42
+     └─ late 43, seal prices   → P survives   → Q survives
+```
+
+Bill has every incoming edge and a genuinely distinct pair of operands
+at the time of its seal. The saved definition still resolves to its
+original object then. Another block's seal later retires **both** objects
+on the equal path. On the other path the same program point observes
+different prices depending on the path taken at execution. Closing an
+incoming set, completing its PHIs, surviving simplification and knowing a
+constant are separate claims.
+
+The nested caller needs only variables. Its helper reads, adds and
+writes without capturing a definition. The outer loop swaps two values
+through mutually dependent PHIs. The inner loop carries a sum and an
+index. An invariant unit with a redundant backedge simplifies to 1.
+Both counters and the swap remain. The late order constructs the exit
+return before adding another outer predecessor, across writer visits.
+
+Reproduce with `python3 cases.py` at the commit adding this section
+(`git log -1 --diff-filter=A --format=%H -- examples/cascade.rs`).
+Inspect with `cargo +1.96.0 run --locked --example nested -- late`.
+The driver checks the indicated PHI links and executes the emitted
+modules before and after O2 with LLVM 22.1.4.
+
+| Case | argc in order | Both executions |
+|---|---|---|
+| Cascade, late 42 | 1, 2, 3 | 42, 42, 42 |
+| Cascade, late 43 | 1, 2, 3 | 42, 43, 42 |
+| Nested, early or late | 1, 2, 3, 4, 5 | 3, 22, 48, 88, 135 |
+| Unseeded dead cycle | 1, 2 | 1, 2 from the independent entry |
+
+For n = argc each outer iteration adds n copies of (reward + 1).
+Reward alternates between the initial 2 (n = 1) or 4 (otherwise)
+and 5. In the dead cycle the important result is the construction
+error `SsaUseOfUndefinedVariable` for a strict read after sealing.
+The caller supplies an independent return. Executing entry cannot
+prove anything about unreachable computations.
