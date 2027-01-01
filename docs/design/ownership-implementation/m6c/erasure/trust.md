@@ -178,3 +178,79 @@ returns x with these wrapping operations. Checking only the final answer
 misses a real routing error. Preserve original expected instructions
 and operand positions independently of the optimizer and the operation
 inventory. Separately test the outcome on folded inputs.
+
+## Catching a handwritten method that picks the wrong operation
+
+[Validation macro](trust/bind.rs) · [Generated route control](trust/guard.rs)
+· [Mutation and LSP driver](trust/dispatch.py). From erasure/trust run
+
+```sh
+python3 dispatch.py
+python3 dispatch.py editor
+python3 dispatch.py internal
+python3 dispatch.py literal
+```
+
+The driver makes temporary copies of the [20-operation lab](catalog/README.md).
+It compares plain methods with one private macro around a group of regular
+forwarders. The signatures, documentation and bodies remain handwritten.
+No consumer uses a macro. The operation list already pairs int_add with
+Add. Project that pair into a private expected type. Check the actual
+operation token from the body against that type and reuse the token in
+the forwarding call. There is no runtime opcode comparison.
+
+```rust
+bind! {
+    pub fn int_add<T: Integer>(&mut self, x: Operand<'g, T>, y: Operand<'g, T>) -> Operand<'g, T> {
+        self.emit::<Add, T>(x, y, Default::default())
+    }
+}
+```
+
+With a plain Rust body, Add and Sub have identical legal operands, flags
+and return type. Changing Add to Sub compiles. The method name imposes
+no additional relation in this signature. In the bound group the same
+change gives **E0308, expected Add, found Sub**. Rust points to the
+macro's type check, a weaker diagnostic than a direct span on the body.
+This test does not claim that a macro is necessary for every possible API.
+
+| Temporary fault | Private binding | Inventory route test | Independent add/sub caller |
+|---|---|---|---|
+| int_add selects Sub | compile error | caught in plain version | unnecessary |
+| Reversed operands | compiles | caught | opcode alone insufficient |
+| Wrong opcode at recorded fold request | compiles | caught | result alone insufficient |
+| Wrong opcode in stored row | compiles | caught | unnecessary |
+| Exchange both public mappings and both bodies | compiles | passes | caught |
+
+The test exercises each regular method with two distinguishable arguments,
+a recording no-fold route and inspection of the inserted row. It checks
+argument order at both points and invokes the independent structural
+validator. The fold recorder models that handoff. The real production
+controls above are separate. A test generated from the same inventory
+guards wiring, never the truth of the inventory. Keep an independent
+spelling-to-opcode expectation such as [routes.py](catalog/routes.py)
+and independent LLVM behaviours such as common_sub_operand.
+
+### Editor result and recommendation
+
+With rust-analyzer 1.96.0 both variants offered all twenty methods, identical
+int_add hover and documentation, two external references and zero errors
+on the inspected caller and builder. Go to definition from the caller
+opened the handwritten int_add signature. Inside it, Add resolved to its
+inventory row and the existing macro invocation in both variants.
+
+The first version wrote the literal token emit inside the expansion.
+Go to definition **on the source call** then returned no destination.
+The literal run reproduces this failure. Capturing the original identifier
+and checking it separately with emitter_only restored navigation to the
+real emitter. Zero diagnostics alone would have missed that regression.
+
+**Recommended boundary.** Use the small private check where regular
+forwarders fit exactly. Keep tests for all routes. Leave irregular methods
+as ordinary Rust when the check would require imitating Rust's grammar.
+For named, flag-bearing, dynamic or context-specific entry points, check
+the request, arguments, flags and hook at each distinct route. Derive
+simple aliases from the same operation. The experiment covers the twenty
+regular signatures only. It does not show that the macro accommodates
+every production method or establish full-crate compile costs. Keep the
+fallback of plain methods plus tests if production tooling regresses.
