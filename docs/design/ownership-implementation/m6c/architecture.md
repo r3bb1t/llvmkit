@@ -43,10 +43,9 @@ before the first block exists. A forgotten visit cannot release this
 claim. [Publication research](publication/README.md) examines which
 operations on that owner can genuinely return directly.
 
-**Consolidation paused after 23ae5804.** The [panic freedom audit](panic-freedom/README.md)
-and [proposed D18](doctrine-drafts.md#d18-panic-freedom-across-safe-calls)
-add a separate host execution requirement. No earlier readiness statement
-establishes this property or authorizes implementation.
+**D18 is approved as a mandatory doctrine.** [The panic audit](panic-freedom/README.md)
+establishes the need for a separate host execution rule. Production work
+and M7 remain paused pending final review of this specification.
 
 **Publication research after b4e4bdb9.** See the [recommendation](publication/decision.md)
 and [operation matrix](publication/matrix.md). A direct emitter needs a
@@ -349,6 +348,59 @@ question about missing work may require an explicit owner observation.
 There is no promise that every prefix can be completed or every driver
 terminates. A completed builder product must satisfy all applicable LLVM
 structural rules. D8 still applies today.
+
+### D18. Panic freedom across safe calls
+
+**Approved and mandatory, independent of production coverage.** For
+any safe public input and any state reachable through safe use, LLVMKit
+must cause no runtime panic or intentional termination. Include rejected
+requests, stale IDs, unfinished construction, unverified or malformed IR,
+failed observation, error reporting, forgotten guards and destruction
+during unwinding. This host guarantee is independent of D8 verification,
+D10 guest execution semantics and D17 structural completion. It applies
+equally to direct and fallible calls in supported debug and release builds.
+
+* Include implementation helpers, macros and generated code, transitive
+  dependencies, primitive arithmetic, indexing and slicing, conversions,
+  byte and capacity calculations, reborrowing, iterators, traits, formatting,
+  recursion, implicit drops and cleanup. A panic in std or a dependency
+  reached because LLVMKit supplied an invalid request belongs to LLVMKit.
+* Exclude impossible operations structurally. Reject incompatible static
+  requests at compile time. Reject genuine dynamic failures when first
+  knowable. No production `unreachable!`, panicking convenience twin,
+  runtime assertion, hidden unwrap, unsafe shortcut, panic strategy
+  change, error swallowing, invented default, silent truncation, infinite
+  retry or reliance on optimization. Compile-time-only rejection and
+  independent assertions in test oracles have different purposes.
+* Prove dimensions, counts, alignment, products, expansions and layout
+  before irreversible mutation. For a **valid** layout ordinary allocation
+  failure follows documented host policy. Do not promise recovery or
+  survival of actual resource exhaustion. An impossible allocation request
+  or a preventable depth failure is a library defect. If promising recoverable
+  allocation, cover intermediate and cleanup storage too.
+* Valid and externally supplied IR can be deeply nested or cyclic. Require
+  a structural depth bound independent of input, or stack-bounded traversal
+  and destruction with explicit work storage and cycle handling. Include
+  parsing, verification, printing, folding, hashing, cloning, diagnostics,
+  partially initialized data, early refusal, graph teardown and unwinding.
+  Increasing the stack or imposing an arbitrary recursion limit is insufficient.
+* Downstream callbacks, conversions, sinks and destructors can fail or
+  unwind. Isolate them from dependent writes and conflicting borrows.
+  Preserve independent committed work. Propagate their errors or unwind
+  according to the boundary. Do not rely on catching a panic or a destructor
+  running. No survival guarantee for external termination or a second
+  user unwind during cleanup.
+* A reachable failure blocks the affected API. A compiler or dependency
+  guard whose **failure** contradicts an established invariant needs
+  explicit, versioned evidence, even when the check itself is reachable.
+  Record the root, path, predicate, invariant, establishing operation,
+  preservation under reentry, growth and cleanup, target, toolchain,
+  negative control and re-review trigger. An unidentified edge is open.
+  A lint is an individual review obligation. Neither a warning nor a clean
+  optimized symbol scan proves runtime reachability or totality.
+
+See the [boundary analysis](panic-freedom/boundary.md), [guard traces](panic-freedom/origins.md)
+and [enforcement experiment](panic-freedom/enforcement.md).
 
 ## Architecture and responsibility
 

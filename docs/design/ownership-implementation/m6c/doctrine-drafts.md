@@ -1,5 +1,9 @@
 # M6C auxiliary doctrine drafts
 
+**Historical rationale.** Use the [D1–D18 specification](architecture.md) for
+the target rules. Older alternatives, status labels and provisional
+examples below record the discussion at their original checkpoints.
+
 The [consolidated specification](architecture.md#proposed-doctrine) brings
 these drafts together with D1–D11 and the later decisions. This file retains
 the supporting examples and the discussion history.
@@ -17,7 +21,7 @@ candidates for review and do not assign public API names.
 | [D15](#d15-self-describing-apis) | Accepted as a separate doctrine for review | Can a caller discover the next legal step? |
 | [D16](#d16-identity-ownership-and-authority-are-independent) | Accepted for the working draft | What identifies the object, who owns it and what permits this operation? |
 | [D17](#d17-validity-by-construction) | Stronger architectural objective approved | What establishes this rule, and which later operation could break it? |
-| [D18](#d18-panic-freedom-across-safe-calls) | Proposed for discussion after the panic audit | Can any safe caller make LLVMKit itself panic, including during cleanup? |
+| [D18](#d18-panic-freedom-across-safe-calls) | Approved and mandatory | Can any safe caller make LLVMKit itself panic, including during cleanup? |
 
 ## D12. Preserve established facts
 
@@ -525,37 +529,7 @@ published doctrine has not changed.
 
 ## D18. Panic freedom across safe calls
 
-**Proposed, awaiting review.** This is a host execution property,
-independent of IR validity, verification grade and guest behavior.
-For every safe public call and every state reachable through safe use,
-including invalid requests, incomplete or unverified input and abandoned
-loans, LLVMKit must cause no runtime panic or intentional termination.
-Apply this to the transitive implementation, generated code, error
-paths, dependencies used on LLVMKit's behalf and cleanup, in every
-supported build configuration. An internal invariant is an obligation
-to establish. It is never a license for an unchecked operation.
-
-Represent impossibility structurally. Reject incompatible static inputs
-at compile time. Decide genuine dynamic failures at the earliest boundary
-with enough evidence. Preserve established facts. Return directly when
-all effects are total under those facts. The same panic rule applies to
-fallible methods. Do not achieve it by aborting, catching a panic,
-substituting a value, discarding work, postponing a known failure,
-spinning or depending on release optimization. No public panicking
-twins, runtime assertion exceptions or production `unreachable!` arms.
-An unreachable check in a dependency requires a reviewable proof for
-the exact reachable calls and configurations.
-
-Downstream code can fail or unwind. Confine it, including destruction,
-to boundaries where the graph is coherent. Preserve the committed prefix
-and propagate typed failures or unwinding according to their origin.
-Ordinary allocation failure for a valid layout follows the documented
-host policy. Process survival under external resource exhaustion or a
-second user unwind cannot be promised. Impossible layouts, count limits,
-predictable depth hazards and internal borrowing conflicts remain
-LLVMKit obligations. No deliberate resource failure is an error channel.
-
-See the [acceptance criteria](panic-freedom/acceptance.md),
-[boundary analysis](panic-freedom/boundary.md) and
-[research status](panic-freedom/README.md). These are proposed gates.
-Current production does not satisfy this doctrine.
+**Approved and mandatory.** The [consolidated wording](architecture.md#d18-panic-freedom-across-safe-calls)
+supersedes the [initial wording at 036b399c](https://github.com/r3bb1t/llvmkit/blob/036b399c/docs/design/ownership-implementation/m6c/doctrine-drafts.md#d18-panic-freedom-across-safe-calls).
+Keep the [audit](panic-freedom/README.md) as evidence. Current
+production has [open defects](production-findings.md).

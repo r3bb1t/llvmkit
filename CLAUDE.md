@@ -9,6 +9,10 @@ long-term goal of a complete replacement. The repository tracks LLVM 22.1.4.
 Use `orig_cpp/llvm-project-llvmorg-22.1.4/llvm/` as a read-only semantic reference.
 Keep the build and runtime independent of LLVM.
 
+For M6 work read the [D1–D18 specification](docs/design/ownership-implementation/m6c/architecture.md).
+D18 is mandatory. Distinguish current APIs from the proposed migration.
+Await approval before production changes. M7 remains paused.
+
 ## Working in the repository
 
 - Open the [porting skill](.claude/skills/porting-from-orig-cpp/SKILL.md) before

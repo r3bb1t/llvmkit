@@ -161,8 +161,12 @@ and [upstream test provenance](UPSTREAM.md).
 
 ## Type-Safety Doctrine
 
-Type safety is `llvmkit`'s main differentiator. Eleven rules govern the public
-surface; cite them by id (`D1`-`D11`) in reviews and commit messages.
+These principles summarize the [published D1–D11 baseline](https://github.com/r3bb1t/llvmkit/blob/036b399c/README.md#type-safety-doctrine)
+with the approved D10 clarification. The
+[D1–D18 specification](docs/design/ownership-implementation/m6c/architecture.md) is the proposed migration
+reference, including the approved D7 and D10 clarifications.
+[D18](docs/design/ownership-implementation/m6c/architecture.md#d18-panic-freedom-across-safe-calls)
+is mandatory for contributors. Existing API coverage remains incomplete.
 See [Type Safety: llvmkit vs. LLVM C++](docs/type-safety-vs-llvm.md) for worked
 examples that map common LLVM C++ failure modes to Doctrine IDs and compile-fail
 locks.
@@ -226,9 +230,10 @@ locks.
   must be verified again before another verified-only pipeline can consume it.
 - **D9. Iteration safety is structural.** Mutating-while-iterating uses
   dedicated cursor APIs rather than relying on caller discipline.
-- **D10. No undefined behavior, by design.** Legal API calls must produce
-  defined IR behavior; deferred traps and invalid combinations surface as typed
-  errors or explicit IR states, not silent UB.
+- **D10. Preserve LLVM semantics.** Safe Rust construction must respect
+  LLVM's structural and semantic rules. Valid IR may still have undefined
+  execution for some inputs. A frontend models its own traps. LLVMKit must
+  preserve defined behavior during transformation. D18 governs host panics.
 - **D11. Tests and fixtures are ported, not invented.** A test's expectations
   come from an upstream unit test, verifier fixture, or assembler fixture —
   never from an oracle computed by another route, which would test the
@@ -248,8 +253,7 @@ locks.
 **Migration status.** D3, D4, D6 and the internal scope of D7 are design
 requirements. The current API still exposes universal values and has
 [documented gaps](docs/design/ownership-implementation/m6c/erasure/README.md).
-[Working drafts D12–D17](docs/design/ownership-implementation/m6c/doctrine-drafts.md)
-remain separate. LLVMKit supplies general IR contracts. Frontend policies,
+See the [open production findings](docs/design/ownership-implementation/m6c/production-findings.md). LLVMKit supplies general IR contracts. Frontend policies,
 machine semantics and application state layouts belong to consumers.
 
 ## References

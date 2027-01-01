@@ -4,6 +4,12 @@ This file is the binding contributor reference for API design, LLVM ports,
 testing, and commits. [CLAUDE.md](CLAUDE.md) is a short entry point to these
 rules and the current guides.
 
+**M6 migration.** Read the [D1–D18 specification](docs/design/ownership-implementation/m6c/architecture.md)
+before designing or reviewing changes. It is the authoritative proposed
+architecture. D18 is mandatory now. Existing implementations and old
+examples are evidence to migrate, never exceptions. Production migration
+requires separate approval. Keep M7 paused.
+
 ## Project Overview
 
 `llvmkit` is an independent, pure-Rust reimplementation of LLVM. Its long-term
@@ -26,7 +32,7 @@ target backends, object emission, and linking are unscheduled.
 **Python and Java bindings to `llvmkit` are planned.** Keep the conditions
 that make wrappers possible. Storable types have no lifetime, owned entry
 points are available without closures, wrapper modules can use `DynBrand`,
-and handle or ID misuse yields an `IrError` or a deterministic panic.
+and invalid independent IDs receive a specific diagnostic.
 
 ## Project Status
 
@@ -35,12 +41,16 @@ tracking LLVM 22.1.4.
 
 ### The handle model — read this before writing new API
 
+This section describes the 0.0.4 migration baseline. Read actual signatures
+before reuse. Apply the specification to new designs. In particular, legacy
+universal values, unchecked slot doors and mutable views are migration debt.
+
 - `Module<B: ModuleBrand, S = Unverified>` has **no lifetime parameter**. It
   owns its storage (`Box<ModuleCore>`), is `Send` — the brand rides as
   `PhantomData<fn(B) -> B>`, so even a `!Send` brand type leaves the module
   `Send` — and can be moved into a struct, a `Vec`, or another thread. `S` is
   the verification typestate (`Unverified` / `Verified`).
-- A module's identity is the brand *type*:
+- A module's static separation uses a brand type. Its instance identity is separate.
   `pub trait ModuleBrand: 'static {}`. It is **unsealed** — users declare their
   own — and demands nothing of the type: a brand is a bare unit struct.
   `'static` is the only bound, and only because the uniqueness registry keys
@@ -60,27 +70,17 @@ tracking LLVM 22.1.4.
   the std traits — a std derive silently reintroduces the bounds the brand no
   longer satisfies, and the compiler will point at the *use* site, not yours.
 
-- Three ways to make a module, all returning an owned value:
-  `module_new!("name")` (emits the struct above under an unnameable name, one
-  fresh brand per expansion site), `Module::branded::<B, _>(name) ->
-  Result<Module<B, Unverified>, BrandError>` (named brand; a process-global
-  registry admits at most one live module per brand — `BrandError::InUse`, and
-  `branded_once::<B>` retires it permanently — `BrandError::Retired`. The claim
-  returns `BrandError`, not `IrError`: it produces exactly those two outcomes,
-  and declaring 56 forced its one consumer to write a catch-all it filled with
-  an invented I/O error), and
-  `Module::dynamic(name) -> Module<DynBrand, Unverified>` (infallible,
-  registry-exempt, many live modules legal). None of the three is
-  closure-scoped; the one closure-shaped entry left is the parser's
-  `parse_assembly*` family (see **Generic I/O via traits** below), and
-  `parse_dynamic` / `parse_into` are its owned twins.
-- **Ids** are the storable currency: `Copy + Send + 'static`, payload private,
-  carrying `(ModuleId, slot)`. `ValueId<B>`, `IntValueId<W, B>`,
-  `FloatValueId<K, B>`, `PointerValueId<B>`, `FunctionId<R, B>`, `GlobalId<B>`,
-  `BlockId<R, B, Params>`, and the instruction ids.
-- **Views** are the ephemeral borrowing layer: `m.view(id)` (deterministic
-  panic on a foreign tag or absent slot) and `m.try_view(id)` (`None`). Views
-  are never stored.
+- `module_new!` gives a local brand per expansion site and calls
+  `Module::branded`. Named creation can report `BrandError::InUse`,
+  `Retired` or `IdentityExhausted`. `branded_once` retires a claim.
+  `Module::dynamic` is registry-exempt and returns
+  `Result<Module<DynBrand, Unverified>, ModuleIdExhausted>`.
+  A static brand alone cannot separate instances that may share it.
+- Typed IDs such as `IntValueId<W, B>`, `FunctionId<R, B>` and
+  `BlockId<R, B, Params>` store identity without a view or writer.
+  Resolve through `Module::resolve` or `ModuleView::resolve`.
+  Today's `try_view` collapses errors to absence. Use checked resolution
+  for admission and keep distinct reasons for failure.
 - **A view carries a capability.** Most borrowing handles — `ModuleRef<'ctx, B,
   C>`, `Value`, `IntValue`, `Type`, `IntType`, `BasicBlock`, `InstructionView`,
   `FunctionValue`, `GlobalVariable`, … — take a trailing `C: Capability =
@@ -88,9 +88,8 @@ tracking LLVM 22.1.4.
   `ReadOnly` is what a `Module<B, Verified>`, a `ModuleView`, or a read-only
   pass context mints. A mutator is bounded `C: CanMutate` (only `Mutable`
   implements it), so mutating through a verified module's handle is a type
-  error rather than a convention. Ids carry no capability: `Module::view`
-  returns `I::View<S::Capability>` and `ModuleView::view` returns
-  `I::View<ReadOnly>`, so the module an id is viewed through decides it. A
+  error rather than a convention. IDs carry no capability. Checked resolution
+  derives the view's capability from the receiver. A
   spelling that omits `C` means `Mutable`, which is why signatures in this file
   write `IntValue<'ctx, W, B>`; the linear lifecycle handle
   `Instruction<'ctx, S, B>` has no `C` and is `Mutable` only.
@@ -125,7 +124,7 @@ tracking LLVM 22.1.4.
   mismatch stays `IrError::ReturnTypeMismatch`, never a widened id). All are
   state-generic and take `&self`. `comdat -> Option<ComdatRef<'ctx, B>>` is
   the one deliberate exception: a comdat is not a `Value`, `ComdatId` carries
-  neither tag nor brand, and `view` cannot resolve it — compare comdats with
+  neither tag nor brand, and value resolution cannot resolve it — compare comdats with
   `ComdatRef`'s `PartialEq`.
 - `BlockId<R, B, Params>` is the storable branch-target / phi-predecessor
   currency; `BasicBlockLabel` is the borrowing view it resolves to, and
@@ -140,24 +139,10 @@ tracking LLVM 22.1.4.
   `// boundary (F1)` / `// boundary (F2)` site goes through the named
   exception `slot_unchecked_at_marked_boundary()`, pinned to those markers
   by `tests/boundary_door_drift.rs`.
-- **Phis are not authored by hand.** `IrBuilder::int_phi` /
-  `fp_phi` / `pointer_phi` and every `PhiInst::add_incoming` are
-  `pub(crate)` and unnameable from outside the crate (locked by
-  `tests/compile_fail/raw_phi_builder_is_unnameable.rs`). There are exactly
-  three public routes: **block arguments** — `append_block_with_params` /
-  `append_block_with_named_params` / `append_block_typed`, branched to with
-  `br_with_args` / `cond_br_with_args` / `switch_with_args` /
-  `switch_dyn_with_args` / `invoke_with_args` /
-  `invoke_dyn_with_args`, or the compile-checked `br_call` /
-  `cond_br_call` — which is the one to reach for. A plain terminator
-  aimed at a block that was *created with* parameters is rejected up front
-  (`IrError::PhiArgArityMismatch`), so an edge cannot silently skip its
-  incomings; `indirectbr`, `callbr`, and the indirect-callee `invoke` shapes
-  are reject-only, since their edges are selected at run time. Then
-  `SsaBuilder`, which discovers the phis for you; and
-  `FnReshape::insert_phi` inside a pass. Only the erased escape hatches
-  (`phi_dyn`, `int_phi_dyn`, `fp_phi_dyn`,
-  `pointer_phi_in_addrspace`) are public builder methods.
+- Prefer declared block arguments for explicit merges and the optional
+  SSA builder for discovered definitions. Treat existing raw or erased
+  paths as migration debt. Do not rely on tuple matching alone for
+  source availability. See the [open findings](docs/design/ownership-implementation/m6c/production-findings.md).
 
 ### Navigation
 
@@ -281,26 +266,17 @@ records. Add source files when they implement behavior. Record future
 implementation work in [the roadmap](ROADMAP.md) or
 [the backlog](docs/future-work.md).
 
-## Type-Safety Doctrine (D1-D11)
+## Type-Safety Doctrine
 
-Eleven rules govern every API in `llvmkit`. They are NOT optional and are NOT graded by API. Cite them by id (`D1`-`D11`) in code reviews and commit messages. The full prose lives in `README.md`; the short version:
-
-1. **D1.** State machines are typestates (no `is_attached()` predicates).
-2. **D2.** Linear-typed handles for irreversible operations (`!Copy` + consume `self`).
-3. **D3.** Preserve typed families. No public arbitrary-value carrier or universally resolvable ID, including indirect access. Explicit family projections retain the actual object. Optional owner-aware equality and hash keys have no inverse.
-4. **D4.** Reject known incompatibilities statically where expressible. Preserve established operand, result and role relationships through folding and reuse without requiring narrowing.
-5. **D5.** Operand registration is structural (one place per primitive; exhaustive `match`).
-6. **D6.** Preserve each known shape dimension, nominal identity and schema relationship independently, including partly dynamic vectors.
-7. **D7.** Cross-module mixing is rejected. Every handle and id carries the owning module's brand — a `'static` *type* `B` — so two modules with **distinct** brand types cannot exchange operands: a type error, no runtime check. Where two modules deliberately **share** a brand (every `Module::dynamic` is `DynBrand`; a named brand is re-issued after the previous module drops), the compile-time half cannot apply and the `ModuleId` tag on every id is the backstop — `IrError::ForeignValueId`, `None` from `try_view`, or a deterministic `view` panic. **Metadata is in scope too**, as of the 0.0.4 freeze: the public currency is `MetadataId<B>` (`{ tag: ModuleId, slot: MetadataSlot }`), so a mix-up across named brands is a type error and within one brand it is `IrError::ForeignMetadataId`, raised at a single arena choke point (`MetadataId::into_stored` / `ModuleCore::metadata_slot_of`). `IrError::UnknownMetadataSlot` now reports only a *native* id whose slot is out of range. The remaining carve-out is the same-brand one above: two `DynBrand` modules are separated by the tag, not by the type.
-8. **D8.** Verified guarantees flow through typestate: verified-only analyses require `Module<B, Verified>`, and a pass pipeline's output module is Verified iff every member ran at the read-only (`Inspect`) rung — any mutating pass derives `Module<B, Unverified>` until `verify()` runs again. The output typestate is derived from the passes' capability rungs, never hand-declared.
-9. **D9.** Iteration safety is structural (`BlockCursor`'s consume-on-step).
-10. **D10.** No undefined behaviour, by design (Cranelift-style; no silent bad-codegen).
-11. **D11.** Tests are ported, not invented (every `#[test]` cites upstream; registry at `UPSTREAM.md`).
-
-Violating any of these is a defect, not a stylistic gap. New code that introduces a new state machine, a new operand-bearing instruction, or a new aggregate type **MUST** check itself against the relevant doctrine bullet before landing.
-
-
-D7 also applies to internal lookups. Admit the correct owner, function where relevant and live incarnation before local indexing. Cloning or reusing a slot cannot redirect an existing ID. See the [migration record](docs/design/ownership-implementation/m6c/erasure/README.md) for outstanding gaps. Application-specific conventions stay in consumers.
+Follow the [published principles](README.md#type-safety-doctrine) and
+the mandatory D18 rule below. The [D1–D18 specification](docs/design/ownership-implementation/m6c/architecture.md#proposed-doctrine)
+records the accepted direction, proposed amendments and production
+obligations. Cite applicable doctrine IDs in reviews and commits.
+Use the specification for migration decisions, including the distinction
+between LLVM semantics (D10), structural completion (D17), verified
+access (D8) and host execution (D18). No public arbitrary-value carrier,
+unchecked owner admission or duplicate registration path is justified
+by a legacy example. D7 covers internal queries and metadata too.
 
 ## Rust Idioms & Translation Patterns
 
@@ -308,25 +284,10 @@ These are the rules that turn a literal C++ port into idiomatic Rust. Apply them
 
 ### Make invalid states unrepresentable
 
-C++:
-
-```cpp
-llvm::Value *v = ...;
-if (v->getType()->isFloatTy()) {
-    // user must remember to check
-}
-```
-
-Rust:
-
-```rust
-match value.ty() {
-    Type::Float(FloatKind::F32) => { /* the check IS the match arm */ }
-    _ => { /* every other case forced into existence by the compiler */ }
-}
-```
-
-When LLVM uses `getOpcode()` + downcasting, prefer a single `enum Instruction { Add(BinOp), Load(LoadInst), ... }` over a trait-object hierarchy. Reach for `Box<dyn Trait>` only when an open set of plugins is genuinely required — IR opcodes are a closed set.
+When LLVM uses `getOpcode()` followed by a downcast, expose a
+classified instruction and role-specific projections. A closed opcode
+set permits an exhaustive match. A known floating-point element stays
+known even when the number of lanes is dynamic.
 
 ### `Result` instead of `bool` + out-params
 
@@ -387,24 +348,23 @@ the closure form.
 
 ### Conversions via `From` / `TryFrom`
 
-- Infallible widening (`i32 → ConstantInt`) → `From`.
+- Total representation conversion within a family → `From`. No implicit operand widening.
 - Fallible narrowing (`Type → IntegerType`) → `TryFrom` returning `Result<_, TypeMismatch>`.
 
 Avoid bespoke `as_int_type()` / `is_int_type()` pairs when `TryFrom` covers the same intent.
 
 ### Interning and identity
 
-LLVM's `LLVMContext` interns types and constants so pointer equality means semantic equality. This is settled, not an open choice: the arenas live in a crate-private `ModuleCore`, identity is an arena index, and the public surface is the id/view split described under **Project Status**.
-
-- Internally: a `*Slot` index (`TypeSlot`, `ValueSlot`, `MetadataSlot`) into a module-owned arena. Cheap `Copy`, no lifetime.
-- Borrowing handle: `(slot, ModuleRef<'ctx, B, C>)` — `Type<'ctx, B, C>`, `IntValue<'ctx, W, B, C>`, and friends, `C` being the defaulted capability. The borrow checker enforces "no handle outliving its module" (locked by `tests/compile_fail/view_cannot_outlive_its_module.rs`).
-- Storable id: `(ModuleId, ValueSlot)` plus the brand — `ValueId<B>` and family. `Copy + Send + 'static`, resolved back through `m.view(id)`.
-
-Apply the same three-layer shape to any new subsystem. Mixing the layers within one subsystem is a smell. Metadata was the last subsystem that had not finished the job — it was slot-only, with neither a tag nor a brand — and the 0.0.4 freeze closed it: `MetadataSlot` is crate-internal, `MetadataId<B>` is the public currency, and the arena holds the same vocabulary types at a crate-private `StoredBrand` so there is one definition per concept rather than a public type and a private twin. New metadata work keeps that shape.
+Keep one authoritative representation for types and constants. Distinguish
+private typed slots, lifetime-free typed identities and temporary
+observations. Admit owner, incarnation and relevant function before
+indexing. A checked projection carries the proof through the operation.
+Resolve independently stored IDs using `resolve`. Use a family-specific
+ID for storage. Neither the slot nor a comparison key is an operand.
 
 ### No `unsafe`, ever
 
-Every workspace crate opens with `#![forbid(unsafe_code)]`. This is a hard rule, not a default to weigh against performance. LLVM C++ uses tagged pointers, hung-off operands, intrusive lists, and `union`-via-bitfields; **do not** transcribe these tricks — use safe Rust equivalents (`Vec`, `Box`, `Option`, `enum`, `Cell`). If a design appears to need `unsafe`, the design is wrong; dependencies (`boxcar`) may use it behind their own boundaries, we do not.
+Each workspace crate must use `#![forbid(unsafe_code)]`. This is a hard rule, not a default to weigh against performance. LLVM C++ uses tagged pointers, hung-off operands, intrusive lists, and `union`-via-bitfields; **do not** transcribe these tricks — use safe Rust equivalents (`Vec`, `Box`, `Option`, `enum`, `Cell`). If a design appears to need `unsafe`, the design is wrong; dependencies (`boxcar`) may use it behind their own boundaries, we do not.
 
 ### No FFI, no `bindgen`, no `llvm-sys`
 
@@ -412,11 +372,11 @@ If a problem feels solvable only by linking against `libLLVM`, the answer is "re
 
 ### Multi-source operand traits
 
-For every operand slot in the IR builder, the lift trait accepts every source that is *statically* the right shape, and only those. For `IntoIntValue<'ctx, W, B>` that is: the typed handle `IntValue<'ctx, W, B>` (identity), its storable id `IntValueId<W, B>`, the matching constant handle `ConstantIntValue<'ctx, W, B>`, and the Rust scalar literals that lift to `W`. `IntoFloatValue` / `IntoPointerValue` mirror that shape. The `try_into()?` boilerplate disappears at the call site, and the handle and id spellings are interchangeable there.
-
-An argument, instruction or general observation cannot fill a typed operand slot merely because it can be inspected. Establish its family and the missing relation at the boundary. No implicit literal widening or dynamic-to-static lift. Keep integer, floating and pointer lifts sealed. The current open `IntoCallArg` must not become a route to universal operands. Audit derive-generated schema arguments transitively.
-
-Each impl is a *concrete-type* impl - no overlap with the identity blanket, no `dyn` dispatch. Cross-module rejection lives inside the lift trait's `into_*_value(module)` method, not at every IrBuilder call site - one check, reused everywhere; a foreign id or handle is `IrError::ForeignValueId`. A handle impl makes that check through the crate-private checked door `ValueSlotAccess::slot_in` (`value.rs`), the one place the comparison is written for values.
+Support admitted typed values and exact literals through sealed,
+statically dispatched family traits. An independently supplied stored
+ID must first establish its live owner and availability. Do not make
+the admitted path repeatedly test arbitrary IDs or accept broader
+dynamic categories. Preserve applicable shape evidence through helpers.
 
 ### Typed results and dynamic inputs
 
@@ -424,40 +384,20 @@ Preserve each known component independently. In the current API `int_load::<W>` 
 
 ### Builder pattern for variable-shape ops
 
-Calls, GEPs, allocas, and any op with several optional knobs ship a chainable builder alongside the flat method:
-
-- `b.call(typed_callee, (a, b), "r")?` for schema-typed construction — the argument tuple is compile-checked position-by-position against the callee's parameter schema.
-- For runtime signatures, bind arguments in order to the admitted schema. Retain the exact type and role of every argument, including heterogeneous ones.
-- The current `call_builder` accepts `IntoErasedValue`. Preserve the convenience of a generic argument per call through typed roles when replacing that legacy input.
-
-The current builder records the first failure for replay at `build()`. For new admission paths reject a known contradiction at the first boundary that can establish it. Reuse existing evidence through emission.
-
-**Builder-entry naming law.** A builder is opened by a method on the thing it builds into and closed by a **terminal**. The entry is either the `*_builder()` suffix where the flat form already owns the bare noun (`call_builder`, `typed_call_builder`, `intrinsic_call_builder`, `alloca_builder`, `function_builder`, `global_builder`) or a preposition phrase where it does not (`load_from(ptr)`, `store_to(value, ptr)`); it is never spelled `build_*` and never `new_*`. The terminal is `.build()`, except where the result *shape* is the choice being made — [`crate::LoadBuilder`] terminates on `.int::<W>(name)` / `.fp::<K>(name)` / `.pointer(name)` / `.typed::<T>(name)` / `.erased(ty, name)`, which is what keeps D4's typed results out of a runtime narrow. Every setter takes `self` by value, returns `Self`, and is `#[must_use]` (or the builder type itself is, which subsumes it — `clippy::double_must_use` rejects both). Builders exist **only** where several orthogonal optional knobs do; a two-knob op keeps its flat method, and adding a builder never removes one.
+Preserve the flat method for ordinary use. Add a consuming,
+operation-specific configurator where independent settings warrant it.
+Prefer `*_builder()` for a companion and `build()` for actual emission.
+Reject contradictions when the relevant settings meet. Avoid delayed
+error replay, boolean modes and a second completion call after emission.
+Use `#[must_use]` where ignoring a return would lose configuration.
 
 ### Sealed sum-of-categories traits
 
-Where a single concept (`select`, future `freeze`) accepts any of int / float / pointer arms, define **one** sealed trait with an associated `Output` and ship **one** method:
-
-```rust
-pub trait SelectArm<'ctx, B: ModuleBrand>: Sized + select_arm_sealed::Sealed {
-    type Output;
-    #[doc(hidden)]
-    fn from_select_value(v: Value<'ctx, B>, narrow: &SelectNarrow<'_>) -> Self::Output;
-    #[doc(hidden)]
-    fn arm_value(self, module: ModuleRef<'ctx, B>) -> IrResult<Value<'ctx, B>>;
-}
-// Each category is implemented for BOTH the borrowing handle and the storable
-// id, and `Output` is the *id* either way, so the two spellings are
-// interchangeable at the call site and at the binding.
-impl<'ctx, W: IntWidth,  B: ModuleBrand + 'ctx> SelectArm<'ctx, B> for IntValue<'ctx, W, B>   { type Output = IntValueId<W, B>;     ... }
-impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> SelectArm<'ctx, B> for FloatValue<'ctx, K, B> { type Output = FloatValueId<K, B>;   ... }
-impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> SelectArm<'ctx, B> for PointerValue<'ctx, A, B> { type Output = PointerValueId<A, B>; ... }
-impl<'ctx, W: IntWidth,  B: ModuleBrand + 'ctx> SelectArm<'ctx, B> for IntValueId<W, B>       { type Output = IntValueId<W, B>;     ... }
-impl<'ctx, K: FloatKind, B: ModuleBrand + 'ctx> SelectArm<'ctx, B> for FloatValueId<K, B>     { type Output = FloatValueId<K, B>;   ... }
-impl<'ctx, A: AddrSpace, B: ModuleBrand + 'ctx> SelectArm<'ctx, B> for PointerValueId<A, B>   { type Output = PointerValueId<A, B>; ... }
-```
-
-Each impl is concrete; the method monomorphises per arm category. Beats N per-category overload methods. `arm_value` takes a `ModuleRef` and returns `IrResult` for the same reason `IntoBasicBlockLabel::into_basic_block_label` does: every arm has to be module-checked, and a foreign id or handle is `IrError::ForeignValueId` rather than a silently same-numbered slot.
+Use a sealed trait and category-preserving associated result to share
+an operation such as `select`. Bind the exact result to the admitted
+arms. Keep public projections, hidden methods and bounds free of
+universal values. An attribute hiding a method from rustdoc does not
+make its signature private.
 
 ### Compile-time invariants via `const { assert!(...) }`
 
@@ -498,7 +438,7 @@ And by `Module::int_type_n::<N>()` for the range check (`MIN_INT_BITS..=MAX_INT_
 - **Naming law: full words, no abbreviations.** Spell it out — `instruction`, not `inst`; `predecessor`, not `pred`; `metadata`, not `md` — in every new public and internal name. Upstream's abbreviated spellings are not a licence to copy them. The typed form has no suffix. Reserve `_dyn` for an explicitly dynamic dimension when a separate method is useful. The legacy `_erased` tier is closed to new public APIs under D3. Internal arena indices are `*Slot` (`ValueSlot`, `TypeSlot`, `MetadataSlot`); the public tagged ids are `*Id`. Do not blur the two.
 - **A public enum variant that shares a name with a public type un-trims that type's diagnostics.** rustc prints a type's *short* name in an error only while that name resolves to exactly one item in the crate; add a variant with the same spelling and every diagnostic mentioning the type — in this crate and in every downstream one — switches to the fully-qualified path. This is not cosmetic in a repo with blessed `.stderr` fixtures: naming a `VerifierSubject` variant `Module` moved 12 spellings of `Module<B, S>` to `llvmkit_ir::Module<B, S>` across **8** `tests/compile_fail/*.stderr` files, none of them about verification, and the diff looks exactly like the "environmental trybuild drift" this file elsewhere says does not exist. It is not drift; it is the rename. The variant became `WholeModule` and all 87 fixtures went green with no re-blessing. Twenty such collisions already exist and are fine because the types were already un-trimmed when the fixtures were blessed — derive the list with the type-vs-variant scan rather than copying it (`^pub (enum|struct) ([A-Z]\w+)` over `crates/llvmkit-ir/src` intersected with the variant names inside each `pub enum`; 482 public types, 874 variant names, 20 collisions at `325dd26`). The rule is not "never collide": it is **check the intersection before choosing the name**, and if a fixture diff shows only a path lengthening, look for a new variant before touching a `.stderr`.
 - **Lookup law (C-GETTER): lookups are bare nouns.** A by-name or by-key lookup is the noun itself — `global(name)`, `alias(name)`, `ifunc(name)`, `comdat(name)`, `function::<R>(name)`, `function_dyn(name)`, `named_struct(name)`, `named_metadata(name)` — never `get_<noun>`. The `get_` prefix survives in exactly one shape, the std-consistent get-or-insert entry points, mirroring `HashMap`-family precedent, and the list is closed: `get_or_insert_comdat`, `get_or_insert_global`, `get_or_insert_intrinsic_declaration`, `get_or_insert_intrinsic_declaration_by_id`, `get_or_insert_intrinsic_declaration_by_name`, `get_or_insert_intrinsic_declaration_by_signature`, `get_or_insert_named_metadata`, `get_or_insert_named_struct`, `get_or_insert_struct_of`. Accessors never take a `get_` prefix either (`field()`, not `get_field()`).
-- **Be honest about fallibility.** A signature's return type is a claim. Do not return `IrResult<T>` from an operation that cannot fail (`Module::dynamic` is infallible and says so), and never make a real failure disappear — no silent no-op, no swallowed error, no `Option` standing in for a diagnosable one. Cycle E fixed two of these: `Module::metadata_set` used to no-op on a bad slot and `named_metadata_add_operand` used to panic; both now return `IrError::UnknownMetadataSlot { index, len }`. The 0.0.4 freeze applied the same rule to the tag: every metadata API that *accepts* a `MetadataId` became fallible rather than silently resolving a foreign id (`IrError::ForeignMetadataId`). When a function's contract genuinely permits a panic, it is documented under a `# Panics` heading and paired with a fallible twin. The over-declaring half is enforced: `clippy::unnecessary_wraps` is denied workspace-wide (root `Cargo.toml`), public functions included (`clippy.toml`), so a `Result` / `Option` that is always `Ok` / `Some` fails clippy.
+- **Be honest about fallibility.** Keep direct returns for established total effects. Report specific real failures at the first sufficient boundary. Use `Option` for genuine absence. Never invent work, suppress errors or hide a panic behind a second overload. Keep `clippy::unnecessary_wraps` enabled.
 - **No silent erasure.** Explicit family projections such as `as_dyn()` must preserve identity, category and the relationships still needed. Existing `as_erased()` and `_erased` methods are migration debt. A caller-supplied marker alone cannot justify retyping. Never require a consumer to recover a fact the operation established.
 - **Modules**: one concept per file; let modules grow before splitting them. `Instructions.h` is 5k lines because it pays for itself; do not pre-split into 40 stub files.
 - **Errors**: one root enum per crate, with a failure family that has its own vocabulary nested into it as a `#[from]` variant — the full rule, its two halves and the tree's examples are in §*`Result` instead of `bool` + out-params* above. Avoid `Box<dyn std::error::Error>` in public signatures.
@@ -511,9 +451,9 @@ And by `Module::int_type_n::<N>()` for the range check (`MIN_INT_BITS..=MAX_INT_
 - **Prefer imports over fully qualified paths, and prefer precise parent-relative imports.** Import types, traits, and helper functions at the top of the module (`use super::metadata::MetadataKind;` from same-crate modules) instead of spelling `crate::metadata::MetadataKind` inline. For same-crate code, prefer direct `super::<sibling>` imports over `crate::...`, especially in `use` items; avoid broad `super::super::...` hops unless the file is genuinely nested two module levels below the target and there is no clearer local re-export/import path. Reserve `crate::...` for crate-root re-exports, doctest/user-facing examples, or paths that would become unclear or invalid parent-relative imports. Fully qualified paths are reserved for one-off disambiguation, macro hygiene, macro-generated code where imports would be misleading, or cases where an import would create a real name conflict. When editing code, do not introduce new fully qualified `crate::...` / `super::...` paths in signatures or ordinary expressions; add or extend a `use` item and use the imported name instead.
 - **No `as` casts.** Use `From`/`Into` for infallible widening, `TryFrom`/`TryInto` for fallible narrowing, and method-style conversions (e.g. `u32::from(x)`, `usize::try_from(x)`) elsewhere. The `as` keyword silently truncates, changes signedness, and loses precision — every site is a footgun. If a conversion has no idiomatic counterpart (rare, e.g. deliberate truncation), wrap it in a small named helper with a one-line invariant comment.
 - **No pointer-based identity in our code.** Identity flows through typed integer indices (`TypeSlot`, `ValueSlot`, `ModuleId`, and the public `*Id` family). No `core::ptr::eq`, no `&T as *const T`, no address hashing in user-written code. Library internals like `boxcar` may use raw pointers safely behind their `unsafe` boundaries — we do not. Identity comparisons derive from `PartialEq`/`Hash` on the index types.
-- **No runtime panics in production code.** `expect`, `unwrap`, `panic!`, `unimplemented!`, `todo!` are forbidden in non-test paths. Real failures use `IrError` returned via `IrResult<T>`. `unreachable!("…invariant…")` is permitted **only** when the branch is provably dead by construction *and* there is no reasonable way to remove it via the type system; the message names the invariant in plain English. Test code (`#[cfg(test)]`, `tests/`, `examples/`) is exempt. The one deliberate exception in the public surface is `Module::view` / `ModuleView::view`, whose contract *is* a deterministic panic on a foreign tag or absent slot; it carries a `# Panics` section and `try_view` is its fallible twin. Do not add a second exception without the same pairing.
+- **D18 is mandatory.** Apply [panic freedom](docs/design/ownership-implementation/m6c/architecture.md#d18-panic-freedom-across-safe-calls) throughout the transitive implementation. Production paths must not use `panic!`, `unreachable!`, `todo!`, `unimplemented!`, runtime assertions, `unwrap` or `expect` to enforce invariants. No panicking twins. Check implicit indexing, arithmetic, byte layout, allocation growth, callbacks, borrowing, cleanup, destruction and input-driven stack depth. Require a recorded proof for residual compiler or dependency guards. Review each diagnostic on its merits. Tests may assert independently and const-only rejection remains legitimate.
 - **Rust scalar types double as IR markers** where natural. The integer-width markers are the Rust types themselves (`bool` for i1, `i8`/`i16`/`i32`/`i64`/`i128`); the IEEE binary32/binary64 float kinds are `f32`/`f64`. Marker structs (`int_width::IntDyn`, `float_kind::{Half, Bfloat, Fp128, X86Fp80, PpcFp128, FloatDyn}`) cover only the cases without a Rust counterpart. `IntDyn` and `FloatDyn` are distinct types so trait coherence stays sane (a single shared `Dyn` would simultaneously implement `IntWidth` and `FloatKind`). The top-level [`marker::Dyn`] / [`marker::Ptr`] / `()` currently mark runtime / pointer / void return shapes respectively; the bare type acts as the [`ReturnMarker`] (no wrapper structs). Pointer handles carry an address-space marker the same way integers carry a width: `addr_space::Space<N>` when the call fixes the space, `addr_space::SpaceDyn` when only run-time data knows it; `marker::Ptr` is `Ptr<const AS: u32 = 0>`, so plain `Ptr` means address space 0.
-- **Name parameters use named generics**: function and IrBuilder instruction names are `Name: AsRef<str>` when an empty-name fast path can avoid allocation; module / function / block / parameter names are `Name: Into<String>` when stored unconditionally. Public argument-position polymorphism is spelled with named generics so explicit turbofish call sites remain possible.
+- **Names.** Prefer borrowed spellings for emission. If a separate adapter accepts a conversion, use a named generic and isolate conversion and destruction from publication. Follow the specification for collision handling and checked named insertions.
 - **Compile-time invariants on cast widths** use sealed marker relations such as `WiderThan` for primitive widths. The existing finite implementations omit `Width<N>`. Use associated type equality where applicable, compile-time checks on instantiation for static inequalities beyond trait bounds, and runtime checks for actual dynamic inputs. Test type checking and code generation separately. See the [cast experiments](docs/design/ownership-implementation/m6c/erasure/casts.md).
 
 - **No `#[allow(...)]` attributes anywhere.** Not `#[allow(dead_code)]`, not `#[allow(clippy::...)]`, not `#[allow(unused_imports)]`, not `#[allow(non_upper_case_globals)]`, not anything else. The compiler / clippy is a teammate; silencing it is silencing the codebase. If a lint fires, fix the code (rename the symbol, drop the dead code, restructure the type) instead of suppressing the lint. The only exception is per-bullet `#[deny(...)]` and `#![forbid(unsafe_code)]` which *strengthen* lints.
@@ -579,7 +519,7 @@ outside the build.
 ## Commits
 
 - Conventional Commits: `type(scope): summary` — `feat`, `fix`, `docs`, `test`, `refactor`, `chore`. Append `!` after the scope for a breaking change (`refactor(ir,asmparser)!: lookups are bare nouns`). The scope names the workstream or cycle slice.
-- Cite the doctrine id (`D1`–`D11`) in the body whenever a change turns on one.
+- Cite the doctrine id (`D1`–`D18`) in the body whenever a change turns on one.
 - `CHANGELOG.md` is a placeholder until the next version is released — write no entries in it. The project is pre-1.0, so breaking changes are expected: the commit flags each one (`!`) and its body spells out what broke and what replaces it.
 - Every new `#[test]` gets its `UPSTREAM.md` row in the same commit (Doctrine D11).
 
@@ -624,7 +564,7 @@ Do not commit code that breaks any gate in **Development Commands** above — ru
 - `crates/<crate>/Cargo.toml` — per-crate manifest; pulls shared values via `workspace = true`.
 - `crates/<crate>/src/lib.rs` — crate root. Each crate begins with `#![forbid(unsafe_code)]`. No workspace crate uses FFI or `llvm-sys`, and there is no `unsafe` block anywhere in our code.
 - `.github/workflows/ci.yml` — the gate. Pins rustc **1.96.0**; run everything locally as `cargo +1.96.0`.
-- `README.md` — user-facing docs and the authoritative prose for Doctrine D1–D11.
+- `README.md` — user-facing docs and published D1–D11 context. Use the linked specification for the target design.
 - `UPSTREAM.md` / `ROADMAP.md` / `docs/` — per-test provenance, roadmap, design notes. (`CHANGELOG.md` is a placeholder until the next release; the commit history is the record of changes.)
 - `.gitignore` — ignores `/target`, `/orig_cpp/`, `/build/`, plus the local tooling scratch dirs (`/.worktrees/`, `/.superpowers/`, `/docs/superpowers/`). `Cargo.lock` is **committed** (the workspace ships binaries / examples).
 - `orig_cpp/llvm-project-llvmorg-22.1.4/llvm/` — read-only LLVM 22.1.4 reference. Treat as documentation, not as code.
@@ -633,7 +573,7 @@ Do not commit code that breaks any gate in **Development Commands** above — ru
 ## What an AI Assistant Should Do First
 
 1. **Read the reference before editing.** When asked to port `Foo`, open the C++ header *and* the matching `.cpp` listed in the table above. The `.cpp` files contain invariants the `.h` doesn't show.
-2. **Read the current signature, not a doc's memory of it.** The API froze at 0.0.4 after a broad reshape; any prose — including this file's historical workstream summaries — can lag the tree. `grep` the `pub fn` before you call it, and check **The handle model** above before choosing between an id, a view, and a borrowing handle.
+2. **Read the current signature, not a doc's memory of it.** Any prose — including this file's historical workstream summaries — can lag the tree. `grep` the `pub fn` before you call it, and check **The handle model** above before choosing between an id, a view, and a borrowing handle.
 3. **Run gates as `cargo +1.96.0`.** A `.stderr` mismatch on an unpinned toolchain is not a regression.
 4. **Search before inventing.** If you need a utility (e.g. small-string optimization, bit reader), check whether `std` or a well-known crate already provides it before writing it.
 5. **Prefer one well-modeled subsystem over many half-modeled ones.** A complete, idiomatic `Type` + `Context` pair is more valuable than stubs for `Type`, `Value`, `Module`, `Function`, and `IrBuilder` simultaneously.
