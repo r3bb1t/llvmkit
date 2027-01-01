@@ -116,9 +116,18 @@ fn main() -> IrResult<()> {
         assert_eq!(invoice.done, 2);
     }
     invoice.resume(3)?;
+    assert!(invoice.code.resume_return().is_none());
     let mut closed = invoice.code.close_inputs(late)?;
     let second = closed.second_line()?;
+    let closed = if mode == "interrupt" {
+        // A forgotten loan cannot lose the program or issue a second late edge.
+        let _lost = std::mem::ManuallyDrop::new(closed);
+        invoice.code.resume_return().unwrap()
+    } else {
+        closed
+    };
     closed.ret(&invoice.totals, second)?;
+    assert!(invoice.code.resume_return().is_none());
     println!("{}", invoice.code.verified()?);
     Ok(())
 }

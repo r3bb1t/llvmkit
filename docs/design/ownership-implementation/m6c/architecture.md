@@ -21,8 +21,9 @@ remain separate.
 Require an irreversible fold to remain correct under permitted future
 appends. Start with the [late PHI example](#1-a-fold-can-outlive-its-premise)
 and the [public folder contract](#custom-folders). Retain verification,
-owner admission and interruption protection. The combined architecture
-still needs a demonstration in a single downstream program.
+owner admission and interruption protection. The [combined program](growth/README.md#one-incremental-program)
+now demonstrates a restricted join. Its [stale writer control](growth/README.md#a-stale-state-can-still-publish-an-edge)
+shows why the owner must protect incoming edges across sessions.
 
 **The design in one example.** A caller asks for an integer sum. The builder
 returns the exact integer result. A constant, an earlier definition or a new
@@ -208,6 +209,12 @@ reassembling unrelated IDs cannot recreate a joint proof. Do not retain
 a conditional inference as a permanent semantic fact. Remove a failure
 only when its last possible cause has actually been eliminated.
 
+**Approved extension.** A fact about an open graph may support an
+irreversible decision only if it holds under every permitted subsequent
+construction or the owner explicitly maintains the affected computation.
+Distinguish usability now from permanence of identity. An identity fold
+on a provisional input must preserve its restrictions.
+
 ### D13. Enforce the same invariants inside LLVMKit
 
 **Approved for the draft.** Both construction styles use handwritten
@@ -219,6 +226,12 @@ and ordinary Rust for exceptional behaviour. Preserve internal relationships
 through the final conversion. A raw slot and caller-selected marker cannot
 mint a typed identity. Use invariant generative scopes selectively where
 independent proofs could be confused. Keep them out of ordinary calls.
+
+Bind sealing authority to the graph owner. Admit a fold from the
+premises of its particular law. Existing registered uses can follow a
+maintained SSA replacement. An unrecorded application decision cannot.
+See the [capability recommendations](growth/README.md#recommendation)
+for the proposed implementation boundary.
 
 Require the same structural evidence for every replacement. Attach semantic
 responsibility to the code that chooses it. **LLVMKit-recognized rewrites**
@@ -1106,6 +1119,11 @@ fallible policy surface until the combined example demonstrates a need.
 The treatment of a failed lookup must be visible to the choosing policy.
 
 ### Proposed acceptance exercise
+
+The [billing study](growth/README.md) runs a bounded version of this
+exercise on production LLVMKit with experimental adapters. Its
+[remaining limitations](growth/README.md#remaining-limitations)
+keep the full production criteria below open.
 
 Use **one external caller and one authoritative graph per owner**. Combine
 the archived [peer library](emission/refine/roots/boundary.md),

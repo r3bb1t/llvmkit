@@ -52,7 +52,7 @@ def main(tmp):
           "let _ = engine::Settled(_edge_price); let first = code.first_line(rule)?;")], ["E0603"])
     trial("early settled read", [(app, "code.observe().first_incoming()", "code.second_line()")], ["E0599"])
     trial("reuse consumed block", [(app, "closed.ret(&invoice.totals, second)?;",
-          "closed.ret(&invoice.totals, second)?; let _ = closed.second_line();")], ["E0382"])
+          "closed.ret(&invoice.totals, second)?; drop(closed);")], ["E0382"])
     trial("clone authority", [(app, "let mut peer = Program::start()?;", "let mut peer = job.code.clone();")], ["E0599"])
     trial("mismatched field", [(core, "out.typed_store(first_line.0, self.slot)?;",
           "out.typed_store(4i64, self.slot)?;")], ["E0277", "E0271"])

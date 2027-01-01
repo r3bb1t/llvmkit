@@ -29,7 +29,7 @@ def faults(tmp):
         ("replace", "handle.replace_and_erase_in(&edit, replacement);"),
     ]:
         replace(ssa, stmt, stmt + f'''
-        if std::env::var("LAB_INTERRUPT").as_deref() == Ok("{phase}") {{
+        if trip("{phase}") {{
             std::panic::resume_unwind(Box::new("publication"));
         }}''')
     owner = lab / "examples/billing/engine.rs"
@@ -61,10 +61,6 @@ def faults(tmp):
     }
 ''' + anchor)
     # A per-process one-shot fires between writes in the first module only.
-    replace(ssa, 'if std::env::var("LAB_INTERRUPT").as_deref() == Ok("incoming") {',
-            'if trip("incoming") {')
-    replace(ssa, 'if std::env::var("LAB_INTERRUPT").as_deref() == Ok("replace") {',
-            'if trip("replace") {')
     with ssa.open("a") as out:
         out.write('''
 fn trip(where_: &str) -> bool {

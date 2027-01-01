@@ -6,6 +6,11 @@ approved. No production authorization. Keep D8 verification, the
 [open defects](../erasure/issuer.md#two-open-production-defects) and M7
 status unchanged.
 
+**Review status.** Combined caller, compiler controls, LSP and executable
+counterexamples complete for the selected grammar. Start with the
+[state fork](#a-stale-state-can-still-publish-an-edge), [combined example](#one-incremental-program)
+and [recommendation](#recommendation).
+
 ## Investigation order
 
 1. Follow existing sealing, incoming values, availability and folding
@@ -249,3 +254,77 @@ interrupted graph. The injected flag belongs solely to the test harness.
 Keep the existing barrier until the implementation can demonstrate a
 total commit or recovery for each such path. The earlier callback tests
 exercise an entirely different situation, between accepted changes.
+
+### Losing the return loan
+
+The original caller at `483f64f2` returned a short closed view after
+sealing. Losing that view left no convenient way to regain it. Replaying
+the late branch would target an already terminated source. The revised
+interrupt mode stores the settled definition with the program while return
+remains open. It forgets the view after computing the second amount,
+reacquires a fresh loan, then consumes it. Reentry before settlement and
+after return yields no such loan. Reproduce with `python3 replay.py` and
+`python3 controls.py` at the checkpoint adding this section. The
+interrupted run kept the original totals and did not insert a duplicate
+edge, charge or second line. This is a private receipt in the lab. In the
+target architecture derive the loan from authoritative owner state.
+
+## Recommendation
+
+**Keep the ordinary emitter. Give each rule only the evidence it needs.**
+The following is proposed design guidance from the experiments.
+
+| Decision | Authoritative input | Work per ordinary emission |
+|---|---|---|
+| Add known constants | Actual literal operands, opcode and relevant properties | Ordinary constant folding. No dependency on block closure. |
+| Return an operand by a law such as add-zero | A sealed request derives the answer from actual operands | Check the law's premise. Preserve any provisional identity restrictions on the answer. |
+| Emit an operation using an open input | Type and availability at the use, plus a registered dependency if the input can be replaced | Insert immediately. Keep its uses visible to SSA maintenance. |
+| Conclude that an incoming value is constant | Resolved bindings plus evidence covering every premise of this inference | Reuse the resolved constant. If evidence is insufficient, keep the computation. |
+| Act on an analysis | An extension-stable certificate for the specific conclusion, frozen dependencies, or explicit maintenance | Without these, use the result for observations and reversible plans only. |
+
+Use separate capabilities for an append point, the right to supply new
+predecessors and access to resolved inputs. In a statically closed shape
+a consuming transition can exchange one for another. In discovered flow
+the owner admits the particular target at edge insertion and closes its
+incoming set once. A successful local seal discharges a local premise.
+It cannot turn an entire function, its memory or analyses into stable
+facts. No per-instruction walk of the graph is justified. Existing
+registered users suffice for the demonstrated PHI repair. If a desired
+law needs a new proof, derive it once at the affected boundary, use a
+simpler independent law, or emit. Do not retain an extra shadow graph
+of every discarded request.
+
+**Separate use from permanence.** An operand can be usable now and
+have a precise type while the underlying definition is still provisional.
+Preserve that status through identity folds. For general SSA either
+retain the actual published definition or restrict extraction of a
+permanent ID until settlement. A consumer that must carry unresolved
+state between visits can keep the owner-bound variable or block input
+and ask for its current definition. That handle has different semantics
+from a durable ID to one exact object. Never silently redirect the ID.
+
+### Remaining limitations
+
+* The new [state-fork counterexample](#a-stale-state-can-still-publish-an-edge)
+  makes owner-wide admission the first priority. A newtype around one
+  session cannot constrain other writers outside that wrapper. Removing
+  Clone alone cannot cover restored state and alternative mutation routes.
+* This experiment uses an acyclic join. Loops need a sound inductive
+  argument for a claimed invariant. Equal inputs seen so far, a cycle
+  referring to itself or an analysis revision number are insufficient.
+  Freeze only the necessary dependencies or retain the instruction.
+* The adapter retains exact runtime equality and site across loans.
+  Production still checks operands internally, and dynamic truncation
+  still needs a compatibility narrowing. The memory case uses sequential
+  allocation of records and nested selectors. It does not solve the
+  [array marker restriction](../emission/refine/records.md). No general
+  zero-check, panic-freedom or performance claim follows.
+* A typed custom rule can still compute the wrong answer. Correct
+  extension-sensitive refinement remains its author's responsibility.
+  The lab's two candidate roles do not restrict the wider approved API.
+  Effects, poison, flags and target-sensitive rules need independent tests.
+* The phase types are a demonstration for the invoice grammar. The
+  adapter retains fallible production calls and uses existing SSA finish
+  and verification. It exercises selected unwind points. General recovery
+  after partial multi-operation progress, verified publication and D17
+  coverage remain open. No production migration or M7 work is authorized.

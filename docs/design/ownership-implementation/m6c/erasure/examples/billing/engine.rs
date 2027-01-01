@@ -37,6 +37,8 @@ pub struct Program {
     temporary: Id,
     // Current price on the direct edge. It cannot certify the eventual PHI.
     seen: Observation,
+    // Evidence retained across loans. This can only name the settled rate.
+    open_return: Option<Settled>,
 }
 
 // These are observations of the prefix. Never an input to a library rewrite.
@@ -152,6 +154,7 @@ impl Program {
             slot,
             temporary,
             seen: Observation { first },
+            open_return: None,
         })
     }
 
@@ -271,11 +274,14 @@ impl Program {
             assert!(incoming.next().is_none());
         }
         drop(b);
-        Ok(Closed {
-            owner: self,
-            rate: Settled(settled),
-            folded,
-        })
+        let rate = Settled(settled);
+        self.open_return = Some(rate);
+        Ok(Closed { owner: self, rate })
+    }
+
+    pub fn resume_return(&mut self) -> Option<Closed<'_>> {
+        let rate = self.open_return?;
+        Some(Closed { owner: self, rate })
     }
 
     pub fn verified(mut self) -> IrResult<String> {
@@ -293,11 +299,11 @@ impl Program {
 
 // This exact acyclic grammar has no other predecessors and its sources
 // are constants. Closed is not general proof of semantic constancy.
+#[derive(Clone, Copy)]
 pub struct Settled(Id);
 pub struct Closed<'a> {
     owner: &'a mut Program,
     rate: Settled,
-    folded: bool,
 }
 impl Closed<'_> {
     pub fn second_line(&mut self) -> IrResult<SecondLine> {
@@ -315,7 +321,7 @@ impl Closed<'_> {
         let line = out.int_add(self.rate.0, 1i32, "second_line")?;
         assert_eq!(
             out.insert_block().instruction_count()?,
-            n + usize::from(!self.folded)
+            n + usize::from(self.rate.0 != owner.seen.first)
         );
         Ok(SecondLine(line))
     }
@@ -339,6 +345,8 @@ impl Closed<'_> {
         let sum = out.int_add(subtotal, second, "sum")?;
         out.typed_store(sum, owner.slot)?;
         let result = out.typed_load(owner.slot, "invoice")?.erase_nominal();
-        b.ret(result)
+        b.ret(result)?;
+        owner.open_return = None;
+        Ok(())
     }
 }
