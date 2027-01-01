@@ -20,6 +20,13 @@ def run():
         ("hover", "let sum = b.int_add", "sum"),
         ("hover", "let phi = body", "phi"),
     ], methods)
+    editor.inspect("registers", [
+        ("hover", "let low = b.trunc", "low"),
+        ("hover", "let (sum, flag) = add", "sum"),
+        ("hover", "let (word, zero) = match", "word"),
+        ("hover", "let (word, zero) = match", "zero"),
+        ("hover", "let chosen = b.select", "chosen"),
+    ])
     editor.inspect("frontend", [
         ("hover", "let factors = b.retain_pair", "factors"),
         ("hover", "let old = b.admit", "old"),

@@ -1,0 +1,6 @@
+[
+  ["flag as a full register","self.write(dst, word);","self.write(dst, zero);","E0308","IntValueId"],
+  ["32-bit sum directly into a full register","(b.zext(sum, m.i64_type(), \"word\")?, flag)","{ self.write(dst, sum); (b.zext(sum, m.i64_type(), \"word\")?, flag) }","E0308","IntValueId"],
+  ["mixed widths passed to one helper","add(b, low, rhs, 0_i32)?","add(b, low, y, 0_i32)?","E0308","IntValueId"],
+  ["broad integer cache key as a register","cpu.write(Reg::Rax, chosen);","cpu.write(Reg::Rax, chosen.as_dyn());","E0308","IntDyn"]
+]
