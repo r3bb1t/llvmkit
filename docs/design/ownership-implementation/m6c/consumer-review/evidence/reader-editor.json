@@ -1,0 +1,45 @@
+{
+  "src/main.rs": {
+    "hover observed = m.resolve": "```rust\nlet observed: AddInst<'_, i32, DynBrand, ReadOnly>\n```\n\n---\n\nno Drop",
+    "hover pair = b.resolve": "```rust\nlet pair: SameOperands<IntValue<'_, i32, DynBrand>>\n```\n\n---\n\nno Drop",
+    "hover admitted = checked": "```rust\nlet admitted: Sum<'_>\n```\n\n---\n\nno Drop",
+    "hover op = inst.classify": "```rust\nlet op: Classified<'_, DynBrand>\n```\n\n---\n\nno Drop",
+    "references fn roles<": [
+      "src/main.rs:79"
+    ],
+    "completion observed.as_view": [
+      "as_view",
+      "clone",
+      "clone_from",
+      "clone_into",
+      "flags",
+      "has_no_signed_wrap",
+      "has_no_unsigned_wrap",
+      "id",
+      "into",
+      "lhs",
+      "operands",
+      "operands_target",
+      "result",
+      "rhs",
+      "to_owned",
+      "try_into",
+      "try_shape"
+    ],
+    "completion count(x: &impl Occurrences) -> usize {\n        x.operands": [
+      "clone",
+      "clone_from",
+      "clone_into",
+      "into",
+      "operands",
+      "to_owned",
+      "try_into"
+    ],
+    "definition = m.resolve(rebuilt)": [
+      "crates/llvmkit-ir/src/module.rs:6807"
+    ],
+    "implementation pub trait Occurrences": [
+      "src/main.rs:37"
+    ]
+  }
+}

@@ -13,7 +13,9 @@ pub use numbers::*;
 pub use vectors::*;
 mod memory;
 pub use memory::*;
+mod session;
 mod symbols;
+pub use session::*;
 pub use symbols::*;
 
 type Inv<T> = PhantomData<fn(T) -> T>;
@@ -49,6 +51,7 @@ enum Atom {
     Constant(u128),
     Global(usize),
     Null,
+    Poison,
 }
 impl std::fmt::Display for Atom {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -56,6 +59,7 @@ impl std::fmt::Display for Atom {
             Self::Param(i) => write!(f, "%p{i}"),
             Self::Temp(i) => write!(f, "%t{i}"),
             Self::Constant(n) => write!(f, "{n}"),
+            Self::Poison => write!(f, "poison"),
             Self::Null => write!(f, "null"),
             Self::Global(n) => write!(f, "@{n}"),
         }
@@ -108,6 +112,7 @@ struct Body {
     body: usize,
     label: std::sync::Arc<str>,
     global: bool,
+    joined: bool,
     header: String,
     signature: std::any::TypeId,
     defined: bool,

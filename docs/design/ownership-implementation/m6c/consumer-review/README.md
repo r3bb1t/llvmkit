@@ -90,3 +90,46 @@ were verified only. Go-to-definition on OFFSET navigated to the derive
 and its invocation. Associated completion included HEADER and COUNT.
 The hint for a record pointer includes Struct and Point. The derive does
 not provide perfect source-field navigation.
+
+## Real readers, step and recovery
+
+```sh
+python3 real.py
+python3 editor.py --real
+cargo test --locked --release --manifest-path ../../../../../Cargo.toml -p llvmkit-ir --test function_declaration_authority
+cargo run --locked --release --manifest-path ../../../../../Cargo.toml -p lifter_session
+```
+
+[External reader](current.rs) compiles against the actual locked release
+libraries. It consumes an AddInst, counts roles from Classified, swaps the
+admitted pair and reconstructs the add. The result is 42 under both LLVM
+runs. Its private verified-sum adapter shows direct iteration over a fixed
+pair. Passing imported unverified IR to that adapter or a value to the add
+reader was rejected. The unverified path parses the actual record output,
+walks two address roles of increment and verifies independently. This
+distinction is required even if both observations look read-only.
+
+[Recovery log](evidence/recovery.txt) · [step source](../../../../../crates/llvmkit-ir/examples/lifter_session/src/main.rs)
+· [probe](resumption.rs) · [actual result](evidence/lifted.ll) ·
+[proposed external caller](examples/session.rs).
+
+Run the original program first. In a separate temporary copy, the driver
+adds an application-owned pending assignment and a real refused instruction
+after the first add. The original increments pc **before** the operation.
+After failure pc was 4 and the instruction count rose from 4 to 6. A
+prediction of one new instruction failed. The prefix shows both loop PHIs
+and exactly one sum. A register read had introduced the other PHI. The
+worker restored the cursor and completed the pending variable assignment,
+then ran the unchanged remainder. Both versions ended with nine
+instructions, byte-identical verified IR and result 15 raw and optimized.
+This is a fault-injected example. No change was made to the original source.
+
+The session prototype separately tests a movable owner, typed .id(),
+one readmission, a failing downstream notification and no duplicate add.
+The local variable probe is limited to one straight line. Empty cannot be
+read. Explicit poison and initialization produce a readable local.
+It is a surface experiment, **not** a new SSA implementation. The edge
+grammar has one guaranteed predecessor and one declared parameter. Its
+join has no second incoming route. It rejects reopening as a plain entry
+after an abandoned join. General resumption needs existing graph-owned
+point and seal evidence.

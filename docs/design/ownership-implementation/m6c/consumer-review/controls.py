@@ -22,6 +22,11 @@ records="""#[derive(IrStruct)] struct A{a:i32,b:i64}
 #[derive(IrStruct)] struct B{a:i32,b:i64}
 let p=e.alloca::<A>();"""
 tests={
+"uninit":("let v=e.var::<i64>();v.read();","E0599"),
+"assign":("let mut v=e.var::<i32>().poison();v.assign(a);","E0308"),
+"edge":("let d=e.destination::<i32>();e.br(d.with_args(a));","E0308"),
+"branch_after":("let d=e.destination::<i64>();e.br(d.with_args(a));e.ret(a);","E0382"),
+
 "opaque":("let p=e.alloca::<i64>().opaque(); e.load(p);","E0277"),
 "bad_space":("let p=e.alloca::<Ptr<i32,16777216>>();","E0080"),
 "bad_ref":("let p=e.alloca::<Ptr<I<0>>>();","LLVM integer width out of range"),

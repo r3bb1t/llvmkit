@@ -129,6 +129,28 @@ impl<R> Bound<'_, R> {
             stamp: PhantomData,
         })
     }
+    pub fn resume<S: Signature>(
+        &mut self,
+        d: &Declaration<S>,
+    ) -> Result<Block<'_, S, Point<'_, R>>, Error> {
+        if self.module.owner != d.owner {
+            return Err(Error::Foreign);
+        }
+        let body = self.module.bodies.get_mut(d.body).ok_or(Error::Absent)?;
+        if body.joined {
+            return Err(Error::Unsupported);
+        }
+        if !body.defined || body.done {
+            return Err(Error::Closed);
+        }
+        Ok(Block {
+            emit: Emitter {
+                body,
+                stamp: PhantomData,
+            },
+            stamp: PhantomData,
+        })
+    }
     pub fn define<S: Signature>(
         &mut self,
         d: &Declaration<S>,
@@ -165,6 +187,7 @@ fn insert<S: Signature>(m: &mut Module, label: String, defined: bool) -> &mut Bo
         body: m.bodies.len(),
         label: label.into(),
         global: false,
+        joined: false,
         header,
         signature: TypeId::of::<S::Canonical>(),
         defined,
@@ -189,6 +212,7 @@ impl<R> Bound<'_, R> {
             owner: self.module.owner,
             body: self.module.bodies.len(),
             global: true,
+            joined: false,
             header: format!("@{number} = internal global i32 {init}\n"),
             label: label.into(),
             signature: TypeId::of::<Global>(),

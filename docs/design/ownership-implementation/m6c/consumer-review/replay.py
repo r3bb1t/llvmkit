@@ -4,6 +4,15 @@ import subprocess as sp
 from pathlib import Path
 import sys
 cases={
+"session": ("""define i32 @main() {
+    %p = alloca i64
+    %q = call ptr @edge(ptr %p)
+    %r = call i64 @step(i64 15, i64 6)
+    store i64 %r, ptr %q
+    %y = load i64, ptr %p
+    %z = trunc i64 %y to i32
+    ret i32 %z
+}""",42),
 "records": ("""define i32 @main() {
     %a = call i64 @records(i64 255,i64 10)
     %r = trunc i64 %a to i32

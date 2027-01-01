@@ -6,6 +6,10 @@ spec=importlib.util.spec_from_file_location('wire',here.parent/'emission/editor.
 wire=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wire)
 probes={
+"examples/session.rs":[("hover","reg = out.var","reg"),("hover","head = b.destination","head"),
+("hover","join = b.br","join"),("hover","previous = entry.admit","previous"),
+("definition","join = b.br","br"),("definition","saved.assign","assign"),("completion","head.with_args","head."),("completion","join.param","join.")],
+
 "examples/records.rs":[
 ("expand","derive(IrStruct)]\npub struct Header","IrStruct"),
 ("hover","records = entry","records"),
@@ -75,4 +79,31 @@ def run():
             result[kind+" "+anchor]=val
         report[file]=result
     print(json.dumps(report,indent=2,ensure_ascii=False))
-if __name__=="__main__": wire.run(here,run)
+if __name__=="__main__" and "--real" in sys.argv:
+    import subprocess as sp,tempfile
+    with tempfile.TemporaryDirectory() as d:
+        path=Path(d)
+        (path/"src").mkdir()
+        (path/"src/main.rs").write_text((here/"current.rs").read_text())
+        crates=here.parents[4]/"crates"
+        (path/"Cargo.toml").write_text(f"""[package]
+name="real-observer"
+version="0.0.0"
+edition="2024"
+[dependencies]
+llvmkit-ir={{path="{crates}/llvmkit-ir"}}
+llvmkit-asmparser={{path="{crates}/llvmkit-asmparser"}}
+[profile.dev]
+debug=0
+""")
+        (path/"Cargo.lock").write_text((here.parents[4]/"Cargo.lock").read_text())
+        sp.run(["cargo","metadata","--format-version=1"],cwd=path,check=True,stdout=sp.DEVNULL)
+        here=path
+        probes={"src/main.rs":[("hover","observed = m.resolve","observed"),
+                ("hover","pair = b.resolve","pair"),("hover","admitted = checked","admitted"),
+                ("hover","op = inst.classify","op"),("references","fn roles<","roles"),
+                ("completion","observed.as_view","observed."),("completion","count(x: &impl Occurrences) -> usize {\\n        x.operands".replace("\\n","\n"),"x."),
+                ("definition","= m.resolve(rebuilt)","resolve"),
+                ("implementation","pub trait Occurrences","Occurrences")]}
+        wire.run(path,run)
+elif __name__=="__main__":wire.run(here,run)

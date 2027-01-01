@@ -49,3 +49,13 @@ owner, normalized scalar, point and ordinal controls are Rust-only.
 replay.py independently checks 3×(10+4)+1+6+6 = 55 using a self-linked
 node, 41+42+42 = 125 with the global, and lane two 7+11 = 18. The invalid
 ordinal mutation tests the field mapping using the LLVM assembler.
+
+current.rs reuses the established control in
+crates/llvmkit-ir/tests/semantic_integer_instructions.rs
+arithmetic_outcomes_preserve_shape_and_admit_identity. The extra commutation
+probe computes (17+4)+(4+17). Use::role and ownership are LLVMKit-specific.
+The recovery variant of examples/lifter_session is temporary. Its reference
+answer is the unmodified PROGRAM sum 5+4+3+2+1. The transactional notification,
+resume and compile-fail checks are original Rust controls. The session
+example returns (15+6)×2 through a single predecessor PHI. Use the LangRef
+for br, phi and poison, and the earlier mixed study for multiple edges.
