@@ -1,0 +1,45 @@
+"""Compare hidden state, emitted IR and executions against separate oracles."""
+import os
+from pathlib import Path
+import subprocess as sp
+import tempfile
+from lab import build,prepare,tools,execute
+
+
+def emit(exe,case,style,*extra):
+    p=sp.run([exe,case,style,*extra],env=dict(os.environ,PAIR_CUT=""),
+             timeout=20,capture_output=True)
+    assert p.returncode==0,(case,style,p.stderr.decode()[-1700:])
+    return p.stdout,p.stderr.decode().splitlines()
+
+
+def run(tmp):
+    exe=build(tmp)
+    for case in ("equal","unequal"):
+        ir,events=emit(exe,case,"ordinary")
+        assert (ir,events)==emit(exe,case,"scoped")
+        assert events.count("project")==2 and events.count("registered")==8
+        assert ir.count(b"phi i32")== (3 if case=="equal" else 5)
+        body=ir.split(b"join:")[1]
+        rows=[l for l in body.splitlines() if b" = phi i32 " in l]
+        assert len(rows)==(3 if case=="equal" else 4)
+        for row in rows:
+            assert row.count(b"%via ]")==3 and row.count(b"%alt ]")==1,row
+        assert body.rindex(b"phi i32")<body.index(b"add i32")
+        print(case,events.count("project"),"projections",events.count("registered"),"explicit inputs",
+              [e for e in events if e.startswith("State")][-1],flush=True)
+        cases=[]
+        for n in (1,2,3,4,7,18):
+            x=n+int(case=="unequal" and n not in (1,2))
+            fee=n+(20 if n==2 else 10)
+            z=fee+(3 if n==2 else 2)
+            cases.append((n,5*x+fee+1+z))
+        execute(case,ir,cases)
+
+
+if __name__=="__main__":
+    tools()
+    with tempfile.TemporaryDirectory() as work:
+        tmp=Path(work)
+        prepare(tmp)
+        run(tmp)

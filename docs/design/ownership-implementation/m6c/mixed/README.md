@@ -42,3 +42,71 @@ Plan to combine the typed constructor with the real automatic reader,
 existing use registration and verifier in a disposable copy. Compare
 snapshots, registered occurrences, emitted IR and executable answers
 separately. [Provenance](UPSTREAM.md).
+
+## One mixed join
+
+[External client](client.rs) · [Temporary adapter](mixed.rs) · [Integration](lab.py)
+· [Differential driver](exercise.py)
+
+Run `python3 -B exercise.py` from this directory. Use the same pinned
+environment as the [previous study](../positions/README.md#reproduce-the-results).
+The copy uses production Rust at `9247ef3b`. This is a fixed two-i32
+signature. It uses actual typed block construction, SSA demand, sealing,
+replacement, the existing PHI and terminator registrars, native verification
+and printing. The temporary changes are enumerated in lab.py.
+
+```text
+entry → early or late → middle (pending M)
+                             ↓
+                  via                 alt
+             switch, 3 edges        branch
+                    ↘                ↙
+                    join(a, fee)
+                 + automatic X and Z
+```
+
+Append ordinary arithmetic, request X, append another add, then request Z.
+The automatic insertions follow the declared prefix. The call site
+supplies only its two arguments. The first call uses M in the first
+column and its own fee in the second. Build alt later. Seal join before
+the late edge into middle. After that edge, closing middle can retire M
+and X, including a rewrite of all three via occurrences in **declared**
+a. The declared PHI itself survives even when it becomes trivial.
+Rebind x and resume with the original retained reads after moving the owner.
+
+| Step | Explicit rows per column | Automatic input counts at join | Forwarding links |
+|---|---:|---|---:|
+| Declared | 0 | none | 0 |
+| Via switch | 3 | none | 0 |
+| Requests after ordinary emission | 3 | 0, 0 | 0 |
+| Alt branch | 4 | 0, 0 | 0 |
+| Join closed | 4 | 4, 4 | 0 |
+| Middle closed with equal inputs | 4 | 4 | 2 |
+| Middle closed with unequal inputs | 4 | 4, 4 | 0 |
+
+An independent diagnostic scan checks typed label resolution, column
+identities in order, recorded sources, pending and live private roles,
+input multiplicity, identical repeated rows and reverse multiplicity.
+Check the hidden snapshots around inspection. These include the SSA
+record, block seals, declared counts, selected clocks, instruction and
+block use lists and IR. The snapshot is diagnostic and intentionally
+allocates. Only construction owns mutation.
+
+The switch and branch together project the destination twice and
+register eight public inputs. Counts are adapter events, excluding
+automatic completion and other checks. Each style produces identical
+IR within each case. With n = argc, the selected x is n except on the
+unequal late route through via where it is n + 1. Fee is n + 10 on via
+or n + 20 on alt. Cost is fee + 2 or fee + 3 respectively. The expected
+answer is 5x + fee + cost + 1. For argc 1, 2, 3, 4, 7, 18 the equal
+case returned 30, 58, 44, 51, 72, 149. Unequal returned 30, 58, 49,
+56, 77, 154. LLVM 22.1.4 assembly, use-list checks, verification,
+raw and O2 execution passed.
+
+**Borrowing control.** The first attempt to return an SSA writer
+borrowing a stack-local layout token failed with E0515. FunctionBuilder
+owns that short loan and the ordinary block borrows it. The scoped
+entry point calls the same private constructor. A lexical macro hides
+the experimental origin guard in ordinary calls. No publisher parameter
+or new signature is required at arithmetic or branch sites. This is a
+loan experiment, not approval of a per-block macro.

@@ -13,3 +13,16 @@ and the [prior prefix test](../positions/prefix.rs).
   source. [AmbiguousPhi.ll](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/test/Verifier/AmbiguousPhi.ll)
   supplies the wrong-input control. LLVM has no public block argument
   signature separate from its PHIs.
+
+* [lab.py](lab.py) uses the [graph closure study](../growth/lineage/gate.py),
+  [prior fault hooks](../functions/combined_check.py) and [placement
+  probe](../growth/lineage/paths/availability.rs). It specializes automatic
+  head placement, the removal boundary and termination in a temporary
+  checkout only. [mixed.rs](mixed.rs) attaches to ssa_builder.rs.
+* [client.rs](client.rs) and [exercise.py](exercise.py) extend the
+  [previous join](../positions/client.rs) with a real typed declaration
+  and a repeated switch. Compare the production SSA switch occurrence
+  tests in [ssa_builder.rs](../../../../../crates/llvmkit-ir/src/ssa_builder.rs)
+  and LLVM's [SSAUpdater.cpp](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.4/llvm/lib/Transforms/Utils/SSAUpdater.cpp).
+  The source arithmetic supplies independent expected answers. No LLVM
+  fixture covers typed Rust declaration survival under private simplification.
