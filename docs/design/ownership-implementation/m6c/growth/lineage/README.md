@@ -278,3 +278,70 @@ These controls run in `python3 cases.py` from the revision adding
   completed, but the join still prevents completion. The test deliberately
   sends no failed graph to LLVM. An error here does not imply rollback
   or a promise that this particular graph can be repaired.
+
+## Where the seal must live
+
+[Three edge attempts](examples/authority.rs) · [A function without any
+edges](examples/binding.rs) · [Disposable source experiment](gate.py)
+
+```text
+entry ── argc = 1 ──▶ join reads price → returns 42
+  │                     ▲
+  └─ otherwise ─▶ other ┘   proposed edge AFTER join was closed
+                  price 43
+```
+
+The actual SSA simplifier has already replaced the join's only input
+by 42. A new edge here must be refused **before** it becomes visible.
+Merely comparing predecessor lists misses the problem. Right before the
+attempt, the list still matches.
+
+Run `python3 gate.py` from the revision adding that script. It removes
+the seal set from the temporary copy of `SsaState`. A single publication
+cell on each graph block records closure. Entry is closed on creation.
+Explicit closure is published before completing pending inputs, so an
+ordinary refusal keeps incoming edges closed. The selected SSA target,
+ordinary plain branch and later switch case paths consult this bit.
+The experiment deliberately leaves raw state cloning available to test
+what the guard alone can achieve.
+
+| Route to the closed join | Original, argc 1 and 2 | Graph guard and explicit caller alternative |
+|---|---|---|
+| SSA writer with pre-seal snapshot | 42, 42 | 42, 43 |
+| New ordinary writer using just block IDs | 42, 42 | 42, 43 |
+| Case added to an already published switch | 42, 42 | 42, 43 |
+
+The guarded calls actually return `SsaBranchToSealedBlock` and leave
+the immediately preceding IR text intact. For the first two, the caller
+then returns 43 from other. For switch, its existing default explicitly
+returns 43. No implicit repair or fallback is part of the guard.
+Both columns pass raw module verification and execute as shown before
+and after O2. Plain edges carry no implicit variable assignment. The
+value 43 is the example application's requirement. As in the original
+[state fork](../README.md#a-stale-state-can-still-publish-an-edge), raw
+verification does not imply successful SSA completion.
+
+**The seal alone is insufficient.** In `binding`, clone a variable map
+after setting x to 42. Update x to 43 without changing any printed IR.
+In separate runs resume either copy at the same entry and return its x.
+Each chosen writer can finish successfully. The answers are 42 and 43.
+This happens even with graph-local closure. A restore operation might
+intentionally request the earlier binding, but it cannot count as
+resuming the latest one. A CFG revision by itself cannot distinguish
+them. The restricted graph facade prevents restoring writable copies.
+The job may still request an earlier operand *explicitly*.
+
+The experiment is a witness for particular paths. Production needs a
+shared edge admission rule covering every permitted entrance, including
+typed edges, batches and late additions. A seal bit on only some paths
+cannot establish that invariant. The disposable build leaves the other
+low-level paths outside the test and cannot safely serve as a patch.
+
+**Composition control.** The same temporary build includes the direct
+SSA resolution probe. Compared with the checked-in wrapper, emitted
+IR was byte-identical for the late nested loop, both cascades and both
+receipts. The refusal still prevented publication of a completed result.
+The one-variable receipt gave 86 and 87 or 86 and 89 as before in both
+execution modes. The protected caller combines the non-cloneable owner,
+graph-local closure and explicit forwarding. The raw controls intentionally
+bypass the first of these to show why the others alone cannot suffice.

@@ -8,13 +8,18 @@ from cases import HERE, run, execute
 ROOT = HERE.parents[5]
 
 
-def copy_and_probe(tmp):
+def copy_workspace(tmp):
     for name in ("Cargo.toml", "Cargo.lock"):
         shutil.copy(ROOT / name, tmp / name)
     lab = tmp / HERE.relative_to(ROOT)
     for project in (ROOT / "crates", ROOT / "llvmkit", HERE):
         shutil.copytree(project, tmp / project.relative_to(ROOT),
                         ignore=shutil.ignore_patterns("target", "__pycache__", ".git"))
+    return lab
+
+
+def copy_and_probe(tmp):
+    lab = copy_workspace(tmp)
     source = tmp / "crates/llvmkit-ir/src/ssa_builder.rs"
     original = source.read_text()
     scan = "if !crate::cfg::predecessors_match(block.to_erased(), recorded) {"

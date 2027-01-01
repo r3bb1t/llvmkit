@@ -65,3 +65,16 @@ read tests in crates/llvmkit-ir/tests/ssa_builder.rs and complete_block
 in its corresponding source. State at retry and stable identity are
 Rust-specific. `nested same` and cases.py specialize the swap experiment
 above to equal seeds without asserting an LLVM optimization policy.
+
+### Graph-owned closure
+
+`examples/authority.rs`, `examples/binding.rs` and `gate.py` extend the
+Rust-only state fork in ../../erasure/examples/seal_scope.rs. Compare
+crates/llvmkit-ir/tests/ssa_publication.rs, block_args_terminators.rs,
+and llvmorg-22.1.4 lib/IR/Instructions.cpp SwitchInst::addCase,
+lib/IR/Verifier.cpp visitPHINode and include/llvm/IR/IRBuilder.h
+CreateBr and CreateSwitch. The execution oracle is the caller's price.
+LLVM has no equivalent SSA session restore contract. The graph-local
+cell, comparison of raw versus restricted writers and joint run with
+the forwarding probe are Rust research only. All source instrumentation
+is inside a disposable copy made by forward.py.
