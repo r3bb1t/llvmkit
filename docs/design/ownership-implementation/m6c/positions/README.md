@@ -355,3 +355,30 @@ succeed with identical event counts and final bytes compared with the
 original client. This checks the selected legal continuation, with the
 original client's execution oracle. It does not enumerate every possible
 continuation or detect every private cache change.
+
+## An open end and a declared parameter schema can diverge
+
+Run [python3 prefix.py](prefix.py). [The external consumer](prefix.rs)
+uses the current low-level manual PHI path in the disposable workspace.
+It declares one i32 parameter, passes argc on an edge, emits an add and
+successfully resolves the typed block ID. It creates a separate head
+PHI. The same typed block lookup now returns RetiredBlockParameters.
+The body can still emit another add with both the original parameter
+and earlier instruction, and return normally. Both head PHIs precede
+both adds. LLVMKit and LLVM 22.1.4 accept the result and argc 1, 2, 7
+produce 3, 5, 15 before and after O2.
+
+This is a deliberate current retirement rule, not an additional production
+defect. The manual path uses an existing hidden incoming helper. This
+is a characterization of the representation. It does not expose a
+private SSA PHI, or prove that today's two frontends can attach to the
+same block.
+
+Source inspection explains the constraint. In
+[basic_block.rs](../../../../../crates/llvmkit-ir/src/basic_block.rs),
+block_parameter_phis enumerates leading PHIs. insert_instruction_at_phi_head
+retires the declared schema. In
+[ir_builder.rs](../../../../../crates/llvmkit-ir/src/ir_builder.rs),
+admit_edge reads that prefix. The SsaCursor path through make_phi and
+make_phi_in_block also inserts at the head. Treat the declared argument
+list as a separate relationship when designing mixed construction.

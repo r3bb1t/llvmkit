@@ -63,3 +63,12 @@ Use the sources at f7ede016 and llvmorg-22.1.4.
   hook with a nonempty forwarding map. The repeated observation control
   in mutants.py varies only the number of lookups before the same next
   transition. Both are Rust-specific interruption and purity tests.
+
+* [prefix.rs](prefix.rs) and [prefix.py](prefix.py) adapt
+  [block_call_typed.rs](../../../../../crates/llvmkit-ir/tests/block_call_typed.rs),
+  specifically typed_empty_parameters_retire_without_adding_automatic_incomings
+  and build_br_call_seeds_typed_head_phi_and_verifies. Use a one-element
+  schema and consume the original result both before and after a manual
+  head insertion. No pass or erasure is required. The LLVM LangRef PHI
+  prefix and add semantics above give 2 × argc + 1. Schema retirement
+  is a Rust-specific expectation.
