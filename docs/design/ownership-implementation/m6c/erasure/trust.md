@@ -19,15 +19,16 @@ requirements. The latter is necessary for new downstream rules.
 | LLVMKit semantics | Correct public mapping, entry-specific dispatch, built-in recognizers, constant evaluation, side conditions and target-sensitive rules. |
 | Custom rule author | Valid LLVM refinement for every answer selected independently, including constants, indirect definitions and the assumptions used to justify it. |
 
-**Suggested D13 clarification for review.** Require the same structural
+**D13 clarification approved for the draft.** Require the same structural
 evidence for every replacement. Attach semantic responsibility to the
 code that chooses it. A recognized rewrite derives its answer from
 authoritative operands and checked premises. A custom substitution
 explicitly assumes the remaining obligation to preserve LLVM semantics.
 Test the requested route and the resulting computation independently.
 
-This wording and the private forwarding check are proposals. The hybrid
-architecture itself is already in the draft. The production implementation,
+The semantic distinction and selective private forwarding check were approved
+after 358ef656. See the [updated D13 draft](../doctrine-drafts.md#d13-enforce-invariants-inside-the-implementation).
+Exact API spellings are open. The production implementation,
 publication of doctrines and M7 remain paused. The [foreign DemandedBits
 query and same-space addrspacecast](issuer.md#two-open-production-defects)
 remain open.

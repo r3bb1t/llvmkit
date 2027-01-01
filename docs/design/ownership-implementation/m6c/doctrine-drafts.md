@@ -8,7 +8,7 @@ candidates for review and do not assign public API names.
 | Draft | Discussion status | What a reviewer should ask |
 | --- | --- | --- |
 | [D12](#d12-preserve-established-facts) | Working direction | Which premise actually expired? |
-| [D13](#d13-enforce-invariants-inside-the-implementation) | Hybrid architecture approved for the draft | Can an internal caller express the forbidden combination? |
+| [D13](#d13-enforce-invariants-inside-the-implementation) | Hybrid architecture, folding responsibility and selective private forwarding checks approved for the draft | Can an internal caller express the forbidden combination? |
 | [D14](#d14-keep-constraints-local) | Proposed | Which operation needs this bound? |
 | [D15](#d15-self-describing-apis) | Accepted as a separate doctrine for review | Can a caller discover the next legal step? |
 | [D16](#d16-identity-ownership-and-authority-are-independent) | Accepted for the working draft | What identifies the object, who owns it and what permits this operation? |
@@ -76,9 +76,18 @@ both construction and checking. Keep D5's single structural registrar.
 Exercise the requested computation independently too. Correctly typed,
 well-formed IR can still implement the wrong operation. See the approved
 [hybrid direction](erasure/operation-authority.md) and the
-[folding and dispatch investigation](erasure/trust.md). Its
-[additional wording on semantic responsibility](erasure/trust.md#recommendation-for-discussion)
-remains a proposal for review.
+[folding and dispatch investigation](erasure/trust.md). Use a private
+method-to-operation check where regular handwritten forwarders admit one.
+Keep independent route and computation tests even there.
+
+Require the same structural evidence for every replacement. Attach
+semantic responsibility to the code that chooses it. Make the distinction
+visible in the API. A **recognized rewrite** derives its answer from
+authoritative operands and premises checked by LLVMKit. A **custom
+substitution** explicitly places the remaining obligation to preserve
+LLVM semantics on its author. Support eligible earlier definitions beyond
+the direct operands. Keep rejected proposals distinct from explicit decline.
+Neither path grants authority to publish an instruction.
 
 Restrict the path from identity to local storage and the inverse path.
 Access local slots only in their admitted domain. Bind local indices to

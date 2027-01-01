@@ -7,7 +7,7 @@ and [experiments and open defects](erasure/issuer.md) continue that work.
 See the [D13 operation authority recommendation](erasure/operation-authority.md)
 and [runtime, folding and operation catalog experiments](erasure/rules.md).
 The [folding trust boundary and handwritten dispatch](erasure/trust.md)
-record the latest D13 evidence and follow-up proposal.
+record the evidence for the approved [D13 additions](doctrine-drafts.md#d13-enforce-invariants-inside-the-implementation).
 The API migration and production work remain pending.
 
 Continue at [independent root identity](emission/refine/roots/recommendation.md)
