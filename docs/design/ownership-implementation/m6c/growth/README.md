@@ -229,3 +229,23 @@ The distinction is practical. Keep cheap structural and algebraic rules
 available throughout construction. Deny an inference only when **its**
 premise remains open. On the late path, price plus zero still equals
 price. Price itself need not equal 42.
+
+### Interruption inside publication
+
+On top of `daad8f39`, run `python3 faults.py` from here with the same
+tools and a writable executable temporary directory. The [driver](faults.py)
+copies the relevant source, uses a disposable Cargo target and injects
+one-shot unwinds. The original source and its build artifacts stay
+separate. This is a fault-injected build under panic=unwind.
+
+| Injection in the actual sealing path | Behaviour after catching the unwind | Independent peer, raw and O2 |
+|---|---|---|
+| After appending the first incoming, before completing the PHI | Verification, function resolution and another visit returned MutationInterrupted. | 89 and 94 |
+| After replacing and unlinking the trivial PHI, before updating SSA state | Same refusals. | 89 and 92 |
+
+The driver compares each healthy peer's IR with the corresponding
+uninterrupted run, then executes it. Never try to print or run the
+interrupted graph. The injected flag belongs solely to the test harness.
+Keep the existing barrier until the implementation can demonstrate a
+total commit or recovery for each such path. The earlier callback tests
+exercise an entirely different situation, between accepted changes.
