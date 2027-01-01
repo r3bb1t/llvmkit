@@ -105,3 +105,37 @@ well. In each visit the lab separately checks the original LLVM ID for
 the expected live object or `ErasedValueId`. The retained addition stays
 the exact same object even as its operand changes. An immutable result
 identity guarantees neither an immutable operand list nor constant bits.
+
+## Reusing the existing forwarding map
+
+Run `python3 forward.py` from here using the same tools. The experiment
+compares the unchanged receipt at `9b1326e6` with a disposable copy.
+[The script](forward.py) adds a [query and diagnostic counter](probe.rs)
+to the temporary SSA module and selects [an alternate adapter](direct.rs).
+It keeps the actual production simplifier, graph and use registration.
+Only explicit SSA resolution follows a link. The probe checks the session
+and the actual endpoint. The adapter additionally restricts reentry to
+the original point. The wide internal observation in the diagnostic
+checks the current concrete i32 type. It is not a proposed public escape.
+
+| `forward.py` on the receipt from 9b1326e6 | Initial | Bill sealed | Prices sealed | Repeat lookup |
+|---|---:|---:|---:|---:|
+| Original Q, late 42 | 0 | 1 | 2 | 1 |
+| Original Q, late 43 | 0 | 1 | 1 | 1 |
+| Registered addition, either case | 0 | 0 | 0 | 0 |
+
+Counts are forwarding links before the actual lookup. The diagnostic
+walk and its bound serve measurement only. Q initially denotes itself.
+It then forwards to P. P forwards to 42 only in the equal case. Looking
+up Q compresses the chain, so the next lookup traverses one link.
+`SsaState::variable_count` fell from 3 to 1 because both private saved
+bindings disappeared. IR was byte-identical in each pair and execution
+matched before and after O2.
+
+**Prefer the direct solution for optional retention.** Store an immutable
+source key in the SSA handle. Never hash the changing winner. Reuse the
+owner's simplification map. The experiment still carries an extra exact
+ID for its assertion. That assertion and the write-once fallback are
+experiment machinery. The existing map is also used by ordinary variable
+lookup, so an absence of public retention would not on its own remove
+the map. No claim about total allocations or lookup latency follows.

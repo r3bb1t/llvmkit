@@ -13,3 +13,12 @@ registry](../../../../../../UPSTREAM.md) and [preceding cases](../../erasure/UPS
 | Evidence | Provenance and boundary |
 |---|---|
 | src/lib.rs, src/history.rs, examples/receipt.rs, cases.py | Rust-only consumer and checked ownership experiment. Extend the previous billing example and `crates/llvmkit-ir/tests/ssa_publication.rs` retired-PHI and changed-predecessor controls. The capture, reassignment, move, visit lifetimes and private alias have no LLVM Rust counterpart. Compare llvmorg-22.1.4 lib/Transforms/Utils/SSAUpdater.cpp, lib/IR/Instructions.cpp PHINode::hasConstantValue, lib/IR/Value.cpp Value::doRAUW, lib/IR/Verifier.cpp visitPHINode, and docs/LangRef.rst for integer addition, conditional branches and PHIs. Reuse ../replay.py tool controls. Hand-evaluated example inputs below are consumer semantics, not upstream goldens. |
+
+### Forward map comparison
+
+[forward.py](forward.py), [probe.rs](probe.rs) and [direct.rs](direct.rs)
+reuse the receipt inputs and execution checks above. LLVMKit-specific
+accessor and path length measurements on a disposable copy of
+`ssa_builder.rs`. Compare its `resolved` map and `resolve` with
+llvmorg-22.1.4 include/llvm/IR/ValueHandle.h WeakTrackingVH. LLVM does
+not supply this typed Rust identity or SSA session protocol.
