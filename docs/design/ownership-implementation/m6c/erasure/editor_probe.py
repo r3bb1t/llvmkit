@@ -32,6 +32,18 @@ def run():
         ("hover", "let byte = if", "byte"),
         ("hover", "let byte = cell.read", "byte"),
     ])
+    editor.inspect("shapes", [
+        ("hover", "let four = fixed_n", "four"),
+        ("hover", "let addresses = scalable", "addresses"),
+        ("hover", "let fixed_input = fixed", "fixed_input"),
+        ("hover", "let scalable_input = scalable", "scalable_input"),
+        ("hover", "let sum = operands.add", "sum"),
+        ("hover", "let first = sum.first", "first"),
+    ])
+    editor.inspect("roles", [
+        ("hover", "let arg = parameter", "arg"),
+        ("hover", "let ret = returns", "ret"),
+    ])
     editor.inspect("frontend", [
         ("hover", "let factors = b.retain_pair", "factors"),
         ("hover", "let old = b.admit", "old"),

@@ -16,8 +16,9 @@ rules with consumers.
    answers in production. Verified clone, erasure, reissue, generation
    stress, admitted rows and six compiler controls. Run
    `python3 precision_lsp.py` for production symbol queries.
-3. Pending. Exercise independent shape dimensions, conversion rejection
-   and operation-specific Type eligibility.
+3. [Shape dimensions and role eligibility](shapes.md). Two callers, ten
+   compiler rejections and a pinned LLVM fixture replay. Run
+   `python3 upstream_checks.py /path/to/llvm-project/llvm`.
 4. Pending. Audit result precision across instruction families and record
    the remaining evidence needed before implementation.
 

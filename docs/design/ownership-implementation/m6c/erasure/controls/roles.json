@@ -1,0 +1,5 @@
+[
+  ["use descriptor as parameter","let sig = signature(&m, &ret, &arg)?;","let sig = signature(&m, &ret, &token)?;","E0308","Parameter"],
+  ["swap signature roles","let sig = signature(&m, &ret, &arg)?;","let sig = signature(&m, &arg, &ret)?;","E0308","signature"],
+  ["construct unchecked parameter","let sig = signature(&m, &ret, &arg)?;","let _ = scalar_abi::Parameter(token); let sig = signature(&m, &ret, &arg)?;","E0603","private"]
+]

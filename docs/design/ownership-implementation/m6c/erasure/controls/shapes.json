@@ -1,0 +1,9 @@
+[
+  ["wrong known element","let fixed_input = fixed(m.i32_type(), count);","let fixed_input = fixed(m.i64_type(), count);","E0308","i64"],
+  ["runtime count cannot claim four","require_four(&four);","require_four(&fixed(width, lanes::<4>()));","E0308","Min<4>"],
+  ["scalable cannot satisfy fixed","require_four(&four);","require_four(&scalable(width, lanes::<4>()));","E0308","Scalable"],
+  ["wrong pointer address space","m.ptr_type_in::<3>()","m.ptr_type_in::<2>()","E0308","Space<3>"],
+  ["substitute shape descriptor","require_four(&four);","let _ = four.ty;","E0616","private"],
+  ["lane cannot become i64","let first = sum.first(&b)?;","let first: IntValueId<i64, DynBrand> = sum.first(&b)?;","E0308","i32"],
+  ["static void vector element","let fixed_input = fixed(m.i32_type(), count);","let fixed_input = fixed(m.void_type(), count);","E0277","VectorElement"]
+]
