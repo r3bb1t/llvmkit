@@ -1,0 +1,6 @@
+[
+  ["i64 cannot replace retained i8","step: Exact::known(step.id()),","step: Exact::known(x.id()),","E0308","i64"],
+  ["broad integer cannot enter exact loop","let next = repeat(&b, state.low, state.step, 2)?;","let next = repeat(&b, dynamic, state.step, 2)?;","E0308","Exact"],
+  ["cannot retag retained integer","let next = repeat(&b, state.low, state.step, 2)?;","let next: Exact<i64> = repeat(&b, state.low, state.step, 2)?;","E0308","i8"],
+  ["cannot substitute underlying ID in consumer","let same = next.equal(&b, folded)?;","let _ = next.object; let same = next.equal(&b, folded)?;","E0616","private"]
+]

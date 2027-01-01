@@ -130,3 +130,11 @@ and 3 for VecLen. These are LSP locations, including macro sites.
 The workspace reported cyclic development dependencies, so counts are
 navigation evidence only. Actual compiler checks and source inspection
 establish the contracts.
+
+### Brand invariance control
+
+[identity.rs](examples/identity.rs) includes a covariant generic brand
+with a more general function pointer and its static-only counterpart.
+The plain brand coercion compiles. The corresponding [two substitutions](controls/identity.json)
+on a typed integer ID and the lab's comparison key both fail with E0308.
+Distinct owner tags remain necessary when the Rust brand itself is the same.

@@ -45,3 +45,15 @@ fn main(){ check::<37,8>(); }
     print("LLVM rejected same-space cast", llvm.stderr[:200])
     assert llvm.returncode > 0 and "invalid cast opcode" in llvm.stderr
     assert "from 'ptr addrspace(3)' to 'ptr addrspace(3)'" in llvm.stderr
+
+    # Mutate the private issuer, keeping the frontend and graph untouched.
+    # Pair a false Exact<i8> claim with its original i64 source.
+    retained = Path("examples/retain.rs").read_text()
+    old = 'let object = b.trunc_dyn(x, to.as_dyn(), "low")?;'
+    assert retained.count(old) == 1
+    mutated = retained.replace(old, 'let _ = b.trunc_dyn(x, to.as_dyn(), "low")?; let object = x;')
+    path.write_text(mutated)
+    sp.run(compile_cmd, check=True)
+    mistake = sp.run([directory / "cast_trial"], text=True, capture_output=True)
+    print("private issuer accepted a splice, downstream result", mistake.stderr[:200])
+    assert mistake.returncode and "OperandTypesDiffer" in mistake.stderr, mistake.stderr

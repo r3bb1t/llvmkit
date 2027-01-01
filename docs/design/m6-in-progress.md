@@ -741,6 +741,12 @@ M6 exit gate.
 
 ## Mandatory operand classification
 
+**Subsequent D3 and D7 findings.** This section records the original
+checkpoint. [Classified access](classified-instruction-operands.md) now
+excludes universal erasure. The checks described here for demanded bits
+apply to occurrences. Two value-based queries still bypass admission in
+the [owner reproducer](ownership-implementation/m6c/erasure/identity.md).
+
 Classify an instruction with `kind`, `terminator_kind`, or `classify`
 before reading its operands. Use the concrete opcode handle for typed
 roles. Generic consumers can walk `Classified::operand_occurrences` with

@@ -7,6 +7,22 @@ use llvmkit_ir::{
 use precision::{Identity, edges, instruction_id};
 use std::collections::HashSet;
 
+// Nontrivial subtyping exists even among 'static brand types. The positive
+// control accepts the direction that the ID/key controls must reject.
+pub struct Nom<T>(std::marker::PhantomData<T>);
+impl<T: 'static> ModuleBrand for Nom<T> {}
+pub type General = Nom<fn(&u8)>;
+pub type Particular = Nom<fn(&'static u8)>;
+pub fn covariant(x: General) -> Particular {
+    x
+}
+pub fn same_key(x: Identity<General>) -> Identity<General> {
+    x
+}
+pub fn same_id(x: llvmkit_ir::IntValueId<i32, General>) -> llvmkit_ir::IntValueId<i32, General> {
+    x
+}
+
 struct Brand;
 impl ModuleBrand for Brand {}
 

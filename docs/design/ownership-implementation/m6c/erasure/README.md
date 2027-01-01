@@ -14,6 +14,8 @@ No production changes. Keep the
 
 ## Investigation log
 
+* [Approved direction and precision follow-up](precision.md) links the owner and conversion counterexamples, per-opcode results, compiler trials and implementation order.
+
 * [Mergen and typed register state](mergen.md) follows two decoded widths across two builder loans. Includes mixed-width set membership and a buffer that retains source integers for later byte extraction. Run `LLVM_LLI=lli-22 python3 register_cases.py` for all 21 interpreter calls.
 * [Production inventory and access probes](inventory.md) trace public paths and internal dependencies using symbol queries, rustdoc
   and ordinary downstream Rust. Includes hidden methods and associated types.

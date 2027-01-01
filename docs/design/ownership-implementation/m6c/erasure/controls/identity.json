@@ -1,0 +1,4 @@
+[
+  ["key preserves invariant brand","-> Identity<General>","-> Identity<Particular>","E0308","more general"],
+  ["typed ID preserves invariant brand","-> llvmkit_ir::IntValueId<i32, General>","-> llvmkit_ir::IntValueId<i32, Particular>","E0308","more general"]
+]

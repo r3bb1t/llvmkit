@@ -51,6 +51,12 @@ def run():
         ("hover", "let _known = b.fp_to_ui", "_known"),
         ("hover", "let changed = change_space", "changed"),
     ])
+    editor.inspect("retain", [
+        ("hover", "let low = Exact::trunc", "low"),
+        ("hover", "let folded = Exact::trunc", "folded"),
+        ("hover", "let next = repeat", "next"),
+        ("hover", "let same = next.equal", "same"),
+    ])
     editor.inspect("frontend", [
         ("hover", "let factors = b.retain_pair", "factors"),
         ("hover", "let old = b.admit", "old"),
