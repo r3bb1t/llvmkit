@@ -63,7 +63,9 @@ impl SsaBuilder<'_, '_, crate::DynBrand, ConstantFolder, i32> {
                 .preds
                 .get(&node)
                 .ok_or(IrError::SsaForeignBlock)?;
-            if preds.is_empty() {
+            // A closed empty predecessor list outside the real entry
+            // cannot introduce a reachable bypass.
+            if self.state.block_order.first() == Some(&node) {
                 eprintln!("refused other-root");
                 return Err(crate::BuilderError::OperandUnavailable.into());
             }

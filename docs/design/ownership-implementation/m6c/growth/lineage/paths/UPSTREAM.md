@@ -62,3 +62,13 @@ tests or goldens. Follow the [preceding controls](../UPSTREAM.md).
   crates/llvmkit-ir/src/ir_builder/position.rs. The independent Python
   oracle uses only forward reachability. No cyclic arbitrary IR is
   executed. The count follows from the explicitly enumerated domain.
+
+## Compiler and editor controls
+
+caller_controls.py and consumer_lsp.py use the existing Rust mutation
+and LSP approaches from ../controls.py and ../editor_check.py. The
+positive caller, alternative application assignment and expected
+compiler rejections exercise Rust ownership and application intent.
+The same fork formula with the doubled fee yields 6 for the repeated
+open-block case. No corresponding LLVM C++ consumer contract exists.
+The revised finite check is the same oracle as at 818cbed9.

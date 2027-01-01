@@ -72,7 +72,13 @@ def study(lab, env):
     fork(emit)
     loops(emit)
     from oracle_paths import check
-    assert check(emit("enumerate")[0].decode())["reachable refusals despite proof"] == 18
+    assert check(emit("enumerate")[0].decode())["reachable refusals despite proof"] == 0
+    import caller_controls
+    caller_controls.check(lab, env)
+    if os.environ.get("CHECK_EDITOR") == "1":
+        import sys
+        sp.run([sys.executable, Path(__file__).with_name("consumer_lsp.py"), lab],
+               env=env, check=True)
 
 
 if __name__ == "__main__":

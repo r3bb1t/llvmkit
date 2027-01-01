@@ -230,3 +230,45 @@ uses. In the first such case A reaches T and a closed B with no incoming
 edges also targets T. B cannot acquire an incoming edge. Treating every
 empty predecessor list as a second entry needlessly rejects this case.
 The result is a counterexample to that conservative rule.
+
+### Corrected rule and boundary controls
+
+At 818cbed9 the refusal was based on an empty list. Now the reverse
+walk distinguishes the actual entry using the unique function owner's
+first block. A closed, empty, non-entry predecessor cannot become
+reachable during these appends. Its empty list terminates that route.
+All ordinary uses still require a path back to the definition in this
+experiment. No proof arises from a disconnected cycle alone.
+
+Rerunning the same oracle at the commit introducing caller_controls.py
+gave 248 admissions. Of 1,632 reachable targets, 200 admissions exactly
+matched forward reachability under every permitted continuation in this
+family. No admitted case had a bypass. All 18 needless reachable
+refusals disappeared. The test still counts 312 conservatively refused
+permanently unreachable uses. LLVM can accept those vacuously. This
+grammar deliberately requires an actual route to the definition.
+No implication for all graph sizes or exceptional definitions follows.
+
+Run `CHECK_EDITOR=1 python3 study.py` for the integrated examples,
+[mutations](caller_controls.py) and [editor checks](consumer_lsp.py).
+Rust 1.96.0 accepted an owned, lifetime-free worker transfer. It rejected
+cloning the owner (E0599), extracting its module or state (E0616),
+attaching twice and reusing a terminated block (E0382), overlapping
+writers (E0499), escaping a local, mixing roles (E0308), constructing
+evidence directly (E0423) and i64 on an i32 edge (E0277). Rust-analyzer
+1.96.0 displayed Word, Quote, AtBlock and Definition on the relevant
+bindings. Completion exposed read, retain, resolve_ssa and arithmetic,
+with no low-level resolver or state cloning. The server warned about
+the workspace watcher and, on production navigation, dependency cycles.
+Queries succeeded. Reference counts alone cannot prove coverage.
+
+**Competing writes to one open path.** The final mutation dispatches
+two different plans before the first block terminates. The second
+explicit assignment is legal and replaces the first. LLVM returns
+6 instead of 5 at argc 1, both before and after O2. A driver that
+means “apply only if my task is still current” must own that policy,
+for example by consuming its queued entry or comparing its own plan
+version. No graph revision could infer that policy from two legal
+assignments. This is separate from rejecting a stale copy of internal
+SSA bookkeeping, using a retired exact object, or reopening a completed
+block. A queue entry can be cloned without conferring any writer rights.
