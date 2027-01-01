@@ -1852,34 +1852,65 @@ type-check the combined sketches or implement the proposed API.
 
 ## Before implementation
 
-### Directions approved after doctrine review
+### Migration order and exit conditions
 
-1. **D7.** Recommend defining the guarantee by static brand separation,
-   durable non-aliasing object identity and admission at the first uncertain
-   boundary. Retain the current named-brand registry as an explicit service
-   for callers that require uniqueness by brand type. Ordinary
-   independent owners need no process-wide uniqueness claim on their
-   *brand*. Keep a real instance identity, including exhaustion handling,
-   wherever their types can coincide. A fresh lexical binding solves a
-   different problem. It separates temporary operands. The alternative
-   is to retain the published registry contract as a permanent requirement
-   for every named brand. Neither option requires TLS.
-2. **D10.** Recommend adopting the execution wording above. This records
-   the working choice to model LLVM behaviour directly. The alternative
-   of guaranteeing defined execution for arbitrary inputs would restrict
-   ordinary operations or require extra program logic. The structural
-   builder cannot infer a frontend's trap semantics.
-3. **D12–D17.** Review the consolidated wording as a unit. In particular
-   apply D12 to D13's recognized and custom replacements for as long as
-   D17 permits the graph to grow. The proposed explicit answer names can
-   change without changing the approved responsibility split. Keep D8's
-   current admission route.
+**Approval boundary.** Obtain final approval of this proposal before
+production work. The order below defines dependencies within M6.
+Each step needs a small independently reviewable change, its evidence
+and the applicable [gates](#ci-acceptance-gates). No phase grants
+permission to start M7.
 
-**Narrower API policy.** Review [local names and escaping owner tags](publication/decision.md#what-remains-a-design-choice)
-at consolidation. Keep explicit errors for genuinely
-invalid external input. Defer naming the root binding and any additional
-fallible policy surface until the combined example demonstrates a need.
-The treatment of a failed lookup must be visible to the choosing policy.
+1. **Freeze the baseline.** Read [AGENTS.md](../../../../AGENTS.md),
+   [M6 status](../../ownership-implementation.md) and this file. Pin the
+   actual base, toolchain, dependencies, targets and upstream revision.
+   Use rust-analyzer definitions, references, implementations, hover
+   and external callers to trace each affected root through storage,
+   verification, errors and destruction. Inventory existing D18 routes
+   and protect the [defect reproducers](#production-defect-register).
+   Exit with repeatable pre-change results and attributable fixtures.
+2. **Close unsafe assumptions in the current surface.** Address the
+   register in isolated changes. Start with PF-1/PF-2 and owner admission.
+   Fix cast and edge construction together with independent negative
+   verification. Prevent stale and duplicate attachments across *all*
+   writers before allowing dependent simplification. Do not repair
+   accepted bad requests after publication. If a fix depends on the next
+   step, keep the affected API blocked until its regression passes.
+3. **Establish the ownership boundary.** Migrate module, view, typed IDs,
+   schema, analysis and function admissions. Seal issuers, eliminate
+   universal escapes, prove invariance and test moves, clones, stale reuse
+   and exhaustion. Establish authoritative closure and position evidence
+   before granting writers. Use the [migration map](erasure/migration.md)
+   to port callers. No compatibility path can bypass a new restriction.
+4. **Build one vertical slice.** In the existing Rust counterparts for
+   IRBuilder, instructions, constants, types, names, use lists and module
+   state, implement ordinary and scoped integer add, return, literal
+   interning and recognized/custom folding. Demonstrate total preparation,
+   efficient indexed resume, closed installation and independent verifier
+   and printer output. Include named refusal and interruption. Keep the
+   legacy interruption barrier on unconverted paths. Do not infer direct
+   issuance for another family from this slice.
+5. **Expand by family.** Use the [contract tables](#instruction-and-fallibility-contracts).
+   Port builder, properties, roles, observations, issuer, folder, forward
+   and reverse registration and independent checks together. Include
+   callable and ABI protocols, attributes, atomic domains, projections,
+   quantities, tuple limits, metadata and exceptional control. Record
+   unsupported combinations explicitly. Reconcile imports, alternate
+   writers and native verifier predicates before claiming coverage.
+6. **Prove composition at M6 boundaries.** Run the exercise below against
+   the actual implementation, including current SSA clients and the
+   optional attachment boundary. Check retained evidence, sealing,
+   cascading simplification, scheduling and loss of authority. Record
+   missing production SSA integration as an explicit dependency if it
+   belongs to M7. Withhold the corresponding guarantees. Finish the
+   independent M6 requirements for analysis preservation and recoverable
+   pipelines in their own workstream. Preserve the existing D8 verifier
+   route throughout.
+7. **Separate future decision.** Only after verified M6 exit and further
+   authorization may M7 implement the remaining persistent SSA and
+   cross-edit integration work. Neither this proposal nor a successful
+   subset demonstrates a verifier-free grade. Replacing verification
+   requires independent coverage of every existing admission obligation
+   and a new explicit decision.
 
 ### Proposed acceptance exercise
 
@@ -1919,31 +1950,108 @@ integration criterion. The separate experiments above do not establish it.
    rejections, hover, completions and navigation. Record the supported
    grammar, unsupported cases, runtime admission points and residual
    private assumptions. Preserve D11 provenance for any future fixtures.
+6. Combine a late backedge, repeated switch destination and two unfinished
+   mutually referring bodies. Interleave declared arguments with private
+   automatic PHIs, retain a definition, simplify a cascade and switch
+   functions. Assert declared identity, source-specific availability,
+   order, closure, live use multiplicity and untouched position evidence.
+   Include sibling rejection and a stale binding attempt. Ordinary
+   construction without SSA pays no per-function binding allocation.
+7. Exercise partial vector shapes, width equality, fixed and scalable
+   operations, named and unnamed insertions, a folded result with no
+   name change and a callback refusing or unwinding before or after a
+   commit. Capture internal state independently of the printer. Check
+   observation purity, drop, abandonment and resumption. Compare defined
+   executions with an independent evaluator before and after optimization.
+   Mutate an opcode, redirect, use occurrence and stale availability
+   individually. Each control must fail for its intended reason.
 
-### Remaining engineering obligations
+## Performance requirements
 
-**First protect the current boundary.** Track and eventually correct the
-[reproduced defects](#replayed-during-consolidation) with their failing
-controls. Recheck schema variance and function configuration. Resolve the
-[existing availability gap](erasure/fold-coverage.md) where an unknown
-answer can still get through. No direct signature may rely on that path.
+Keep the [existing exit protocol](../../ownership-implementation.md#evidence-required-at-each-exit)
+and [acceptance methodology](../../ownership-feasibility.md#acceptance).
+For each workload collect **at least 20 matching verified release pairs**
+with identical inputs and comparable outputs. Pin hardware, compiler,
+flags, revisions, harness, warmup and run order. Report raw paired data,
+distributions and the paired 95 percent upper confidence bound for core
+candidate/baseline times. A bound above **1.05** requires investigation.
+Block exit until the cause and disposition are reviewed. A noisy result
+alone proves neither a regression nor parity.
 
-**Then demonstrate composition.** Prove the combined issuer, registration
-and publication path above, including the interaction of user callbacks
-with reborrows, error handling and pending edges. Establish the exact
-ownership and transfer properties of production storage. Keep the
-[interruption barrier](validity/construction/publication.md) until a
-stronger mechanism covers its failure modes. Treat the absence of a
-`Result` in a prototype as a design constraint to justify.
+* Retain lifting, ordinary and scoped arithmetic, instrumentation and
+  warm queries including MemorySSA. Add repeated visits to a growing
+  function, interleaved bodies with and without SSA, high fan-out,
+  naming collisions, literal-heavy insertion, mixed PHIs, deep IR and
+  teardown. Verify the same behavior before comparing costs.
+* Require allocation-free fixed-role projections and relationship
+  extraction. Count allocations, bytes and peak memory, handle and record
+  sizes, dynamic borrows, owner and shape admissions, traversal work,
+  invalidated evidence, affected links and resumed lookup steps. No
+  repeated checks of established facts, full-prefix scans per resume,
+  blanket position invalidation for local changes or eager SSA tables.
+  Prove progress and bound work by the operations that need it.
+* Record clean and incremental build costs, generated code size,
+  monomorphization and diagnostics, including debug and checked release
+  artifacts. Inspect optimized consumer code for duplicated proof work.
+  Isolate layout changes in controlled measurements. Never trade D18,
+  identity, precision, upstream behavior or verification for throughput.
 
-**Finally establish coverage before broadening guarantees.** Account for
-semantic attributes, callable ABI and `musttail`, atomic domains, bit and
-byte quantities, tuple limits, metadata, exceptional control flow and
-alternative writers. Track analysis preservation and recoverable pipelines
-in the existing [M6 checklist](../../ownership-implementation.md).
-Keep arbitrary editing, parser changes, intrinsics-specific design and M7
-outside this review. A successful integrated example would justify its
-own supported subset. It could not by itself discharge D8 for production.
+## CI acceptance gates
 
-This reference proposes the next review criteria. It authorizes no
-production migration, doctrine publication or M7 work.
+**Required for migration, pending implementation.** Keep the
+[current CI jobs](../../../../.github/workflows/ci.yml) and
+[repository commands](../../../../AGENTS.md#development-commands).
+They cover formatting, license checks, binaries, warnings-denied Clippy
+and docs, workspace tests and doctests on the applicable events, dependency
+audit and upstream optimizer parity. A quick push check does not imply
+the full matrix ran. These additional gates specify what a future CI
+change must enforce. This document installs none of them.
+
+For each changed public root or shared dependency, record the affected
+families and monomorphizations, entry conditions, target, toolchain,
+features, upstream lock, test IDs, command and artifact hashes. Select
+all affected callers transitively. If the selection is uncertain, run
+the full matrix. Require the complete matrix on milestone exit and on
+changes to the compiler, std, dependency lock, target set or upstream pin.
+A missing job, unknown edge, stale proof or failed control blocks the
+affected sign-off. Preserve evidence with the reviewed revision.
+
+| Gate | Required job and retained artifact | Reject when |
+|---|---|---|
+| Provenance and inventory | Compare the release opcode table with Instruction.def and Rust entry points with the family map. Link each rule, exclusion, test and divergence to exact symbols and a pinned revision under D11. Track independent verifier predicates. | Missing or duplicate family coverage, unexplained upstream drift, anonymous expectation or a control derived only from the code under test. |
+| Source and expansion | Keep safe Rust throughout. Scan production including generated code, macro expansions, conversions, assertions, indexing, arithmetic, implicit drops, reborrows, allocators and dependencies. Include const functions callable at runtime. Store individual lint and path records. | A banned construct, new unreviewed route, omitted crate or undifferentiated warning waiver. A const-only rejection needs proof it cannot run at runtime. |
+| Rust contracts | Build external positive and compile-fail cases in ordinary and scoped form. Retain the expected rejection reason and positive neighbour. Review rust-analyzer completion, signature, hover, definitions, implementations and references. | A forbidden capability compiles, a diagnostic fails for an unrelated reason, a direct call needs spurious admission, an escape remains, or emitted public docs misstate eligibility. |
+| Build and call paths | Pin Rust 1.96.0 at this baseline. Exercise assertions-enabled debug, workspace release, checked opt-level 1 and 3 with overflow checks, all shipped features and supported targets including each supported pointer width. Inspect preoptimization MIR, optimized LLVM, linked paths, drop glue, unwind edges and reachable external or indirect targets. | A reachable LLVMKit panic or termination, unresolved critical callee, unaccounted layout, missing cleanup path or unproved residual. Symbol scans alone cannot pass this gate. |
+| Boundary and depth | Test zero, last valid and first invalid shape, count, byte layout, alignment, suffix, counter and conversion on each target. Exercise highly nested valid and malformed external IR, cycles, partial construction and refusal on a small-stack subprocess through parsing, interning, clone, hashing, verification, printing, diagnostics, unwind cleanup and final drop. | Panic, abort, nontermination, loss, arbitrary depth cap, unchecked recursion proportional to input or unproved intermediate bound. A passing depth test also needs a structural or iterative stack argument. |
+| Publication and graph | Run the combined exercise, independent graph snapshots, reduced-limit enumeration and mutation controls. Inject failures at genuine boundaries including external Drop. Use subprocesses for deliberately panicking controls. Inspect authority and partial successes after user unwind in a test harness. | Half-published state, lost committed work, duplicate effects, callback inside the write, observation mutation, unaccounted abandonment or a surviving negative control. |
+| LLVM behavior | Compare text, ordered operands, reverse uses, diagnostics and native verification independently. Assemble, run verify-uselistorder and opt verification, then execute defined raw and optimized cases with pinned LLVM 22.1.4 and compare with independent expected results. Keep rejected fixtures separate. | An unexpected acceptance, mismatch, defect hidden by folding or verifier-only evidence for semantic correctness. Never use execution of poison or UB as an oracle. |
+| Exit costs and integration | Archive the [paired report](#performance-requirements), full [handoff suite](../../ownership-feasibility/handoff.md#follow-up-verification), ownership_boundaries and forward_references tests and dependent workspace migrations. | Missing pairs, unreviewed regression, unexplained extra checks, allocations or work, stale benchmark or a bypass through another API. |
+
+**D18 review record.** Give every existing diagnostic and new residual a
+stable ID keyed by root, source symbol, occurrence and failure predicate.
+Keep the path through dependencies, configuration, responsible component,
+proof or reproducer, reviewer, negative control, status and invalidation
+trigger. Distinguish the following verdicts.
+
+* **Reachable LLVMKit failure** blocks the path. Add a regression and
+  eliminate it. Merely returning Result or catching unwind changes no
+  verdict.
+* **Guard failure contradicts established invariants** requires the
+  [D18 evidence](#d18-panic-freedom-across-safe-calls) and an independent
+  test that would expose a broken premise. Include every constructor,
+  writer, interruption and drop edge preserving it. Re-review on change.
+* **External or resource boundary** requires attribution to the actual
+  downstream effect or a valid host allocation or exhausted process
+  resource. Prove the request valid and the graph coherent on every
+  supported return or unwind. Check library-controlled stack depth first.
+* **Unresolved** remains an individual migration obligation, with no
+  coverage claim. Track pre-existing debt by occurrence, prohibit growth
+  and require resolution before certifying that path. A clean lint run,
+  bounded enumeration or an optimized leaf is supporting evidence only.
+
+**Release statement.** Name the covered roots, grammar, targets, callback
+and allocation policy, exclusions and evidence revision. Keep incomplete
+coverage explicit. D18 is mandatory today. Production-wide satisfaction,
+CI automation, measured parity, full composition and D17 completeness are
+outstanding engineering obligations. Await final approval before production
+work. M7 remains paused.
