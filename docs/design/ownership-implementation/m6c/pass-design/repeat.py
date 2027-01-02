@@ -18,7 +18,7 @@ def build():
     s=s.replace('../performance-lab/src/timer.rs',str(Path('../performance-lab/src/timer.rs').resolve()))
     f=U/'series.rs';f.write_text(s)
     compile_driver(f,'series')
-def compile_driver(f,name):
+def compile_driver(f,name,base=U/'proof'):
     deps=P.parent/'cargo/native/deps'
     args=['rustc','--crate-name','repeatpass','--edition=2024','-Copt-level=3','-Clto=fat','-Ccodegen-units=1','-Ctarget-cpu=native','-L','dependency='+str(deps)]
     for lib in ['llvmkit_ir','llvmkit_transforms','llvmkit_asmparser','rustix']:
@@ -27,7 +27,7 @@ def compile_driver(f,name):
             if lib=='rustix':
                 import json
                 return 'use-libc' not in json.loads((deps.parent/'.fingerprint'/k/'lib-rustix.json').read_text())['features']
-            return str(U/'proof/crates') in p.with_name(k+'.d').read_text()
+            return str(base/'crates') in p.with_name(k+'.d').read_text()
         sel=max((q for q in deps.glob('lib'+lib+'-*.rlib') if eligible(q)),key=lambda a:a.stat().st_mtime)
         args+=['--extern',lib+'='+str(sel)]
     sp.run([*args,f,'-o',P/name],check=True)

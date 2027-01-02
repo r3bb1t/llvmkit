@@ -32,3 +32,5 @@ Compare real LLVMKit, the previous combined and closed verification copies, LLVM
 7. [Block dominance ablation](block.rs) on the real isolated LLVMKit types. Ask every ordered block pair before and after each round, compare with a fresh tree on each diagnostic step, admit only the block projection, never reuse instruction snapshots. [Architecture proposal](DESIGN.md) covers the independent obligations and migration gates.
 
 8. [Exclusive instruction totals](evidence/self.jsonl) across three module sizes identify rising per-instruction work in vector collection and hash table filtering after intermediate verification is removed. Reproduce with [selfcost.py](selfcost.py). The case deserves an isolated lookup experiment.
+
+9. [Provider lookup experiment](bucket.py) changes one invalidation scan in a second isolated build. At 1,024 functions the paired ratio was .682 [.666, .730]. Matching outcomes and analysis counts preserved. No gain established on 64. [Measurements and limitations](RESULTS.md), [complete replay](REPLAY.md), [external sources](SOURCES.md) and [D11 register](UPSTREAM.md).

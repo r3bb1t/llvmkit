@@ -409,7 +409,7 @@ impl View<'_> {
         Ok(match self.0.body(f)?.exit {
             Exit::Open => Shape::Prefix,
             Exit::Ret(_) => Shape::Straight,
-            Exit::Join(_) => Shape::Diamond,
+            Exit::Join(_) => Shape::RepeatedJoin,
         })
     }
 }
@@ -417,7 +417,7 @@ impl View<'_> {
 pub enum Shape {
     Prefix,
     Straight,
-    Diamond,
+    RepeatedJoin,
 }
 impl Editor<'_> {
     pub fn function(&self) -> Function {

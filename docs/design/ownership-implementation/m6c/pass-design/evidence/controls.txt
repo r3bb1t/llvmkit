@@ -1,26 +1,26 @@
 
 running 7 tests
+test oracle::check_freshness_inputs ... ok
 test oracle::forgotten_and_forged ... ok
 test oracle::interrupted ... ok
 test oracle::ordinary_errors_and_external_unwinding ... ok
 test oracle::shared_block_dependency ... ok
-test oracle::check_freshness_inputs ... ok
 test oracle::agreement_of_current_reads ... ok
 test oracle::external ... ok
 
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 
 running 7 tests
-test oracle::forgotten_and_forged ... ok
 test oracle::check_freshness_inputs ... ok
-test oracle::interrupted ... ok
 test oracle::agreement_of_current_reads ... ok
+test oracle::forgotten_and_forged ... ok
+test oracle::interrupted ... ok
 test oracle::ordinary_errors_and_external_unwinding ... ok
 test oracle::shared_block_dependency ... ok
 test oracle::external ... ok
 
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 read-only [('E0599', "no method named `simplify_cfg` found for struct `editlab::View<'a>` in the current scope")]
 local-only [('E0599', "no method named `simplify_cfg` found for struct `editlab::Local<'a>` in the current scope")]

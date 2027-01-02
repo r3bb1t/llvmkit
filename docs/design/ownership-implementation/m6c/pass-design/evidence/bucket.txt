@@ -1,0 +1,16 @@
+pipe many 1 ['256', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 64, '[1, 64, 0, 0] [1, 64, 256, 64]': 1}
+pipe many 8 ['256', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 127, '[1, 64, 0, 0] [1, 64, 256, 64]': 1}
+pipe shared 1 ['320', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 64, '[1, 64, 0, 0] [1, 64, 128, 64]': 1}
+pipe shared 8 ['320', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 127, '[1, 64, 0, 0] [1, 64, 128, 64]': 1}
+pipe edge 1 ['576', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 64, '[1, 64, 0, 0] [1, 64, 128, 64]': 1}
+pipe edge 8 ['576', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 127, '[1, 64, 0, 0] [1, 64, 128, 64]': 1}
+pipe fallback 1 ['192', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 64, '[1, 64, 0, 0] [65, 4160, 64, 0]': 1}
+pipe fallback 8 ['192', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 127, '[1, 64, 0, 0] [65, 4160, 64, 0]': 1}
+dompipe many 1 ['256', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 64, '[1, 64, 0, 0] [1, 64, 256, 64]': 1}
+dompipe many 8 ['256', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 127, '[1, 64, 0, 0] [1, 64, 256, 64]': 1}
+dompipe shared 1 ['320', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 64, '[1, 64, 0, 0] [1, 64, 128, 64]': 1}
+dompipe shared 8 ['320', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 127, '[1, 64, 0, 0] [1, 64, 128, 64]': 1}
+dompipe edge 1 ['576', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 64, '[1, 64, 0, 0] [1, 64, 128, 64]': 1}
+dompipe edge 8 ['576', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 127, '[1, 64, 0, 0] [1, 64, 128, 64]': 1}
+dompipe fallback 1 ['192', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 64, '[1, 64, 0, 0] [65, 4160, 64, 0]': 1}
+dompipe fallback 8 ['192', '0'] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 127, '[1, 64, 0, 0] [65, 4160, 64, 0]': 1}

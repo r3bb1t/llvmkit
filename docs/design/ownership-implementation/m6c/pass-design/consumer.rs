@@ -109,7 +109,7 @@ pub fn exercise(weight: i64, mut observe: impl FnMut(&Verified, &str)) -> Result
     assert_eq!(module.view().uses(site)?, 2);
     assert_eq!(module.view().uses(old)?, 2);
     assert_eq!(summary.get(module.view(), first)?, weight);
-    assert_eq!(edges.get(module.view(), first)?, Shape::Diamond);
+    assert_eq!(edges.get(module.view(), first)?, Shape::RepeatedJoin);
     fallback.get(module.view(), first)?;
     observe(&module, "before");
     let captured = module.view().left(site)?;
