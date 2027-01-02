@@ -70,3 +70,8 @@ The capacity sensitivity controls reuse high and differ only in growth.
 The overflow profile reuses joint. Neither alters operation semantics.
 The Rust IndexVec comparison refers to Idx and the push implementation
 in the linked source. No source was imported from rustc.
+
+The in-memory audit derives expected user order independently from
+the known operand choices per request. Compare upstream Use::addToList,
+Use::removeFromList, Value::uses and Instruction::eraseFromParent.
+It also uses the production BlockCursor API in ownership_boundaries.rs.
