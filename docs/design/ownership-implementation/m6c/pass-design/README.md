@@ -22,3 +22,5 @@ Compare real LLVMKit, the previous combined and closed verification copies, LLVM
 2. [Paired trials](trials.py) and [raw records](data). The first four comparisons measure an existing verified parser → actual LLVMKit FunctionPassManager → independently reverified IR. [Production consumer](lifter.rs) uses all seven real LifterSession steps, a worker handoff, two production pipelines and [execution](evidence/lifter.txt). No claims about removing verification in that consumer. The optimization is tested separately in closed workers.
 
 3. [Action-only diagnostics](diagnostics.py) and [stamped dataflow](flow.rs) against [rebuilt LLVMCore](flow.cpp). Retain raw allocations, RSS, Callgrind events, paired clocks and 36 differential cases. The full cascade is a negative result for early stopping. The [flow driver](flow.py) tests the two strategies independently on each representation.
+
+4. [Adaptive replay](flow.py) retains the loss on a full cascade. Testing equality for 16 steps then falling through to a straight scan helped on long cascades but hurt short ones. Neither 16 nor a compulsory updater is an architecture constant.

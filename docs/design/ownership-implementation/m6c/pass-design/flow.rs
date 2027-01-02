@@ -46,7 +46,7 @@ impl Chain {
             self.facts.try_reserve(n).map_err(|_| Storage)?;
             self.facts.resize(n, 0);
         }
-        let start = if fresh || !cfg!(maintain) {
+        let start = if fresh || !cfg!(any(maintain, hybrid)) {
             0
         } else {
             (self.site.slot as usize).checked_sub(2).ok_or(Corrupt)?
@@ -56,7 +56,9 @@ impl Chain {
             Some(i) => *self.facts.get(i).ok_or(Corrupt)?,
         };
         let mut visits = 0;
-        for (i, d) in self.facts.iter_mut().enumerate().skip(start) {
+        let mut rest = self.facts.iter_mut().enumerate().skip(start);
+        let budget = if cfg!(hybrid) { 16 } else { usize::MAX };
+        for (i, d) in rest.by_ref().take(budget) {
             // i < n = pool.len() - 3. No reorder, deletion or reuse in this domain.
             let Known::Sum(pair) = classify(g.pool.read(pack(i + 2)?)?)? else {
                 return Err(Corrupt);
@@ -67,9 +69,24 @@ impl Chain {
                 _ => return Err(Corrupt),
             };
             visits += 1;
-            if cfg!(maintain) && !fresh && mask == *d {
-                break;
+            if cfg!(any(maintain, hybrid)) && !fresh && mask == *d {
+                self.current = true;
+                return Ok(visits);
             }
+            *d = mask;
+        }
+        #[cfg(hybrid)]
+        for (i, d) in rest {
+            // i < n = pool.len() - 3. No reorder, deletion or reuse in this domain.
+            let Known::Sum(pair) = classify(g.pool.read(pack(i + 2)?)?)? else {
+                return Err(Corrupt);
+            };
+            mask |= match pair.rhs() {
+                0 => 1,
+                1 => 2,
+                _ => return Err(Corrupt),
+            };
+            visits += 1;
             *d = mask;
         }
         self.current = true;
