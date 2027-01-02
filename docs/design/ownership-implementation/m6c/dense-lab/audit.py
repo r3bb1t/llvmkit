@@ -22,7 +22,7 @@ def paired(x,y,s,n):
     a=body(x,s,n);b=body(y,s,n)
     assert a==b,(x,y,s,n,a[0][:180],b[0][:180],a[1],b[1])
     print(x,y,s,n,*a[1],hashlib.sha256(a[0].encode()).hexdigest()[:16],flush=True)
-    return 'define '+a[0]+'\n'
+    return (N/'comparison.ll').read_text()+'\n'
 def verify(ir,expr):
     bc=N/'program.bc'
     wrapper='define i32 @main(){\n'+expr+'\n%z=zext i1 %bad to i32\n ret i32 %z\n}'
