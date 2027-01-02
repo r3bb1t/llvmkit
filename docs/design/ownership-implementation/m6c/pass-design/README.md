@@ -1,0 +1,20 @@
+# Validity-preserving passes · investigation index
+
+Research against [2e9f1245](https://github.com/r3bb1t/llvmkit/commit/2e9f12457f9dcd0e75ce3babb3ec89808fee7529), after the [pass laboratory](../pass-lab/RESULTS.md), [storage](../dense-lab/RESULTS.md), [construction](../performance-lab/RESULTS.md), [consumer review](../consumer-review/REVIEW.md) and [consolidation](../architecture.md). Research code only. No authorization to change production, CI, D1–D18 or M7.
+
+## Protocol
+
+Test four independent claims on each transition.
+
+1. Can the resulting graph still satisfy the structural verifier?
+2. Which input/output behavior is the rewrite allowed to change?
+3. Which individual analysis answers and captured edit targets still apply?
+4. Is publication coherent, even during failure?
+
+Published D8 explicitly returns unverified authority after mutation. First test how much work can go away **inside** that contract. A new restricted public endomorphism requires an explicit future D8 amendment and coverage. Measure the input and final verification separately. No automatic exemption based on a pass name, an unchanged instruction count or a user's preservation report.
+
+Compare real LLVMKit, the previous combined and closed verification copies, LLVM 22.1.4 and a separate isolated copy. Add an independent editor with private effects for shared state, real typed downstream functions, exact identity controls and an execution oracle. Keep restricted models separate from released-library performance. Use the paired clocks, order blocks, process restarts and guest steal accounting from [the prior protocol](../pass-lab/REPLAY.md). Record failures and costs shifted across phases.
+
+## Checkpoints
+
+1. [Operation bridge](bridge.py). Copy the previous combined Rust sources to fresh scratch. Restrict this binary to numeric drivers with ordinary calls, no metadata or externally supplied passes. Admit the arithmetic erasure and constant-replacement fast paths only from current verification, the operation's own evidence and successful completion. Never alter the driver guard or turn off the verifier. Count walks, visits, erasures and replacements. Always audit the output independently. No arbitrary input should be entrusted to this research copy. The harness syntax screen narrows a closed experiment and is not an LLVM parser or general proof.
