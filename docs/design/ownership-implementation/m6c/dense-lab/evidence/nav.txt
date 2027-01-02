@@ -1,0 +1,5 @@
+rust-analyzer 1.96.0 (ac68faa 2026-05-25)
+llvm_context push_value 12 ['llvm_context.rs']
+use_list push_front 6 ['llvm_context.rs', 'use_list.rs']
+value ValueSlot 1386 ['address_taken.rs', 'analysis_manager.rs', 'argument.rs', 'asm_writer.rs', 'assumption_cache.rs', 'basic_block.rs', 'cfg.rs', 'cfg_edit_plan.rs', 'comparison.rs', 'constant.rs', 'constant_fold.rs', 'constant_folding.rs', 'constant_range.rs', 'constants.rs', 'debug_salvage.rs', 'demanded_bits.rs', 'dominators.rs', 'eh_personalities.rs', 'exhaustion.rs', 'floating_point_predicate_utils.rs']
+use_list UseList 19 ['cfg.rs', 'llvm_context.rs', 'use_list.rs', 'value.rs']
