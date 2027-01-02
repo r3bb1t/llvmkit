@@ -1,0 +1,11 @@
+scan 5.566
+iwscan 5.751
+inst 256 5d26bcc8dba73e10
+operands 256 5d26bcc8dba73e10
+reverse 256 5d26bcc8dba73e10
+inst 4096 059f4a274d9fbc3c
+operands 4096 059f4a274d9fbc3c
+reverse 4096 059f4a274d9fbc3c
+inst 32768 ce50e7715d8e4100
+operands 32768 ce50e7715d8e4100
+reverse 32768 ce50e7715d8e4100

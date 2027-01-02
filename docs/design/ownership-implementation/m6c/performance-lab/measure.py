@@ -8,6 +8,10 @@ def case(name,n,g=1,c=None,s=None):
     return (name,s or name,n,g,c or n)
 def sets(which):
     primary=['high','named','protected','dynamic']
+    if which=='lift':return [(case('step',1),100)]
+    if which=='quiet':return [(case(s,n),40 if n<=4096 else 4) for n in (256,4096,32768,100000) for s in ('high','bounded','independent','repeat')]
+    if which=='tight':return [(case(s,n),40 if n<=4096 else 4) for n in (256,4096,100000) for s in ('high','bounded','repeat')]
+    if which=='scans':return [(case(s,n),12 if n<=4096 else 4) for n in [256,4096,32768] for s in ['inst','operands','reverse']]
     if which=='main':return [(case(s,n),100) for n in (256,4096) for s in primary]
     if which=='core':return [(case(s,n),40) for n in (256,4096) for s in ['high','named','bounded','repeat','fold']]
     if which=='allocator':return [(case(s,n),25) for n in (256,4096,16384) for s in ['high','bounded','named']]
@@ -57,6 +61,16 @@ def run(trial,profile,base,impl,allocator='system',sessions='6'):
         out=csv.writer(f,lineterminator='\n');out.writerow(COLS)
         for sess in range(int(sessions)):
             cpu=(1,3)[sess%2]
+            if os.environ.get('SAMPLE_HOST'):
+                def record(mark):
+                    def read(path):
+                        p=Path(path)
+                        return p.read_text().strip() if p.exists() else ''
+                    import json
+                    with open(os.environ['SAMPLE_HOST'],'a') as log:
+                        cpu_line=next((l for l in read('/proc/stat').splitlines() if l.startswith('cpu'+str(cpu)+' ')),'')
+                        print(json.dumps([tag,sess,cpu,mark,time.monotonic(),read('/sys/fs/cgroup/cpu.stat'),read('/proc/pressure/cpu'),cpu_line]),file=log)
+                record('start')
             rng=random.Random(74101+sess)
             procs={name:Worker(name,cpu,allocator) for name in (base,impl)}
             # Paired AB and BA, each case exactly balanced in every session.
@@ -76,6 +90,7 @@ def run(trial,profile,base,impl,allocator='system',sessions='6'):
                         out.writerow([trial,profile,allocator,sess,cpu,k,reverse,side,method,name,s,n,g,c,*vals])
                     assert answer[0]==answer[1],(s,n,g,c,answer)
             for p in procs.values():p.close()
+            if os.environ.get('SAMPLE_HOST'):record('end')
             f.flush()
             print('session',sess,cpu,round(time.monotonic(),1),flush=True)
 if __name__=='__main__':run(*sys.argv[1:])

@@ -1,0 +1,4 @@
+row.ll 1.002
+row 566513 {"; probe::main": {"store": 282, "invoke": 158, "load": 253, "switch": 11, "branch": 218, "guard": 32, "alloc": 22}}
+host.ll 5.174
+host 5217902 {"; llvmkit_ir::ir_builder::IrBuilder<B,F,S,R>::int_binop_values": {"load": 130, "branch": 62, "store": 55, "invoke": 28, "switch": 2}, "; llvmkit_ir::ir_builder::IrBuilder<B,F,S,R>::link_instruction": {"load": 25, "branch": 10, "invoke": 4, "store": 6}, "; llvmkit_ir::ir_builder::IrBuilder<B,F,S,R>::int_add": {"load": 19, "branch": 7, "store": 20}, "; probe::main": {"invoke": 60, "load": 62, "switch": 2, "store": 72, "branch": 34, "guard": 8}}

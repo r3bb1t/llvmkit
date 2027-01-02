@@ -1,0 +1,28 @@
+warning: function `emit` is never used
+   --> /dev/shm/lk-speed/lift.rs:488:4
+    |
+488 | fn emit() -> Result<(), IrError> {
+    |    ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: 1 warning emitted
+
+lift 8.324
+warning: function `emit` is never used
+   --> /dev/shm/lk-speed/iwlift.rs:488:4
+    |
+488 | fn emit() -> Result<(), IrError> {
+    |    ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: 1 warning emitted
+
+lift 7 9 546 86408 84896 57756 57776 39518 39508 431 291 170 160 25778 25838 29123 29113
+7 9 546 162380 28803 21202 21111 17866 17876 290 241 151 150 12017 12038 19950 20050
+ e97061ad8c0472458e749ab4493c40e2fb74f6f8298a0b7ee52283c8dbd66c1d
+iwlift 6.833
+iwlift 7 9 546 82212 80800 62402 62353 54281 54290 631 471 210 210 32528 32699 32759 32658
+7 9 546 13931 14011 24276 24186 21371 21452 711 531 201 190 14661 14702 16204 16204
+ e97061ad8c0472458e749ab4493c40e2fb74f6f8298a0b7ee52283c8dbd66c1d

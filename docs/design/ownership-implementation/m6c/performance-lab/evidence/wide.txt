@@ -1,0 +1,44 @@
+wrust-release 10.548
+iwide-release 10.063
+release fp 256 257 256 81e92591b0a95ea9 True
+release cast 256 513 0 a51c15cd88e19e5c True
+release cmp 256 513 256 48b4ed207238a4da True
+release memory 256 514 0 e3adeb31e058d63b True
+release gep 256 1026 0 eb6ec20e5c775738 True
+release call 256 259 256 9542bb3a1b2d6af1 True
+release switch 256 2 1 727c324db57eeadb True
+release aggregate 256 515 0 41122adb1cbd5c66 True
+release edit 256 257 256 eb2e3827b558ce59 True
+release fp 4096 4097 4096 3d968ea44159e1fe False
+release cast 4096 8193 0 c3ae91988b37a150 False
+release cmp 4096 8193 4096 56eac6d24a385aed False
+release memory 4096 8194 0 5f307bbd4432b0f9 False
+release gep 4096 16386 0 88c135eb98d75775 False
+release call 4096 4099 4096 e196abd2cb057833 False
+release switch 4096 2 1 b17d4193ca4e6935 False
+release aggregate 4096 8195 0 016631d451795b68 False
+release edit 4096 4097 4096 1fcf943c2e0b16ce False
+release cfg 64 129 0 4ad6d0dee7b51b1f True
+release cfg 512 1025 0 f941147b9e8553ae True
+wrust-native 26.568
+iwide-native 30.641
+native fp 256 257 256 81e92591b0a95ea9 True
+native cast 256 513 0 a51c15cd88e19e5c True
+native cmp 256 513 256 48b4ed207238a4da True
+native memory 256 514 0 e3adeb31e058d63b True
+native gep 256 1026 0 eb6ec20e5c775738 True
+native call 256 259 256 9542bb3a1b2d6af1 True
+native switch 256 2 1 727c324db57eeadb True
+native aggregate 256 515 0 41122adb1cbd5c66 True
+native edit 256 257 256 eb2e3827b558ce59 True
+native fp 4096 4097 4096 3d968ea44159e1fe False
+native cast 4096 8193 0 c3ae91988b37a150 False
+native cmp 4096 8193 4096 56eac6d24a385aed False
+native memory 4096 8194 0 5f307bbd4432b0f9 False
+native gep 4096 16386 0 88c135eb98d75775 False
+native call 4096 4099 4096 e196abd2cb057833 False
+native switch 4096 2 1 b17d4193ca4e6935 False
+native aggregate 4096 8195 0 016631d451795b68 False
+native edit 4096 4097 4096 1fcf943c2e0b16ce False
+native cfg 64 129 0 4ad6d0dee7b51b1f True
+native cfg 512 1025 0 f941147b9e8553ae True

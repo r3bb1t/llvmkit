@@ -39,3 +39,25 @@ The compact and indexed models are original research. The single-block
 oracle uses the integer inputs above and mirrors LLVM Use::set,
 BinaryOperator and ReturnInst only for their measured roles. Replay
 the existing consumer-review tests independently on disposable copies.
+
+For [wide.cpp](wide.cpp) and [wide.rs](wide.rs) see the same tag's
+IRBuilder.h CreateFAdd, CreateTrunc, CreateZExt, CreateICmpEQ, CreateAlloca,
+CreateLoad, CreateStore, CreateGEP, CreateCall, CreateSwitch, CreatePHI,
+CreateBr, Instruction.cpp eraseFromParent and Value.cpp replaceAllUsesWith.
+LLVMKit examples in tests/builder_typed_memory.rs, builder_typed_call.rs,
+block_call_typed.rs, typed_edit_surface.rs and ownership_boundaries.rs
+supply real API composition. C++ and Rust construction are independent.
+The measurement drivers and execution oracles are original and do not
+copy upstream tests. The incremental lifter uses the repository's own
+examples/lifter_session/src/main.rs through drive, step and finish.
+
+[other.py](other.py) retrieves digest-checked published Cranelift crates
+0.125.4 outside the workspace (Apache-2.0 WITH LLVM-exception), for the
+comparison alone. See cranelift-entity/src/primary.rs and lib.rs
+(PrimaryMap, EntityRef), cranelift-codegen/src/ir/dfg.rs (DataFlowGraph,
+make_inst and make_inst_results), layout.rs (Layout) and value list
+pooling. The entity-backed experiment uses the upstream implementation
+as an external benchmark dependency. No embedding or production dependency.
+For contrast see Rust compiler rustc_index/src/vec.rs IndexVec,
+[1.96.0](https://github.com/rust-lang/rust/blob/1.96.0/compiler/rustc_index/src/vec.rs).
+Typed vector offsets alone cannot separate owners or prove liveness.
