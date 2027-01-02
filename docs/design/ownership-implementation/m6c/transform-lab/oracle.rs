@@ -112,3 +112,62 @@ pub fn emit(m: &Module) -> (String, usize) {
     }
     (s, count)
 }
+
+pub fn reused(a: IntId, b: IntId) {
+    assert_eq!((a.root, a.f, a.k), (b.root, b.f, b.k));
+    assert_ne!(a.serial, b.serial);
+}
+fn order(m: &Module, k: K) -> Vec<K> {
+    let mut v = vec![];
+    let mut pos = m.pool.at(k).head;
+    while pos != 0 {
+        v.push(pos);
+        pos = m.pool.at(pos / 2).input[(pos % 2) as usize].after
+    }
+    v
+}
+pub fn ordering() -> Result<()> {
+    let mut m = Module::fixture(Fan, 87)?.verify()?;
+    let arg = m.bodies[0].x;
+    let mut old = order(&m, m.bodies[0].first);
+    old.reverse();
+    m.run(|e| {
+        let i = e.next_add().unwrap();
+        let (lhs, _) = i.operands();
+        i.replace_with(lhs);
+        Ok(())
+    })?;
+    // Consecutive head removal and head insertion reverse this group.
+    assert_eq!(old, order(&m, arg));
+    m.audit()
+}
+pub fn negative() -> Result<()> {
+    let mut m = Module::fixture(Chain, 1)?.verify()?;
+    let x = m.bodies[0].x;
+    m.pool.edit(x).head = 0;
+    assert_eq!(m.audit(), Err(Invalid));
+    let mut m = Module::fixture(Join, 2)?.verify()?;
+    let phi = m.pool.at(m.bodies[0].branch).next;
+    let x = m.bodies[0].x;
+    m.pool.detach(phi * 2);
+    m.pool.attach(phi * 2, x); // still a well-linked occurrence
+    assert_eq!(m.audit(), Err(Invalid));
+    let mut m = Module::fixture(Flow, 5)?.verify()?;
+    m.run(|e| {
+        e.analyze()?;
+        Ok(())
+    })?;
+    m.bodies[0].facts.as_mut().unwrap().cells[0] = 255;
+    assert_eq!(m.audit(), Err(Invalid));
+    let mut m = Module::fixture(Chain, 1)?.verify()?;
+    let a = m.bodies[0].first;
+    m.pool.edit(a).serial = K::MAX;
+    m.run(|e| {
+        let i = e.next_add().unwrap();
+        let (x, _) = i.operands();
+        i.replace_with(x);
+        Ok(())
+    })?;
+    assert_eq!(m.bodies[0].free, 0);
+    m.audit()
+}
