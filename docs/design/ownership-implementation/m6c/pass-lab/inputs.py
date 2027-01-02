@@ -64,7 +64,7 @@ def source(key,n,k=0):
     return '\n'.join(a)
 def build():
     for key in 'clean prop fan alloc add dead star ident constant bits mem diamond chain dense mixed back nest many'.split():
-        for n in [1,4,8,16,32,64,128,256,512,1024,2048,4096,16384,65536]:
+        for n in [1,4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384,65536]:
             if (key in ('many','clean','prop','fan','alloc','diamond','mem') and n>1024) or (key=='dense' and n>64):continue
             if key=='many':text=''.join(source('clean',3,k) for k in range(n))
             else:text=source(key,n)

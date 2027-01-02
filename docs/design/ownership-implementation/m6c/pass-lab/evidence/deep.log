@@ -1,0 +1,11 @@
+Traceback (most recent call last):
+  File "/workspace/scratch/llvmkit-m6c/docs/design/ownership-implementation/m6c/pass-lab/run.py", line 109, in <module>
+    else:measure(name,*plan()[name])
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/llvmkit-m6c/docs/design/ownership-implementation/m6c/pass-lab/run.py", line 89, in measure
+    for _ in range(2 if k<=4 else 5):w.call(key,n,r)
+                                     ^^^^^^^^^^^^^^^
+  File "/workspace/scratch/llvmkit-m6c/docs/design/ownership-implementation/m6c/pass-lab/run.py", line 71, in call
+    if len(values)!=17:raise RuntimeError(self.name,key,n,s,self.p.poll())
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: ('ref-native', 'dom_chain', 8192, '', 20)
