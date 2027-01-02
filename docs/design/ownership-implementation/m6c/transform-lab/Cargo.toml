@@ -14,4 +14,4 @@ path = "client.rs"
 oracle=[]
 
 [lints.rust]
-unexpected_cfgs = { level="warn", check-cfg=["cfg(wide)", "cfg(linked)", "cfg(invalidate)", "cfg(tiny)", "cfg(flat)", "cfg(testfault)", "cfg(lazy)", "cfg(alloc_stats)", "cfg(unfused)"] }
+unexpected_cfgs = { level="warn", check-cfg=["cfg(xonly)", "cfg(wide)", "cfg(linked)", "cfg(invalidate)", "cfg(tiny)", "cfg(flat)", "cfg(testfault)", "cfg(lazy)", "cfg(alloc_stats)", "cfg(unfused)"] }

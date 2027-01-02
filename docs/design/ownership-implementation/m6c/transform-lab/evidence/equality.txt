@@ -1,0 +1,76 @@
+many 2 8 0 113 113 df6a1d781c5e1f 7ce4e955bb68f2
+many 17 68 0 147 147 678056ed375973 d9b2ec222082f2
+many 90 360 0 147 147 ce917ce9b9574f e7291d0b441af9
+chain 2 3 0 216 216 c291a2853fc340 7b10681b24d108
+chain 17 18 0 142 142 6662ac40726b86 a26a0c3d16ebd7
+chain 90 91 0 72 72 52bac699b9b8f4 d668b5038b3d34
+fan 2 3 0 242 242 1fd218688f5abb 27d04b16ba537c
+fan 17 18 0 46 46 64752ad7d86cbf 51cfb0f673cec2
+fan 90 91 0 82 82 2a8cd190275e9f bd67307955f59b
+cold 2 3 0 216 216 7b10681b24d108 7b10681b24d108
+cold 17 18 0 142 142 a26a0c3d16ebd7 a26a0c3d16ebd7
+cold 90 91 0 72 72 d668b5038b3d34 d668b5038b3d34
+calls 2 3 0 4 4 2c4fb7d65aec2e fed3a334a43811
+calls 17 18 0 4 4 02ab0b5c4f7f15 c3eccd2eee7fa2
+calls 90 91 0 4 4 c44dca2d154f9f 7460b0798b7b98
+join 2 4 0 210 210 b3c627f6d887f5 e9b9958ad8023a
+join 17 34 0 166 166 abf64dbac9e193 8a6b3e0f77b0aa
+join 90 180 0 166 166 f457adb8236ed9 0e0a34434d2e48
+flow 2 3 4 216 216 c291a2853fc340 7b10681b24d108
+flow 17 18 19 142 142 6662ac40726b86 a26a0c3d16ebd7
+flow 90 91 92 72 72 52bac699b9b8f4 d668b5038b3d34
+mixed 2 6 0 43 43 b5dca8597082fe 62cc4b5507ed93
+mixed 17 68 0 234 234 80e9a7e6f7315d db7675c8127a59
+mixed 90 358 0 234 234 845c359366c2b0 27919317fad53c
+production pair 4 ('16', '0') 214
+production pair 16 ('64', '0') 214
+production pair 64 ('256', '0') 214
+production pair 128 ('512', '0') 214
+8 builds many 31 124 0
+8 builds many 128 512 0
+8 builds many 513 2052 0
+8 builds chain 31 32 0
+8 builds chain 128 129 0
+8 builds chain 513 514 0
+8 builds fan 31 32 0
+8 builds fan 128 129 0
+8 builds fan 513 514 0
+8 builds cold 31 32 0
+8 builds cold 128 129 0
+8 builds cold 513 514 0
+8 builds calls 31 32 0
+8 builds calls 128 129 0
+8 builds calls 513 514 0
+8 builds join 31 62 0
+8 builds join 128 256 0
+8 builds join 513 1026 0
+8 builds flow 31 32 33
+8 builds flow 128 129 130
+8 builds flow 513 514 515
+8 builds mixed 31 123 0
+8 builds mixed 128 512 0
+8 builds mixed 513 2052 0
+work chain ('128', '0')
+work fan ('128', '0')
+work calls ('128', '0')
+work join ('254', '0')
+role chain ('128', '0')
+role fan ('128', '0')
+role calls ('128', '0')
+role join ('254', '0')
+dynamic chain ('128', '0')
+dynamic fan ('128', '0')
+dynamic calls ('128', '0')
+dynamic join ('254', '0')
+split chain ('128', '0')
+split fan ('128', '0')
+split calls ('128', '0')
+split join ('254', '0')
+audit chain ('128', '0')
+audit fan ('128', '0')
+audit calls ('128', '0')
+audit join ('254', '0')
+batch chain ('128', '129')
+batch fan ('128', '129')
+batch calls ('128', '2')
+batch join ('254', '3')

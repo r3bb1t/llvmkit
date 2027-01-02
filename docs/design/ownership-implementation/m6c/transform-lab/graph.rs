@@ -413,7 +413,7 @@ impl Module {
                 v = b.append(p, Add, self.two, self.three, 1)?;
                 for j in 0..3 {
                     b.append(p, Sub, v, x, 2 + 2 * j)?;
-                    v = b.append(p, Add, v, if j == 0 { x } else { y }, 3 + 2 * j)?;
+                    v = b.append(p, Add, v, if j == 0 || cfg!(xonly) { x } else { y }, 3 + 2 * j)?;
                 }
             }
             Join => {
