@@ -1,0 +1,51 @@
+rust-analyzer 1.96.0 (ac68faa 2026-05-25)
+int_add ```rust
+llvmkit_ir::ir_builder::IrBuilder
+```
+
+```rust
+impl<'m, 'ctx, B, F, S, R> IrBuilder<'m, 'ctx, B, F, S, R>
+pub fn int_add<W, Lhs, Rhs, Name>(&self, lhs: Lhs, rhs: Rhs, name: Name) -> IrResult<S::Output<IntValueId<W, B>>>
+where
+    Name: AsRef<str>,
+    W: IntWidth,
+    Lhs: IntoPositionedIntValue<'ctx, W, B, S>,
+    Rhs: IntoPositionedIntValue<'ctx, W, B, S>,
+    // Bounds from impl:
+    B: ModuleBrand + 'ctx,
+    F: IrBuilderFolder<'ctx, B>,
+    S: OrdinaryPosition,
+    R: ReturnMarker,
+```
+
+---
+
+Implements notable traits: `Future<Output = <fn int_add<'_, '_, {unknown}, {unknown}, {unknown}, {unknown}, {unknown}, {unknown}, {unknown}, {unknown}>(&IrBuilder<'_, '_, {unknown}, {unknown}, {unknown}, {unknown}>, {unknown}, {unknown}, {unknown}) -> Result<<{unknown} as Positioning>::Output<IntValueId<{unknown}, {unknown}>>, IrError> as Future>::Output>`, `Iterator<Item = <fn int_add<'_, '_, {unknown}, {unknown}, {unknown}, {unknown}, {unknown}, {unknown}, {unknown}, {unknown}>(&IrBuilder<'_, '_, {unknown}, {unknown}, {unknown}, {unknown}>, {unknown}, {unknown}, {unknown}) -> Result<<{unknown} as Positioning>::Output<IntValueId<{unknown}, {unknown}>>, IrError> as Iterator>::Item>`, `Read`, `Write`
+
+---
+
+Produce `add lhs, rhs`. Mirrors `IRBuilder::CreateAdd`.
+
+Operands share width `W` -- enforced at compile time by the
+type system. Either side accepts any [`crate::IntoIntValue<'ctx, W, B>`](https://docs.rs/llvmkit_ir/0.0.4/llvmkit_ir/int_width/trait.IntoIntValue.html):
+already-typed [`IntValue`](https://docs.rs/llvmkit_ir/0.0.4/llvmkit_ir/value/struct.IntValue.html)s, [`crate::ConstantIntValue`](https://docs.rs/llvmkit_ir/0.0.4/llvmkit_ir/constants/struct.ConstantIntValue.html)s, and
+Rust scalar literals (`5_i32`, `true`, ...) all work.
+
+Returns the storable [`IntValueId<W, B>`](https://docs.rs/llvmkit_ir/0.0.4/llvmkit_ir/value_id/struct.IntValueId.html) naming the
+result -- like every builder in this family. Pass it directly into the
+next builder call; take [`resolve`](https://docs.rs/llvmkit_ir/0.0.4/llvmkit_ir/ir_builder/struct.IrBuilder.html#method.resolve) when you need to *read*
+from it:
+
+```rust
+let sum = b.int_add::<i32, _, _, _>(x, 1_i32, "sum")?;
+let wide = b.int_mul::<i32, _, _, _>(sum, 2_i32, "wide")?; // operand: no view
+let ty = b.resolve(sum)?.ty();                                        // read: view
+```
+int_add_with_flags defn 1 ['ir_builder.rs:2726']
+append_unnamed_value_with refs 2 ['ir_builder.rs:12238', 'position.rs:948']
+push_instruction defn 1 ['instruction.rs:3808']
+append_instruction defn 1 ['basic_block.rs:1326']
+add_use refs 25 ['cfg.rs:654', 'cfg_edit_plan.rs:1132', 'constants.rs:2468', 'constants.rs:2482', 'constants.rs:2486', 'constants.rs:2496', 'demanded_bits.rs:1359', 'instruction.rs:2839', 'instruction.rs:3836', 'instruction.rs:3840', 'instructions.rs:3385', 'instructions.rs:3635']
+push_front defn 1 ['use_list.rs:85']
+ValueData refs 61 ['basic_block.rs:45', 'basic_block.rs:803', 'comparison.rs:22', 'function.rs:1201', 'function.rs:73', 'inline_asm.rs:170', 'inline_asm.rs:34', 'instruction.rs:3780', 'instruction.rs:3911', 'instruction.rs:3912', 'instruction.rs:74', 'instructions.rs:2529']
+InstructionKindData refs 1804 ['address_taken.rs:55', 'address_taken.rs:73', 'address_taken.rs:9', 'asm_writer.rs:1817', 'asm_writer.rs:1818', 'asm_writer.rs:1819', 'asm_writer.rs:1820', 'asm_writer.rs:1821', 'asm_writer.rs:1822', 'asm_writer.rs:1823', 'asm_writer.rs:1824', 'asm_writer.rs:1825']

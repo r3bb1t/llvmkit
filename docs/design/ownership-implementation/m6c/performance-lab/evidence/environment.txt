@@ -1,0 +1,91 @@
+Sat Jan  2 07:11:14 UTC 2027
+6fa05cc5dd433c2e7c6fd092c82b18733ca17d4f
+Linux 6.18.64 x86_64
+PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+NAME="Debian GNU/Linux"
+VERSION_ID="13"
+VERSION="13 (trixie)"
+Architecture:                            x86_64
+CPU(s):                                  5
+On-line CPU(s) list:                     0-4
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      1
+Core(s) per socket:                      5
+Hypervisor vendor:                       KVM
+L1d cache:                               96 KiB (3 instances)
+L1i cache:                               96 KiB (3 instances)
+L2 cache:                                3 MiB (3 instances)
+L3 cache:                                32 MiB (1 instance)
+NUMA node0 CPU(s):                       0-4
+Vulnerability L1tf:                      Not affected
+400000 100000
+17179869184
+Cpus_allowed_list:	0-4
+2
+breakpoint
+msr
+software
+rustc 1.96.0 (ac68faa20 2026-05-25)
+binary: rustc
+commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96
+commit-date: 2026-05-25
+host: x86_64-unknown-linux-gnu
+release: 1.96.0
+LLVM version: 22.1.2
+rust-analyzer 1.96.0 (ac68faa 2026-05-25)
+cargo 1.96.0 (30a34c682 2026-05-25)
+g++ (Debian 14.2.0-19) 14.2.0
+ldd (Debian GLIBC 2.41-12+deb13u4) 2.41
+libjemalloc2:amd64	5.3.0-3
+22.1.4
+OFF
+Release
+-lLLVMCore -lLLVMRemarks -lLLVMBitstreamReader -lLLVMBinaryFormat -lLLVMTargetParser -lLLVMSupport -lLLVMDemangle
+Rust standard initial dependency build under concurrent load
+
+real	2m48.005s
+user	2m46.469s
+sys	0m10.442s
+Rust native
+
+real	2m25.341s
+user	2m27.735s
+sys	0m13.635s
+release
+real	0m5.024s
+user	0m3.837s
+sys	0m1.157s
+native
+real	0m3.955s
+user	0m3.304s
+sys	0m0.643s
+core
+real	0m27.915s
+user	0m56.568s
+sys	0m2.855s
+LLVMCore source objects
+80
+C++ sizes and alignments
+Value 24 8
+User 24 8
+Use 32 8
+Instruction 72 8
+BinaryOperator 72 8
+ReturnInst 72 8
+PHINode 80 8
+SwitchInst 80 8
+CallInst 88 8
+LoadInst 80 8
+BasicBlock 80 8
+Function 136 8
+   text	   data	    bss	    dec	    hex	filename
+5691211	  61192	  19848	5772251	 5813db	llvm-release
+5690394	  60832	  19272	5770498	 580d02	llvm-native
+3837918	  49936	  18504	3906358	 3b9b36	llvm-core
+4466218	2369088	   3059	6838365	 68585d	rust-release
+4089713	2347112	   4138	6440963	 624803	rust-native
+10e6e7e95642faec21e5cfd32377a81635df244667bc1b79a8dc1f61a4cc0137  llvm-release
+b1ad7157e519a04c596607d00905eee3794dd91b47c8c5de35ab2332cfb34190  llvm-native
+e1de70dc4e94b6ed69cc6c16590288f0a186354d83fcc26b0effccd7b1430c3e  llvm-core
+6ff5a8e46b093668d9d2b27822efe56811ec80b6d1c7bbb5bb97e297fa16175b  rust-release
+749e67d65285e5597037b78d39e864c415f1f2b25c37c3f93f93068261f9a877  rust-native
