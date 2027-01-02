@@ -1,0 +1,24 @@
+slim-native 6.638
+slim-native row 32 align 4 edge 12 graph 184 id 16 local 24
+word-native 6.51
+word-native row 64 align 8 edge 24 graph 184 id 16 local 24
+loc-native 7.714
+loc-native row 32 align 4 edge 12 graph 232 id 16 local 24
+order-native 7.979
+order-native row 40 align 4 edge 12 graph 232 id 16 local 24
+math-native 7.92
+math-native row 44 align 4 edge 12 graph 232 id 16 local 24
+full-native 7.388
+full-native row 44 align 4 edge 12 graph 232 id 16 local 24
+block-native 6.155
+block-native row 44 align 4 edge 12 graph 240 id 16 local 24
+direct-native 6.578
+direct-native row 44 align 4 edge 12 graph 184 id 16 local 24
+large-native 6.359
+large-native row 80 align 8 edge 24 graph 232 id 16 local 24
+cache-native 6.077
+cache-native row 44 align 4 edge 12 graph 240 id 16 local 24
+full-release 1.101
+full-release row 44 align 4 edge 12 graph 232 id 16 local 24
+full-checked 5.664
+full-checked row 44 align 4 edge 12 graph 232 id 16 local 24

@@ -1,0 +1,116 @@
+guard-slim 1.047
+
+running 2 tests
+test pending_and_callback ... ok
+test generation_and_reclaim ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+guard-full 0.682
+
+running 2 tests
+test generation_and_reclaim ... ok
+test pending_and_callback ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+guard-block 0.894
+
+running 2 tests
+test generation_and_reclaim ... ok
+test pending_and_callback ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+guard-large 1.193
+
+running 2 tests
+test generation_and_reclaim ... ok
+test pending_and_callback ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+guard-direct 1.165
+
+running 2 tests
+test generation_and_reclaim ... ok
+test pending_and_callback ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+0 E0308 error[E0308]: mismatched types
+1 E0382 warning: variable does not need to be mutable
+2 E0521 warning: variable does not need to be mutable
+llvm-native slim-native high 256 257 256 03e198792da5d48b
+llvm-native slim-native repeat 256 257 0 981c244317e4bd73
+llvm-native slim-native bounded 256 257 1 2ca83dfdd8abb81a
+llvm-native slim-native fold 256 1 0 fbfae9cd728e7ce6
+llvm-native slim-native literal 256 257 0 067b9e3df155aa1c
+llvm-native word-native high 256 257 256 03e198792da5d48b
+llvm-native word-native repeat 256 257 0 981c244317e4bd73
+llvm-native word-native bounded 256 257 1 2ca83dfdd8abb81a
+llvm-native word-native fold 256 1 0 fbfae9cd728e7ce6
+llvm-native word-native literal 256 257 0 067b9e3df155aa1c
+llvm-native loc-native high 256 257 256 03e198792da5d48b
+llvm-native loc-native repeat 256 257 0 981c244317e4bd73
+llvm-native loc-native bounded 256 257 1 2ca83dfdd8abb81a
+llvm-native loc-native fold 256 1 0 fbfae9cd728e7ce6
+llvm-native loc-native literal 256 257 0 067b9e3df155aa1c
+llvm-native order-native high 256 257 256 03e198792da5d48b
+llvm-native order-native repeat 256 257 0 981c244317e4bd73
+llvm-native order-native bounded 256 257 1 2ca83dfdd8abb81a
+llvm-native order-native fold 256 1 0 fbfae9cd728e7ce6
+llvm-native order-native literal 256 257 0 067b9e3df155aa1c
+llvm-native math-native high 256 257 256 03e198792da5d48b
+llvm-native math-native repeat 256 257 0 981c244317e4bd73
+llvm-native math-native bounded 256 257 1 2ca83dfdd8abb81a
+llvm-native math-native fold 256 1 0 fbfae9cd728e7ce6
+llvm-native math-native literal 256 257 0 067b9e3df155aa1c
+llvm-native full-native high 256 257 256 03e198792da5d48b
+llvm-native full-native repeat 256 257 0 981c244317e4bd73
+llvm-native full-native bounded 256 257 1 2ca83dfdd8abb81a
+llvm-native full-native fold 256 1 0 fbfae9cd728e7ce6
+llvm-native full-native literal 256 257 0 067b9e3df155aa1c
+llvm-native block-native high 256 257 256 03e198792da5d48b
+llvm-native block-native repeat 256 257 0 981c244317e4bd73
+llvm-native block-native bounded 256 257 1 2ca83dfdd8abb81a
+llvm-native block-native fold 256 1 0 fbfae9cd728e7ce6
+llvm-native block-native literal 256 257 0 067b9e3df155aa1c
+llvm-native direct-native high 256 257 256 03e198792da5d48b
+llvm-native direct-native repeat 256 257 0 981c244317e4bd73
+llvm-native direct-native bounded 256 257 1 2ca83dfdd8abb81a
+llvm-native direct-native fold 256 1 0 fbfae9cd728e7ce6
+llvm-native direct-native literal 256 257 0 067b9e3df155aa1c
+llvm-native large-native high 256 257 256 03e198792da5d48b
+llvm-native large-native repeat 256 257 0 981c244317e4bd73
+llvm-native large-native bounded 256 257 1 2ca83dfdd8abb81a
+llvm-native large-native fold 256 1 0 fbfae9cd728e7ce6
+llvm-native large-native literal 256 257 0 067b9e3df155aa1c
+llvm-native cache-native high 256 257 256 03e198792da5d48b
+llvm-native cache-native repeat 256 257 0 981c244317e4bd73
+llvm-native cache-native bounded 256 257 1 2ca83dfdd8abb81a
+llvm-native cache-native fold 256 1 0 fbfae9cd728e7ce6
+llvm-native cache-native literal 256 257 0 067b9e3df155aa1c
+llvm-native full-native match
+high 256 1 256 257 256 run 5d26bcc8dba73e10
+bounded 256 1 256 257 1 run 35d9db6c7afd34b8
+repeat 256 1 256 257 0 run 17600dced2e636c2
+fold 256 1 256 1 0 run 2d7f5e4e83fadbaf
+literal 256 1 256 257 0 run 534c7799bebb4bf5
+high 4096 1 4096 4097 4096 run 059f4a274d9fbc3c
+bounded 4096 1 4096 4097 1 run ebce29ab2aa0a10f
+repeat 4096 1 4096 4097 0 run 8641409be03aa0a9
+fold 4096 1 4096 1 0 run 3ad23858671dcf51
+literal 4096 1 4096 4097 0 run 53ca7ce85f2731ad
+llvm-native full-native many
+continuous 4096 1 4096 4097 4096 run 059f4a274d9fbc3c
+reopen 4096 1 1 4097 4096 run 059f4a274d9fbc3c
+interleave 256 16 1 4112 4096 run 1343c0014e69782a
+serial 256 16 256 4112 4096 run 1343c0014e69782a
+frequency 4096 1 32 4097 4096 run 059f4a274d9fbc3c
+full-native block-native mixed 256 771 512 319d96859052ed3e
+full-native block-native churn 256 1 0 3ddd16c4593f1f82
+full-native block-native bind 256 257 256 03e198792da5d48b
+full-native block-native notes 256 257 256 03e198792da5d48b
+full-native block-native callback 256 257 256 03e198792da5d48b
+full-native block-native narrow 256 257 256 7bed686eb10170be

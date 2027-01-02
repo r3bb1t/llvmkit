@@ -1,0 +1,245 @@
+fixed 2.678
+tfixed 3.216
+tscan 3.586
+twide-release 4.569
+tc-typed_edit_surface 6.344
+
+running 19 tests
+test a_function_pass_builds_before_its_own_instruction ... ok
+test a_function_pass_cannot_build_before_another_functions_instruction ... ok
+test a_function_pass_cannot_build_into_another_function ... ok
+test a_function_pass_cannot_edit_an_orphan_blocks_terminator ... ok
+test a_function_pass_cannot_edit_another_functions_terminator ... ok
+test a_function_pass_cannot_redirect_onto_another_functions_block ... ok
+test callbr_redirect_default_retargets_default_edge ... ok
+test callbr_redirect_indirect_refuses_an_index_past_the_destinations ... ok
+test callbr_redirect_indirect_retargets_indirect_edge ... ok
+test cond_br_remove_else_collapses_to_br ... ok
+test cond_br_remove_then_collapses_to_br ... ok
+test edit_terminator_ret_is_uneditable ... ok
+test every_typed_narrowing_refuses_a_terminator_of_another_kind ... ok
+test invoke_redirect_normal_retargets_normal_edge ... ok
+test invoke_redirect_unwind_retargets_unwind_edge ... ok
+test switch_redirect_successor_rejects_non_case_target ... ok
+test switch_redirect_successor_retargets_case ... ok
+test switch_remove_successor_drops_case ... ok
+test switch_remove_successor_rejects_non_case_target ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+tc-ssa_publication 2.219
+
+running 8 tests
+test foreign_variable_types_and_bad_block_names_preserve_the_session ... ok
+test invalid_local_names_leave_cfg_and_phi_batches_untouched ... ok
+test older_predecessors_cannot_simplify_a_pending_phi ... ok
+test restored_state_rejects_a_retired_incomplete_phi ... ok
+test restored_state_rejects_abandoned_declarations_and_blocks ... ok
+test resumed_finish_rechecks_a_spliced_return ... ok
+test resumed_predecessors_keep_duplicate_branch_edges ... ok
+test ssa_definitions_require_a_local_or_global_definition ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+tc-derived_struct_schema 6.574
+
+running 32 tests
+test a_build_reports_only_field_emission_errors ... ok
+test a_confirmed_struct_keeps_its_name_and_so_do_its_fields ... ok
+test a_constant_struct_build_folds ... ok
+test a_constant_struct_field_read_folds ... ok
+test a_custom_field_kind_names_its_layout ... ok
+test a_derived_body_comes_from_its_field_layouts ... ok
+test a_derived_field_of_each_layout_reads_its_value ... ok
+test a_dynamic_module_reads_with_try ... ok
+test a_field_read_reports_only_field_emission_errors ... ok
+test a_field_type_is_not_shadowed_by_the_derive ... ok
+test a_hand_built_different_body_is_refused ... ok
+test a_narrowed_space_dyn_pointer_goes_through_try_build ... ok
+test a_nested_field_takes_a_derived_value ... ok
+test a_nested_schema_struct_keeps_its_name ... ok
+test a_pointer_field_takes_a_space_zero_pointer ... ok
+test a_raw_identifier_names_nothing_in_the_ir ... ok
+test a_read_only_proof_reaches_a_build_so_its_check_holds ... ok
+test a_retired_struct_cannot_hold_a_schema_name ... ok
+test a_stale_id_is_refused_by_try_build ... ok
+test a_struct_a_schema_value_checked_keeps_its_name ... ok
+test a_struct_a_typed_signature_checked_keeps_its_name ... ok
+test a_struct_no_schema_holds_can_be_renamed ... ok
+test derive_build_accepts_fields_named_like_helper_parameters ... ok
+test derive_builds_nested_named_structs_and_accessors ... ok
+test derive_struct_fields_unpacks_top_level_fields ... ok
+test derive_supports_name_override_and_packed ... ok
+test derive_try_from_raw_ir_values ... ok
+test derived_field_selectors_preserve_declared_schema ... ok
+test derived_fields_keep_their_types_before_a_terminator ... ok
+test rejected_pass_registration_leaves_nested_names_available ... ok
+test renaming_a_schema_struct_is_refused_with_constant_folder ... ok
+test renaming_a_schema_struct_is_refused_with_no_folder ... ok
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+tc-builder_typed_call 3.032
+
+running 12 tests
+test build_call_dyn_rejects_wrong_argument_count ... ok
+test build_call_dyn_rejects_wrong_argument_type ... ok
+test build_indirect_call_dyn_int_marker_against_void_fn_type_reports_asymmetric_mismatch ... ok
+test build_varargs_call_printf_shape_two_fixed_args_and_int_tail ... ok
+test typed_call_float_result_feeds_fadd_and_ret ... ok
+test typed_call_full_module_print_equals_dyn_call_full_module_print ... ok
+test typed_call_pointer_result_feeds_ret ... ok
+test typed_call_result_feeds_int_add_and_ret_with_no_try_into ... ok
+test typed_call_void_result_is_unit ... ok
+test typed_call_with_config_void_result_is_unit ... ok
+test typed_indirect_call_full_module_print_equals_dyn_indirect_call_full_module_print ... ok
+test typed_invoke_wires_multiple_argument_operands_in_order ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+tc-address_space_pointers 2.46
+
+running 21 tests
+test a_function_defaults_to_the_program_address_space ... ok
+test a_function_operand_prints_its_address_space ... ok
+test a_global_string_is_a_private_constant_byte_array ... ok
+test a_missing_global_is_declared_in_the_default_globals_address_space ... ok
+test a_null_constant_is_in_its_types_address_space ... ok
+test a_pointer_compare_refuses_two_address_spaces ... ok
+test a_pointer_variable_keeps_its_address_space ... ok
+test a_ptr_call_result_is_in_the_callees_address_space ... ok
+test a_ptr_field_is_in_its_address_space ... ok
+test a_typed_alloca_is_in_its_space_and_the_default_is_dyn ... ok
+test a_typed_pointer_keeps_its_address_space ... ok
+test a_typed_pointer_type_carries_its_address_space ... ok
+test an_address_space_holds_24_bits ... ok
+test an_instruction_accessor_reads_a_dyn_pointer ... ok
+test casts_take_the_destination_types_address_space ... ok
+test gep_select_phi_and_casts_keep_their_address_space ... ok
+test narrowing_a_dyn_pointer_checks_its_address_space ... ok
+test pointer_load_names_the_space_it_loads ... ok
+test ptr_means_address_space_zero ... ok
+test upstream_global_create_address_space ... ok
+test upstream_ir_builder_create_global_string ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+tc-instruction_typed_operands 1.305
+
+running 5 tests
+test binop_and_cmp_groupings ... ok
+test classify_is_total ... ok
+test direct_call_callee_is_direct ... ok
+test indirect_call_callee_is_indirect ... ok
+test load_pointer_operand_is_typed ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+tc-function_declaration_authority 1.036
+
+running 4 tests
+test custom_validation_can_refuse_the_typed_facade_after_publication ... ok
+test indirect_call_checks_the_marker_before_emission ... ok
+test return_schema_cannot_bypass_the_static_marker ... ok
+test typed_declaration_checks_arity_before_publication ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+tc-semantic_integer_instructions 0.892
+
+running 4 tests
+test arithmetic_outcomes_preserve_shape_and_admit_identity ... ok
+test division_shift_and_bitwise_outcomes_keep_folding_and_instruction_identity ... ok
+test protected_dynamic_integer_pairs_compose_after_one_width_check ... ok
+test typed_vector_arithmetic_refuses_both_operands_from_a_foreign_owner ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+tc-builder_typed_memory 2.066
+
+running 9 tests
+test field_gep_projects_field_type_at_compile_time ... ok
+test pass_builder_uses_registered_layouts_without_defining_types ... ok
+test protected_record_arithmetic_retains_schema_and_availability ... ok
+test protected_record_load_and_store_reuse_address_and_value_admission ... ok
+test protected_stack_checks_the_amdgpu_allocation_space_before_registration ... ok
+test protected_stack_field_preserves_the_access_schema_and_address_space ... ok
+test protected_store_refuses_a_swifterror_value_at_admission ... ok
+test typed_alloca_load_store_round_trip_prints_identically_to_erased ... ok
+test unnamed_record_construction_retains_the_address_schema_across_a_rust_loop ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+tc-ssa_builder 7.267
+
+running 37 tests
+test a_cloned_state_restores_the_variable_environment ... ok
+test a_state_opened_for_another_function_is_refused ... ok
+test branch_to_sealed_block_rejected ... ok
+test create_block_appends_named_block_to_function ... ok
+test dead_block_poison_read_user_is_rerouted_to_poison ... ok
+test dead_cycle_phi_names_the_actual_strict_variable_not_same_type_poison ... ok
+test dead_cycle_poison_read_with_live_user_resolves_to_poison ... ok
+test declare_var_family_covers_every_category_and_variant ... ok
+test diamond_merge_places_single_phi_at_join ... ok
+test double_seal_rejected ... ok
+test dyn_float_var_wrong_kind_def_rejected ... ok
+test dyn_int_var_wrong_width_def_rejected ... ok
+test every_auto_ssa_module_verifies ... ok
+test every_well_defined_generated_module_verifies ... ok
+test finish_reports_unfilled_block ... ok
+test finish_while_positioned_names_the_open_block ... ok
+test for_function_rejects_function_with_existing_body ... ok
+test for_function_succeeds_on_empty_function ... ok
+test foreign_variable_rejected ... ok
+test loop_backedge_completes_incomplete_phi_on_seal ... ok
+test pointer_var_wrong_addrspace_def_rejected ... ok
+test poison_variable_reads_poison_on_undef_path ... ok
+test seal_block_rejects_block_from_different_builder ... ok
+test seal_block_succeeds_once_then_errors ... ok
+test sealed_single_pred_cycle_read_errors_for_strict_variable ... ok
+test sealed_single_pred_cycle_read_resolves_poison_variable ... ok
+test second_terminator_on_a_finished_block_is_unpositioned ... ok
+test single_pred_read_emits_no_phi ... ok
+test ssa_block_label_round_trips_to_basic_block_label ... ok
+test strict_use_before_def_is_typed_error ... ok
+test switch_dyn_condition_bad_width_case_rejected_before_emit ... ok
+test switch_records_one_edge_per_case_occurrence ... ok
+test switch_to_block_rejects_already_filled_block ... ok
+test trivial_tail_phi_preserves_debug_records_until_its_successor_exists ... ok
+test undef_schedules_only_ever_yield_typed_undefined_variable_error ... ok
+test unpositioned_def_is_a_typed_runtime_error ... ok
+test with_folder_for_function_accepts_custom_folder ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+tc-block_call_typed 2.599
+
+running 7 tests
+test block_call_convenience_two_params_verifies ... ok
+test build_br_call_seeds_typed_head_phi_and_verifies ... ok
+test build_cond_br_call_distinct_schemas_per_edge ... ok
+test build_cond_br_call_two_targets_verify ... ok
+test erased_build_br_with_args_still_works ... ok
+test erased_head_phi_retires_typed_block_id_and_call ... ok
+test typed_empty_parameters_retire_without_adding_automatic_incomings ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+tc-analysis_basic 1.276
+
+running 12 tests
+test a_dependency_is_asked_through_its_own_hook ... ok
+test dominator_tree_analysis_caches_and_cfg_preserves ... ok
+test each_hook_is_asked_once_per_invalidation ... ok
+test function_analysis_runs_once_caches_and_invalidates ... ok
+test hooks_that_ask_for_each_other_are_a_cycle ... ok
+test invalidation_returns_early_when_the_whole_set_is_preserved ... ok
+test invalidator_reports_missing_cached_dependency ... ok
+test module_analysis_runs_once_caches_and_invalidates ... ok
+test module_level_invalidation_honors_fam_proxy_and_function_set ... ok
+test preserved_analyses_checker_behavior ... ok
+test preserved_analyses_explicit_keys_intersect_and_abandon ... ok
+test the_default_result_hook_asks_whether_its_analysis_is_preserved ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
