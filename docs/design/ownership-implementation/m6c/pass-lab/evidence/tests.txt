@@ -1,0 +1,163 @@
+analysis_preservation
+
+running 22 tests
+test a_saved_patch_report_cannot_preserve_a_reshaped_cfg ... ok
+test cfg_verification_is_independent_of_cached_analyses ... ok
+test insert_phi_into_merge_block_verifies ... ok
+test insert_phi_rejects_incomplete_incomings ... ok
+test insert_phi_rejects_non_dominating_incoming ... ok
+test insert_phi_typed_into_merge_block_verifies ... ok
+test insert_phi_typed_rejects_empty_incomings ... ok
+test mid_reshape_verifies_dominance_before_invoking_repair ... ok
+test redirect_edge_rejects_cond_br_already_reaching_new ... ok
+test redirect_edge_rejects_wrong_arity ... ok
+test redirect_edge_rejects_wrong_type ... ok
+test redirect_edge_retargets_a_cond_br_arm ... ok
+test redirect_edge_retargets_an_unconditional_br ... ok
+test redirect_edge_retargets_and_seeds_new_phi ... ok
+test redirect_then_keeps_surviving_parallel_edge_phi_incoming ... ok
+test redirect_then_on_cond_br_with_both_arms_to_same_retargets_one ... ok
+test remove_edge_collapses_cond_br_to_br ... ok
+test remove_then_keeps_surviving_parallel_edge_phi_incoming ... ok
+test remove_then_on_cond_br_with_both_arms_to_same_collapses ... ok
+test reshape_pass_preserves_and_repairs_dominator_tree ... ok
+test split_block_refuses_an_instruction_of_another_block_without_mutating ... ok
+test split_block_rewrites_successor_phi_incoming ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+dominator_tree_basic
+
+running 5 tests
+test duplicate_edges_do_not_dominate_successor ... ok
+test invoke_result_dominates_normal_destination_but_not_unwind ... ok
+test phi_operands_are_dominated_on_incoming_edges ... ok
+test reachable_and_unreachable_block_dominance ... ok
+test same_block_instruction_order_and_unreachable_use_semantics ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+analysis_basic
+
+running 12 tests
+test a_dependency_is_asked_through_its_own_hook ... ok
+test dominator_tree_analysis_caches_and_cfg_preserves ... ok
+test each_hook_is_asked_once_per_invalidation ... ok
+test function_analysis_runs_once_caches_and_invalidates ... ok
+test hooks_that_ask_for_each_other_are_a_cycle ... ok
+test invalidation_returns_early_when_the_whole_set_is_preserved ... ok
+test invalidator_reports_missing_cached_dependency ... ok
+test module_analysis_runs_once_caches_and_invalidates ... ok
+test module_level_invalidation_honors_fam_proxy_and_function_set ... ok
+test preserved_analyses_checker_behavior ... ok
+test preserved_analyses_explicit_keys_intersect_and_abandon ... ok
+test the_default_result_hook_asks_whether_its_analysis_is_preserved ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+analysis_providers
+
+running 2 tests
+test recursive_dependency_does_not_publish_a_result ... ok
+test replacement_expires_dependents_in_the_configured_bundle ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+single_pass_driver
+
+running 3 tests
+test inspect_function_pass_stays_verified_and_runs ... ok
+test inspect_module_pass_stays_verified_and_runs ... ok
+test rewrite_module_pass_downgrades_and_mutates ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+typed_edit_surface
+
+running 19 tests
+test a_function_pass_builds_before_its_own_instruction ... ok
+test a_function_pass_cannot_build_before_another_functions_instruction ... ok
+test a_function_pass_cannot_build_into_another_function ... ok
+test a_function_pass_cannot_edit_an_orphan_blocks_terminator ... ok
+test a_function_pass_cannot_edit_another_functions_terminator ... ok
+test a_function_pass_cannot_redirect_onto_another_functions_block ... ok
+test callbr_redirect_default_retargets_default_edge ... ok
+test callbr_redirect_indirect_refuses_an_index_past_the_destinations ... ok
+test callbr_redirect_indirect_retargets_indirect_edge ... ok
+test cond_br_remove_else_collapses_to_br ... ok
+test cond_br_remove_then_collapses_to_br ... ok
+test edit_terminator_ret_is_uneditable ... ok
+test every_typed_narrowing_refuses_a_terminator_of_another_kind ... ok
+test invoke_redirect_normal_retargets_normal_edge ... ok
+test invoke_redirect_unwind_retargets_unwind_edge ... ok
+test switch_redirect_successor_rejects_non_case_target ... ok
+test switch_redirect_successor_retargets_case ... ok
+test switch_remove_successor_drops_case ... ok
+test switch_remove_successor_rejects_non_case_target ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+dead_code_elimination
+
+running 6 tests
+test ignored_assumption_bundle_has_a_typed_tag ... ok
+test optimizer_pipeline_skips_optional_passes_on_optnone ... ok
+test preserves_debug_labels_during_dead_code_elimination ... ok
+test respects_constrained_fp_exception_behavior ... ok
+test respects_explicit_allocation_contracts ... ok
+test salvages_debug_uses_before_retiring_definitions ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+memory_ssa
+
+running 8 tests
+test control_assume_has_no_memory_node ... ok
+test eliminates_only_across_the_disjoint_array_slot ... ok
+test load_replacements_require_the_original_function ... ok
+test memory_access_lookup_respects_module_and_block_boundaries ... ok
+test memory_phi_includes_a_forward_unreachable_predecessor ... ok
+test memory_phis_keep_loop_backedges_and_duplicate_edges ... ok
+test ordered_load_is_a_clobber ... ok
+test stale_load_replacements_are_refused_before_any_rewrite ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+cfg_edit_plan
+
+running 10 tests
+test applies_cyclic_new_blocks_and_a_switch_with_duplicate_targets ... ok
+test cfg_plans_recheck_explicit_analysis_and_computation_premises ... ok
+test empty_replacements_leave_the_editor_clean ... ok
+test rejected_cfg_plan_keeps_ir_and_analysis_updates_untouched ... ok
+test rejects_stale_terminator_and_foreign_reservations ... ok
+test removes_a_dead_predecessor_and_refuses_a_referenced_block ... ok
+test restored_debug_arguments_expire_terminator_replacements ... ok
+test restoring_branch_destination_does_not_refresh_a_plan ... ok
+test rewriting_a_condition_expires_the_observed_branch ... ok
+test split_observes_layout_after_name_conversion ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+iterated_dominance_frontier
+
+running 8 tests
+test alloca_liveness_carries_a_store_to_the_next_loop_iteration ... ok
+test alloca_liveness_prunes_dead_join ... ok
+test alloca_liveness_reaches_the_join_with_an_uninitialized_path ... ok
+test alloca_placement_rejects_another_function ... ok
+test idf_determinism ... ok
+test idf_refuses_blocks_outside_its_function ... ok
+test liveness_keeps_a_phi_for_a_read_that_can_be_undef ... ok
+test liveness_prunes_dead_phi_placement ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+ssa_repair
+
+running 3 tests
+test inserts_and_reuses_a_self_referencing_loop_phi ... ok
+test repairs_a_diamond_and_reuses_the_matching_phi ... ok
+test resolves_before_local_definition_and_handles_an_unreachable_cycle ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
