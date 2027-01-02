@@ -1,0 +1,14 @@
+kit one 0 ['53', '17'] one pre-verify hit mask 1 total provider starts 4
+all one 0 ['53', '17'] one pre-verify hit mask 1 total provider starts 4
+kit each 0 ['53', '17'] each pre-verify hit mask 1 total provider starts 4
+all each 0 ['53', '17'] each pre-verify hit mask 1 total provider starts 4
+kit rauw 0 ['53', '17'] rauw pre-verify hit mask 1 total provider starts 4
+all rauw 0 ['53', '17'] rauw pre-verify hit mask 1 total provider starts 4
+kit insert 0 ['54', '17'] insert pre-verify hit mask 1 total provider starts 4
+all insert 0 ['54', '17'] insert pre-verify hit mask 1 total provider starts 4
+kit split 0 ['54', '17'] split pre-verify hit mask 1 total provider starts 4
+all split 0 ['54', '17'] split pre-verify hit mask 1 total provider starts 4
+kit meta 0 ['53', '16'] meta pre-verify hit mask 0 total provider starts 4
+all meta 0 ['53', '16'] meta pre-verify hit mask 0 total provider starts 4
+kit refuse 0 ['53', '16'] refuse pre-verify hit mask 0 total provider starts 4
+all refuse 0 ['53', '16'] refuse pre-verify hit mask 0 total provider starts 4
