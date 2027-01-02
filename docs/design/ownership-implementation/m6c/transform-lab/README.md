@@ -2,6 +2,16 @@
 
 Base [e16d353f](https://github.com/r3bb1t/llvmkit/commit/e16d353f84297008cb26edd6ef288b288cc5ca4c). [Consolidated obligations](../architecture.md), [consumer API](../consumer-review/REVIEW.md), [construction](../performance-lab/RESULTS.md), [dense rows](../dense-lab/RESULTS.md), [pass baseline](../pass-lab/RESULTS.md) and [validity-preserving edits](../pass-design/DESIGN.md) apply. Experiments only. No changes to the production API, D1–D18, CI or M7.
 
+## Start here
+
+**[Recommendation and measurements](RESULTS.md)** · **[Consumer API and fallibility matrix](CONTRACT.md)** · [Analysis, verification and D18](INVARIANTS.md) · [Sources](SOURCES.md) · [Reproduction](REPLAY.md) · [Test register](UPSTREAM.md).
+
+[Phone PDF](brief.pdf) · [Download the interactive review](index.html) and open the saved file in a browser. GitHub may show raw HTML instead. The review embeds the actual code, LSP responses and 506 measured cases. The chart below is a static preview.
+
+![LLVMKit, matched transformations on the fixed-page prototype, and limits of the comparison](summary.png)
+
+The compact program deliberately supports a small LLVM language. Do not treat it as a migration patch. The literal replacement loop is in [client.rs](client.rs), a broader consumer in [opclient.rs](opclient.rs), the wrong but well-formed rewrite in [wrong.rs](wrong.rs), a nested interruption counterexample in [interrupt.py](interrupt.py), and the native overlay interventions in [real.py](real.py).
+
 ## Protocol and checkpoints
 
 1. Test the literal replacement loop, including independent cursors sharing a Rust type, and pin a real upstream exception. A candidate has to admit the actual relationship before it can consume it. [Evidence](evidence/boundary.txt) · [provenance](UPSTREAM.md).
@@ -31,3 +41,5 @@ The scratch directory X is independent of every checkout. Start with the environ
 13. Final back-to-back retest after adding the general role editor. `for b in final-fixed-splice-reverse final-flat-splice-reverse; do python3 build.py "$b"; done` then `python3 confirm.py check timeall` and `python3 ../pass-lab/stats.py`. The 500 cases now include the direct flat/fixed comparison, up to 65,536 steps, repeated pipelines and an alternate user-defined match. [Confirmation](evidence/final.txt).
 
 14. `python3 exact.py` compares full-width results for every function of eight fixture families before and after eight rounds, with six inputs and three workers. [2,016 scalar checks plus large canonical comparisons](evidence/exact.txt). `python3 report.py`, `python3 check_report.py` and `python3 brief.py` regenerate the offline review. [Interactive checks](evidence/render.txt) and [phone preview](summary.png).
+
+15. Final paired baseline check with `python3 trials.py stock operation`. Production, previous modified copy and LLVM directly paired on the same small inputs. Updated stats, mobile review and PDF. **33,024 pairs, 506 cases, 210 session pairs, 35 trials.** Use `python3 package.py /new/path/transform-review.zip` from a committed checkout for a checksum-verified standalone package. The final worktree is confined to this lab.

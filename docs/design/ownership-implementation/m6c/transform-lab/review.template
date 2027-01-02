@@ -41,14 +41,14 @@ details{border-top:1px solid var(--line);padding:11px 0}summary{cursor:pointer;f
 <p class="large">A pass can use a current operand directly. Picking the <b>right</b> operand is still the author’s job.</p>
 <nav><a href="#times">Speed</a><a href="#rust">Rust editor</a><a href="#analysis">Analysis</a><a href="#memory">Memory</a><a href="#lab">All pairs</a></nav>
 <section id="times"><div class="label">01 / Speed · Lower is faster</div><h2>Two different comparisons</h2>
-<div class="duo"><div class="tile warm"><h4>Earlier LLVMKit copy</h4><div class="big loss" id="old"></div><b>of LLVM’s time</b><p>1,024 small functions. Real InstSimplify + DCE with earlier verification and cache changes. LLVM still wins.</p></div>
+<div class="tri"><div class="tile warm"><h4>Production code</h4><div class="big loss" id="prod"></div><b>of LLVM’s time</b><p>64 small functions, InstSimplify + DCE. Repeated verification makes the cost rise with module size.</p></div><div class="tile warm"><h4>Earlier LLVMKit copy</h4><div class="big loss" id="old"></div><b>of LLVM’s time</b><p>1,024 small functions. Real InstSimplify + DCE with earlier verification and cache changes. LLVM still wins.</p></div>
 <div class="tile"><h4>Compact Rust experiment</h4><div class="big win" id="new"></div><b>of matching C++ time</b><p>2,048 mixed functions. Same narrow rewrites on two different graphs. This does not measure a full optimizer.</p></div></div>
 <h3>Matched algorithms on LLVM IR</h3>
 <p>Choose the Rust storage. The vertical line marks LLVM at 1×. Each row has its own measured pair and a 95% interval.</p>
 <div class="tabs" id="layouts"><button data-v="match">First pages</button><button data-v="finalfixed">Fixed pages</button><button data-v="finalflat">Flat</button></div>
 <div id="bars"></div>
 <p class="small">2,048 units, one round. The unit is a function for mixed, named and repeated-edge cases. Otherwise it is a step in one function. All measurements include actual edits and use maintenance. No full audit inside these actions.</p>
-<details><summary>Why the difference?</summary><p>The compact model has ordered occurrence links, exact IDs, per-function data, implicit authority and no allocating operand snapshots. Only its admitted grammar is implemented. Both matching passes omit general LLVM simplification, debug salvage and arbitrary CFG surgery. The C++ worker still pays LLVM’s object and naming costs.</p><p>The baseline production action took 21.1 ms at 64 functions. The earlier modified LLVMKit copy took about 0.67 ms and LLVM about 0.16 ms in another session. The compact model changes both storage and scope.</p></details>
+<details><summary>Why the difference?</summary><p>The compact model has ordered occurrence links, exact IDs, per-function data, implicit authority and no allocating operand snapshots. Only its admitted grammar is implemented. Both matching passes omit general LLVM simplification, debug salvage and arbitrary CFG surgery. The C++ worker still pays LLVM’s object and naming costs.</p><p>Production took 21.5 ms vs LLVM’s 0.17 ms for 64 functions. The earlier modified copy took about 0.67 ms vs 0.16 ms at the same size in a different trial. The compact model changes both storage and scope.</p></details>
 </section>
 <section><div class="label">Scaling · fixed pages</div><h2>As one function grows</h2>
 <label>Choose a workload<select id="scale"></select></label><div id="curve"></div><p class="small">Each bar shows time per step for the Rust action. The labels include the corresponding C++ time on LLVM. A chain step starts with three arithmetic instructions. The largest cases have 12 pairs, so treat them as stress tests.</p>
@@ -90,6 +90,7 @@ const ratio=m=>m.ratio[1],x=v=>v<.01?v.toFixed(5):v.toFixed(2),usec=v=>(v<1000?v
 function tabs(id,f,initial){const a=[...$(id).querySelectorAll('button')];for(let b of a){b.onclick=()=>{a.forEach(k=>k.setAttribute('aria-pressed',String(k===b)));f(b.dataset.v)}}a[initial||0].click()}
 function row(label,val,top,number,note='',ref=0){
 return '<div class="row"><div class="stat"><span>'+label+'</span><span>'+number+'</span></div><div class="track">'+(ref?'<span class="line" style="left:'+100*ref/top+'%"></span>':'')+'<div style="width:'+100*val/top+'%;'+(!ref?'background:var(--ref)':'')+'" class="bar '+(val>1?'over':'')+'"></div></div><small>'+note+'</small></div>'}
+$('prod').textContent=x(ratio(find('stock','pipe_many',64).wall))+'×';
 $('old').textContent=x(ratio(find('gap','pipe_many',1024).wall))+'×';
 $('new').textContent=Math.round(100*ratio(find('finalfixed','run_mixed',2048).wall))+'%';
 tabs('layouts',t=>{$('bars').innerHTML=Object.entries(labels).map(([k,label])=>{
@@ -109,7 +110,7 @@ $('scale').onchange();
 options('heap',Object.entries(labels));
 $('heap').onchange=()=>{let h=heap[$('heap').value];
 $('mem').innerHTML=[['matched-release','LLVM'],['tx-profile','First pages'],['tx-diagkey','Fixed + keys']].map(([k,name])=>row(name,h[k],Math.max(...Object.values(h)),(h[k]/1024).toFixed(1)+' KiB')).join('')};$('heap').onchange();
-const descriptions={match:'First pages vs LLVM',endflat:'Flat + ordered moves',endfixed:'Fixed + ordered moves',finalfixed:'Fixed · final vs LLVM',finalflat:'Flat · final vs LLVM',direct:'Flat vs fixed directly',patterns:'Generic vs add visitor',legacy:'Production vs restricted',gap:'Earlier copy vs LLVM',intervene:'Real pass interventions',oldnew:'Revised copy vs LLVM',expire:'Analysis strategies',parts:'Component passes',api:'Editor alternatives',generic:'Static vs dynamic',standard:'Standard release',largest:'Initial stress',replay:'X-only vs built-ins',store:'X-only vs earlier copy'};
+const descriptions={stock:'Production vs LLVM',operation:'Earlier copy vs production',match:'First pages vs LLVM',endflat:'Flat + ordered moves',endfixed:'Fixed + ordered moves',finalfixed:'Fixed · final vs LLVM',finalflat:'Flat · final vs LLVM',direct:'Flat vs fixed directly',patterns:'Generic vs add visitor',legacy:'Production vs restricted',gap:'Earlier copy vs LLVM',intervene:'Real pass interventions',oldnew:'Revised copy vs LLVM',expire:'Analysis strategies',parts:'Component passes',api:'Editor alternatives',generic:'Static vs dynamic',standard:'Standard release',largest:'Initial stress',replay:'X-only vs built-ins',store:'X-only vs earlier copy'};
 options('trial',[...new Set(data.map(a=>a.trial))].sort().map(t=>[t,descriptions[t]||t]));
 let cases=[];
 function show(){

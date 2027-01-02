@@ -12,6 +12,8 @@ def plan():
     old=[]
     more('pipe_many',[16,64],1,16,to=old)
     more('pipe_many',[128,512,1024],1,6,to=old)
+    groups['stock']=('ref-core','kit-native',old[:3])
+    groups['operation']=('kit-native','narrow',old[:3])
     groups['legacy']=('kit-native','tx-xonly',old[:3])
     groups['gap']=('ref-core','narrow',old)
     groups['replay']=('ref-core','tx-xonly',old)

@@ -23,7 +23,7 @@ aside{padding:14px 16px;background:#dceee7;border-radius:12px;margin:15px 0}asid
 </style>
 <article><main><small>LLVMKit &nbsp; / &nbsp; Transformations &nbsp; · &nbsp; 1 of 3</small>
 <h1>How fast could<br>passes run?</h1>
-<aside class="bad"><b>The broader LLVMKit copy still took 5.66× LLVM’s time.</b> At 1,024 small functions, this version already avoids repeated full verification on the fixture.</aside>
+<aside class="bad"><b>Production took 119× LLVM’s pass time at 64 functions.</b> The earlier copy reduced this to 4.18× at 64. It still took 5.66× at 1,024 functions after avoiding repeated full verification on the fixture.</aside>
 <h2>A different test of physical storage</h2>
 <p>The compact, fixed-page model and C++ on LLVM ran the same restricted transformations. Shorter bars are better. The right edge is LLVM at 1×.</p>
 @chart@
@@ -48,7 +48,7 @@ aside{padding:14px 16px;background:#dceee7;border-radius:12px;margin:15px 0}asid
 <h2>Measure the whole system</h2>
 <p>At 512 functions, saving one allocation per function removed 512 of 43,508 allocations from the earlier copy. The combined timing interval still included no change. At eight rounds the fixed-page chain also had no clear lead over LLVM.</p>
 <aside><b>Before migration</b><br>Cover every affected verifier rule and exceptional user. Prove total publication or consume the editor around interruptible work. Preserve independent verification and repeat the comparison on general pipelines.</aside>
-<p class="note">@pairs@ randomized pairs, two placements, six process pairs per trial. Median guest steal was 29.46%. Full timings and exclusions accompany the interactive report.</p>
+<p class="note">@pairs@ randomized pairs, two placements, six process pairs per trial. Median guest steal was 29.0%. Full timings and exclusions accompany the interactive report.</p>
 </main><footer>Read CONTRACT.md, INVARIANTS.md and RESULTS.md in the archive.</footer></article>"""
 doc=template.replace('@chart@',chart).replace('@snippet@',html.escape(snippet)).replace('@pairs@',f"{sum(q['pairs'] for q in rows):,}")
 with sync_playwright() as p:
