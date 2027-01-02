@@ -9,3 +9,5 @@ Base [e16d353f](https://github.com/r3bb1t/llvmkit/commit/e16d353f84297008cb26edd
 3. Reconcile exported signatures with D8 and D18. Keep the numbers from full LLVMKit separate from the integrated experiment and compare the same algorithm on LLVM as well as native built-in passes. Preserve raw runs, failure cases and editor evidence.
 
 The scratch directory X is independent of every checkout. Start with the environment in [the previous replay](../pass-design/REPLAY.md), then set `export X=$W/transforms` and `mkdir -p "$X" evidence data`. First control from this directory is `python3 boundary.py`. The earlier linker maps were compressed after verifying content. Cargo caches were retained.
+
+4. [Matched LLVM worker](reference.cpp) · run `bash reference.sh release` and `bash reference.sh core` using the earlier Core and LLVM environment. [Link selection](evidence/link.txt). Both standalone workers build NoFolder inputs, apply the same family of small passes, independently verify before and after, and support writing the IR. The paired run excludes file IO.
