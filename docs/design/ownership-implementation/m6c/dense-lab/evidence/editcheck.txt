@@ -1,0 +1,12 @@
+baseedit 7.685
+indexedit 7.241
+tileedit 6.705
+late-release baseedit indirect 256 257 256 9fd309201fc9117a
+late-release indexedit indirect 256 257 256 9fd309201fc9117a
+late-release tileedit indirect 256 257 256 9fd309201fc9117a
+late-release baseedit middle 256 256 255 8050ad1fcd6fa600
+late-release indexedit middle 256 256 255 8050ad1fcd6fa600
+late-release tileedit middle 256 256 255 8050ad1fcd6fa600
+late-release baseedit prune 256 129 128 49ba870fcdfc62e3
+late-release indexedit prune 256 129 128 49ba870fcdfc62e3
+late-release tileedit prune 256 129 128 49ba870fcdfc62e3

@@ -1,0 +1,66 @@
+slot-tests 1.808
+
+running 3 tests
+test generation_and_reclaim ... ok
+test recycled_before_older_live_row ... ok
+test pending_and_callback ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+slot-native 6.267
+llvm-native slot-native high 4096 4097 4096 15906f8c9d15a497
+llvm-native slot-native bounded 4096 4097 1 439a4acbb8c748b6
+llvm-native slot-native repeat 4096 4097 0 829976d724f30a10
+llvm-native slot-native fold 4096 1 0 5705dff2bc9cf0e8
+llvm-native slot-native literal 4096 4097 0 1bc962d67eb36c20
+full-native slot-native churn 256 1 0 3ddd16c4593f1f82
+full-native slot-native mixed 256 771 512 319d96859052ed3e
+full-native slot-native bind 256 257 256 03e198792da5d48b
+full-native slot-native notes 256 257 256 03e198792da5d48b
+full-native slot-native callback 256 257 256 03e198792da5d48b
+full-native slot-native narrow 256 257 256 7bed686eb10170be
+slot-checked 5.79
+llvm-native slot-checked high 4096 4097 4096 15906f8c9d15a497
+llvm-native slot-checked bounded 4096 4097 1 439a4acbb8c748b6
+llvm-native slot-checked repeat 4096 4097 0 829976d724f30a10
+llvm-native slot-checked fold 4096 1 0 5705dff2bc9cf0e8
+llvm-native slot-checked literal 4096 4097 0 1bc962d67eb36c20
+full-native slot-checked churn 256 1 0 3ddd16c4593f1f82
+full-native slot-checked mixed 256 771 512 319d96859052ed3e
+full-native slot-checked bind 256 257 256 03e198792da5d48b
+full-native slot-checked notes 256 257 256 03e198792da5d48b
+full-native slot-checked callback 256 257 256 03e198792da5d48b
+full-native slot-checked narrow 256 257 256 7bed686eb10170be
+slot-release 1.131
+llvm-native slot-release high 4096 4097 4096 15906f8c9d15a497
+llvm-native slot-release bounded 4096 4097 1 439a4acbb8c748b6
+llvm-native slot-release repeat 4096 4097 0 829976d724f30a10
+llvm-native slot-release fold 4096 1 0 5705dff2bc9cf0e8
+llvm-native slot-release literal 4096 4097 0 1bc962d67eb36c20
+full-native slot-release churn 256 1 0 3ddd16c4593f1f82
+full-native slot-release mixed 256 771 512 319d96859052ed3e
+full-native slot-release bind 256 257 256 03e198792da5d48b
+full-native slot-release notes 256 257 256 03e198792da5d48b
+full-native slot-release callback 256 257 256 03e198792da5d48b
+full-native slot-release narrow 256 257 256 7bed686eb10170be
+chunk-tests 1.158
+
+running 3 tests
+test generation_and_reclaim ... ok
+test recycled_before_older_live_row ... ok
+test pending_and_callback ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+chunk-native 6.871
+llvm-native chunk-native high 4096 4097 4096 15906f8c9d15a497
+llvm-native chunk-native bounded 4096 4097 1 439a4acbb8c748b6
+llvm-native chunk-native repeat 4096 4097 0 829976d724f30a10
+llvm-native chunk-native fold 4096 1 0 5705dff2bc9cf0e8
+llvm-native chunk-native literal 4096 4097 0 1bc962d67eb36c20
+full-native chunk-native churn 256 1 0 3ddd16c4593f1f82
+full-native chunk-native mixed 256 771 512 319d96859052ed3e
+full-native chunk-native bind 256 257 256 03e198792da5d48b
+full-native chunk-native notes 256 257 256 03e198792da5d48b
+full-native chunk-native callback 256 257 256 03e198792da5d48b
+full-native chunk-native narrow 256 257 256 7bed686eb10170be

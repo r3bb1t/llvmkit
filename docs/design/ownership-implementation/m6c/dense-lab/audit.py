@@ -56,5 +56,15 @@ def actual():
         ir=paired('basesteps','tilesteps',s,n)
         result=15 if s=='step' else 1+2*(n-3)-3*((n-2)//4 if s=='alternate' else 0)
         verify(ir,f'%r=call i32 @lifted()\n%bad=icmp ne i32 %r,{result}')
+def last():
+    for s in ['operands','reverse','inst']:paired('scan','borrow',s,4096)
+    for n in (100,1000,10000):
+        ir=paired('baseloops','tileloops','loop',n)
+        verify(ir,f'%r=call i32 @lifted()\n%bad=icmp ne i32 %r,{(n-6)*15}')
+    for name in ('slot-native','chunk-native','tight-native'):
+        validate.check('llvm-native',name,'match')
+    validate.check('llvm-native','slot-native','many')
+    for exe in ('outline','thin','pgo'):
+        for s in ('high','bounded','repeat','fold','literal'):paired('llvm-native',exe+'-native',s,4096)
 if __name__=='__main__':
     for name in sys.argv[1:]:globals()[name]()

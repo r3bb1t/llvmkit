@@ -17,10 +17,28 @@ if not where.exists():
     j=raw.index('#[cfg(test)]',i)
     raw=raw[:i].replace('UseList','Irregular')+raw[i:j]+Path('ranges.rs').read_text()+'\n'+raw[j:]
     p.write_text(raw)
-    if kind=='tile':
+    if kind in ('tile','visit'):
         p=src/'llvm_context.rs'
         raw=p.read_text().replace('values: boxcar::Vec<ValueData>,','values: Tiles,').replace('values: boxcar::Vec::new(),','values: Tiles::default(),')
         p.write_text(raw+'\n'+Path('tile.rs').read_text())
+    if kind=='visit':
+        # No external user callback while holding any cell borrow.
+        p=src/'instruction.rs'
+        raw=p.read_text()
+        start=raw.index('    /// Snapshot the instruction',raw.index('pub enum Classified'))
+        p.write_text(raw[:start]+"""
+    #[doc(hidden)]
+    pub fn bench_roles(&self) -> IrResult<usize>{
+        let view=self.view();
+        view.module.require_live(view.id)?;
+        let mut count=0usize;
+        view.data().kind.visit_operand_cells(
+            |block| BlockId::<Dyn,B>::from_raw(view.module.id(), block),
+            |cell,role|{core::hint::black_box((cell.slot(),role));count+=1;}
+        );
+        Ok(count)
+    }
+""" +raw[start:])
 lab=Path((where/'path').read_text())
 for mode in sys.argv[2:]:
     target=Path(os.environ['CARGO_TARGET_DIR'])

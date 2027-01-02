@@ -1,0 +1,9 @@
+transition 1.399
+
+running 1 test
+migrate 4 2494 ns
+migrate 4096 2611799 ns
+migrate 100000 15542418 ns
+test wide_pool::transition ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s

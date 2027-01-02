@@ -2,7 +2,7 @@ from make import *
 import compile as compiler
 dep0=compiler.dep
 def select(name,mode='release',fork=False):
-    if name!='llvmkit_ir' or fork not in ('range','tile'):return dep0(name,mode,fork)
+    if name!='llvmkit_ir' or fork not in ('range','tile','visit'):return dep0(name,mode,fork)
     paths=[p for p in (W/'cargo'/mode/'deps').glob('libllvmkit_ir-*.rlib') if str(N/fork/'index/crates/llvmkit-ir/src/lib.rs') in p.with_name(p.stem[3:]+'.d').read_text()]
     assert len(paths)==1,paths
     return paths[0]
@@ -37,6 +37,9 @@ def scan():
               }''')
 if __name__=='__main__':
     for cmd in sys.argv[1:]:
+        if cmd=='visit':
+            src=(W/'scan.rs').read_text().replace('for occurrence in i.classify().operand_occurrences()?{black_box(occurrence.role());seen+=1;}','seen+=i.classify().bench_roles()?;')
+            build('borrow',src,fork='visit')
         if cmd=='tests':
             tests=(here/'combined.py').read_text().split("tests='")[1].split("'")[0].split()+['analysis_basic']
             for name in tests:

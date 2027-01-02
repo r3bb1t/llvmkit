@@ -1,0 +1,80 @@
+fuse-tests 1.006
+
+running 2 tests
+test generation_and_reclaim ... ok
+test pending_and_callback ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+fuse-native 6.333
+llvm-native fuse-native high 4096 4097 4096 15906f8c9d15a497
+llvm-native fuse-native bounded 4096 4097 1 439a4acbb8c748b6
+llvm-native fuse-native repeat 4096 4097 0 829976d724f30a10
+llvm-native fuse-native fold 4096 1 0 5705dff2bc9cf0e8
+llvm-native fuse-native literal 4096 4097 0 1bc962d67eb36c20
+full-native fuse-native churn 256 1 0 3ddd16c4593f1f82
+full-native fuse-native mixed 256 771 512 319d96859052ed3e
+full-native fuse-native bind 256 257 256 03e198792da5d48b
+full-native fuse-native notes 256 257 256 03e198792da5d48b
+full-native fuse-native callback 256 257 256 03e198792da5d48b
+full-native fuse-native narrow 256 257 256 7bed686eb10170be
+prefix-tests 0.777
+
+running 2 tests
+test generation_and_reclaim ... ok
+test pending_and_callback ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+prefix-native 6.272
+llvm-native prefix-native high 4096 4097 4096 15906f8c9d15a497
+llvm-native prefix-native bounded 4096 4097 1 439a4acbb8c748b6
+llvm-native prefix-native repeat 4096 4097 0 829976d724f30a10
+llvm-native prefix-native fold 4096 1 0 5705dff2bc9cf0e8
+llvm-native prefix-native literal 4096 4097 0 1bc962d67eb36c20
+full-native prefix-native churn 256 1 0 3ddd16c4593f1f82
+full-native prefix-native mixed 256 771 512 319d96859052ed3e
+full-native prefix-native bind 256 257 256 03e198792da5d48b
+full-native prefix-native notes 256 257 256 03e198792da5d48b
+full-native prefix-native callback 256 257 256 03e198792da5d48b
+full-native prefix-native narrow 256 257 256 7bed686eb10170be
+tight-tests 0.951
+
+running 2 tests
+test generation_and_reclaim ... ok
+test pending_and_callback ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+tight-native 5.948
+llvm-native tight-native high 4096 4097 4096 15906f8c9d15a497
+llvm-native tight-native bounded 4096 4097 1 439a4acbb8c748b6
+llvm-native tight-native repeat 4096 4097 0 829976d724f30a10
+llvm-native tight-native fold 4096 1 0 5705dff2bc9cf0e8
+llvm-native tight-native literal 4096 4097 0 1bc962d67eb36c20
+full-native tight-native churn 256 1 0 3ddd16c4593f1f82
+full-native tight-native mixed 256 771 512 319d96859052ed3e
+full-native tight-native bind 256 257 256 03e198792da5d48b
+full-native tight-native notes 256 257 256 03e198792da5d48b
+full-native tight-native callback 256 257 256 03e198792da5d48b
+full-native tight-native narrow 256 257 256 7bed686eb10170be
+leaf-tests 0.95
+
+running 2 tests
+test pending_and_callback ... ok
+test generation_and_reclaim ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+leaf-native 5.798
+llvm-native leaf-native high 4096 4097 4096 15906f8c9d15a497
+llvm-native leaf-native bounded 4096 4097 1 439a4acbb8c748b6
+llvm-native leaf-native repeat 4096 4097 0 829976d724f30a10
+llvm-native leaf-native fold 4096 1 0 5705dff2bc9cf0e8
+llvm-native leaf-native literal 4096 4097 0 1bc962d67eb36c20
+full-native leaf-native churn 256 1 0 3ddd16c4593f1f82
+full-native leaf-native mixed 256 771 512 319d96859052ed3e
+full-native leaf-native bind 256 257 256 03e198792da5d48b
+full-native leaf-native notes 256 257 256 03e198792da5d48b
+full-native leaf-native callback 256 257 256 03e198792da5d48b
+full-native leaf-native narrow 256 257 256 7bed686eb10170be
