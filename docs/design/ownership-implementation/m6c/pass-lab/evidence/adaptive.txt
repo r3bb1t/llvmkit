@@ -1,0 +1,12 @@
+adaptpage fixed_add 256 257 1539
+adaptpage fixed_add 4094 4095 24567
+adaptpage fixed_add 4096 4097 24579
+adaptpage fixed_add 65536 65537 393219
+adaptpage roles_add 256 257 1539
+adaptpage roles_add 4094 4095 24567
+adaptpage roles_add 4096 4097 24579
+adaptpage roles_add 65536 65537 393219
+adaptpage churn_star 256 257 771
+adaptpage churn_star 4094 4095 12285
+adaptpage churn_star 4096 4097 12291
+adaptpage churn_star 65536 65537 196611

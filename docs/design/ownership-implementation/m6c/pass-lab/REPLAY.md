@@ -48,6 +48,7 @@ python3 framework.py
 python3 masked.py inputs check timing
 python3 profile.py extra
 python3 profile.py trace
+python3 runs.py build timing adaptive last
 python3 stats.py
 python3 report.py generate
 python3 report.py check
