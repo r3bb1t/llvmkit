@@ -35,3 +35,9 @@ Compact variants refuse coordinates outside their encodable range before publica
 * [Deterministic profiles](evidence/counters.jsonl). `python3 profile.py counters`. Same pinned Callgrind, 32 KiB 8-way D1/I1, 32 MiB 16-way LL, 64 byte lines. Release opt1 Rust with libc clock, upstream O3 and retained tick boundaries. Instruction events, simulated demand and branches are predictive diagnostics, not retired PMU observations or native time.
 * [Alternatives](evidence/alternatives.jsonl). `python3 compilation.py alternatives`. Explicit train workload. High and bounded transfer across shapes and sizes. Repeat and fold are held out. Commands assume the matching first lab setup.
 * First paired runs using `python3 trials.py stages build apps crate size`. [Phase protocol](../performance-lab/measure.py), [initial raw rows](data). The summary and noise logs follow after acquisition.
+
+## Round one · measured
+
+20,088 pairs, 292 cells including native Core, release, actual tiled crate, incremental resumption, 100k-step application and million-add restricted graph. [Raw pairs](data) · [bootstrap](evidence/summary.json) · [placement](evidence/placement.jsonl) · [sensitivity](evidence/noise.json). Generate with `python3 ../performance-lab/summarize.py` and `python3 ../performance-lab/noise.py >evidence/noise.json`. These cumulative files expand in later checkpoints. No exclusions.
+
+The directory variant is much slower than direct slots. Restoring order links unexpectedly speeds up the directory implementation on this build. Treat these as matched implementation contrasts rather than isolated prices of semantic requirements. Next test fused pair insertion, constant lookup and generation-bearing physical slots, then reassess.
