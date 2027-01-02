@@ -23,11 +23,16 @@ def sets(which):
     if which=='wide':return [(case(s,n),10) for n in [256,4096] for s in ['fp','cast','cmp','memory','gep','call','cfg','aggregate','edit']]
     if which=='kernel':return [(case(s,n),24 if n<10000 else 4) for s in ['high','bounded','repeat'] for n in (256,4096,32768,100000)]
     if which=='joint':return [(case(s,n),20 if n<=4096 else 4) for s in ['high','bounded','repeat','named','protected','dynamic','literal','fold'] for n in [256,4096,32768]]
+    if which=='isolate':return [(case(s,n),30 if n<=4096 else 4) for s in ('high','bounded','independent','repeat') for n in (256,4096,32768)]
     if which=='edit':return [(case(s,n),10) for s in ('high','bounded','repeat','independent','named','literal','blocks') for n in (256,4096)]
     raise ValueError(which)
 class Worker:
     def __init__(self,name,cpu,allocator):
         env=os.environ.copy()
+        if name.startswith('ab'):
+            prefix,suffix=name.split('-',1)
+            env['LK_ABLATION']=prefix[2:]
+            name='fork-'+suffix
         if allocator=='jemalloc':env['LD_PRELOAD']='/lib/x86_64-linux-gnu/libjemalloc.so.2'
         self.p=sp.Popen(['taskset','-c',str(cpu),W/name],env=env,stdin=sp.PIPE,stdout=sp.PIPE,text=True,bufsize=1)
     def run(self,s,n,g,c):

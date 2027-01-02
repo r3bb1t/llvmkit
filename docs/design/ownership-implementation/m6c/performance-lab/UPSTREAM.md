@@ -27,3 +27,10 @@ definitions and only f0 is called by the executable oracle. Compare
 [validate.py](validate.py) and [the driver matrix](measure.py). Protected
 and dynamic are alternate Rust admissions of the identical LLVM function.
 For navigation see [navigate.py](navigate.py) and IRBuilder::CreateAdd.
+
+The isolate and joint experiments reuse the same integer oracles. Private
+overlay from the local use_list.rs, keyed_list.rs, ir_builder.rs and
+basic_block.rs, tested by original LLVMKit tests and consumer-review/real.py.
+DHAT and Callgrind come from Debian Valgrind 3.24.0-3. [Pulse](pulse.py)
+uses the pinned external stats_alloc probe from ../consumer-review/costs.py
+in a separate measurement executable. No project dependency.
