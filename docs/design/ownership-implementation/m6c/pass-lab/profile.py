@@ -41,8 +41,8 @@ def cpp():
     (P/'diag.cpp').write_text(cpp)
     script=Path('ref.sh').read_text().replace(' ref.cpp',' "$P/diag.cpp"').replace('ref-$mode','ref-diag')
     sp.run(['bash','-c',script,'_','release'],check=True)
-def mem():
- for case,n,r in [('cold_chain',1024,1),('dom_chain',512,1),('mssa_mem',512,1),('roles_add',4096,4),('fixed_add',4096,4),('warm_chain',64,512),('dce_dead',4096,1),('pipe_many',256,1),('pipe_fan',512,1),('dompipe_diamond',128,1),('instrument_many',256,1),('demand_bits',1024,1)]:
+def mem(tasks=None):
+ for case,n,r in tasks or [('cold_chain',1024,1),('dom_chain',512,1),('mssa_mem',512,1),('roles_add',4096,4),('fixed_add',4096,4),('warm_chain',64,512),('dce_dead',4096,1),('pipe_many',256,1),('pipe_fan',512,1),('dompipe_diamond',128,1),('instrument_many',256,1),('demand_bits',1024,1)]:
   for kind in ['kit','all','ref']:
    for _ in range(3):
     p=sp.Popen([P/(kind+'-diag')],stdin=sp.PIPE,stdout=sp.PIPE,text=True,bufsize=1,env=dict(os.environ,PAUSES='1'))
@@ -58,18 +58,26 @@ def mem():
     assert len(p.stdout.readline().split())==17
     p.stdin.close();assert p.wait()==0
     print(json.dumps([kind,case,n,r,area,rows]),flush=True)
-def counters():
+def counters(tasks=None):
  env=dict(os.environ,VALGRIND_LIB=str(W/'diag/usr/libexec/valgrind'))
- for key,n,r in [('dom_chain',128,1),('dce_dead',128,1),('warm_chain',16,512),('roles_add',256,3),('fixed_add',256,3),('noop_many',32,1),('pipe_clean',64,1),('mssa_mem',32,1)]:
+ for key,n,r in tasks or [('dom_chain',128,1),('dce_dead',128,1),('warm_chain',16,512),('roles_add',256,3),('fixed_add',256,3),('noop_many',32,1),('pipe_clean',64,1),('mssa_mem',32,1)]:
     for worker in ['kit-val','all-val','ref-diag']:
-        p=P/'call'
+        p=P/('second' if tasks else 'call')
         name='tick*' if worker=='ref-diag' else '*timer::tick*'
         flags=['--tool=callgrind','--dump-before='+name,'--callgrind-out-file='+str(p),'--cache-sim=yes','--branch-sim=yes','--D1=32768,8,64','--I1=32768,8,64','--LL=33554432,16,64']
-        for f in P.glob('call.[0-9]*'):f.unlink()
+        for f in P.glob(p.name+'.[0-9]*'):f.unlink()
         sp.run([W/'diag/usr/bin/valgrind',*flags,P/worker],input=f'{key} {n} {r} 0\n',text=True,env=env,check=True,stdout=sp.DEVNULL)
+        if tasks:
+            a=sp.check_output([W/'diag/usr/bin/callgrind_annotate','--auto=no','--show=Ir',str(p)+'.5'],text=True,errors='replace')
+            rows=[l[:260] for l in a.splitlines() if '%' in l and 'PROGRAM TOTALS' not in l][:12]
+            print(worker,key,n,*rows,file=sys.stderr,sep='\n')
         lines=Path(str(p)+'.5').read_text().splitlines()
         events=next(l for l in lines if l.startswith('events:')).split()[1:]
         vals=next(l for l in lines if l.startswith('summary:')).split()[1:]
         print(json.dumps([worker,key,n,r,dict(zip(events,map(int,vals)))]),flush=True)
+def extra():
+    mem([(k,256,1) for k in ['demand_masked','known_masked','alias_alloc']])
+def trace():
+    counters([(k,64,1)for k in ['demand_masked','known_masked','alias_alloc','pipe_many']])
 if __name__=='__main__':
  for name in sys.argv[1:]:globals()[name]()

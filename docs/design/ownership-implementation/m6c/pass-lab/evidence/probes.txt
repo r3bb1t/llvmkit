@@ -1,0 +1,7 @@
+/dev/shm/lk-speed/passes/deny.rs:1:58: error[E0277]: `Cell<module::PassVerification>` cannot be shared between threads safely: `Cell<module::PassVerification>` cannot be shared between threads safely
+/dev/shm/lk-speed/passes/deny.rs:1:58: error[E0277]: `Cell<u64>` cannot be shared between threads safely: `Cell<u64>` cannot be shared between threads safely
+/dev/shm/lk-speed/passes/deny.rs:1:58: error[E0277]: `Cell<bool>` cannot be shared between threads safely: `Cell<bool>` cannot be shared between threads safely
+4097 49156 112535 279834 278583 245073 245224 852 481 899022 195600 125426 125576 662712 662723 17426 16995
+
+pair 64 1 same definitions with attributes True
+pipe_rust 1 3 same definitions with attributes True

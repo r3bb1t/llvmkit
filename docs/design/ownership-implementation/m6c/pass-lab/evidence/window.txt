@@ -1,0 +1,8 @@
+pipe_many 1 all bodies identical, execution [17, 15, 5]
+pipe_many 16 all bodies identical, execution [17, 15, 5]
+pipe_many 128 all bodies identical, execution [17, 15, 5]
+pipe_many 512 all bodies identical, execution [17, 15, 5]
+static_many 1 all bodies identical, execution [17, 15, 5]
+static_many 16 all bodies identical, execution [17, 15, 5]
+static_many 128 all bodies identical, execution [17, 15, 5]
+static_many 512 all bodies identical, execution [17, 15, 5]
