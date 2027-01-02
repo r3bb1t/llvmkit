@@ -4,6 +4,8 @@
 use transformlab::{oracle::*, *};
 #[path = "client.rs"]
 mod client;
+#[path = "opclient.rs"]
+mod opclient;
 #[path = "../performance-lab/src/timer.rs"]
 mod timer;
 use std::hint::black_box;
@@ -54,6 +56,7 @@ fn drive(key: &str, n: usize, r: usize, out: Option<&str>) -> Trace {
                     client::collect(e, &mut list)?;
                     client::process_worklist(e, &mut list)?;
                 }
+                "binary" => opclient::identities(e),
                 "role" => {
                     while let Some(add) = e.next_add() {
                         let (_, rhs) = add.operands();
