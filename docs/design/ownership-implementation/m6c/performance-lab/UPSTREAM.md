@@ -34,3 +34,8 @@ basic_block.rs, tested by original LLVMKit tests and consumer-review/real.py.
 DHAT and Callgrind come from Debian Valgrind 3.24.0-3. [Pulse](pulse.py)
 uses the pinned external stats_alloc probe from ../consumer-review/costs.py
 in a separate measurement executable. No project dependency.
+
+The compact and indexed models are original research. The single-block
+oracle uses the integer inputs above and mirrors LLVM Use::set,
+BinaryOperator and ReturnInst only for their measured roles. Replay
+the existing consumer-review tests independently on disposable copies.

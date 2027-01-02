@@ -4,7 +4,8 @@ import os,shutil,re,sys
 layout_only='--layout' in sys.argv
 here=Path(__file__).resolve().parent
 repo=here.parents[4]
-dest=Path(os.environ['W']).resolve()/('base-layout' if layout_only else 'copy')
+index='--index' in sys.argv
+dest=Path(os.environ['W']).resolve()/('base-layout' if layout_only else 'index' if index else 'copy')
 dest.mkdir(exist_ok=False)
 for f in ['Cargo.toml','Cargo.lock']:shutil.copy2(repo/f,dest/f)
 for folder in ('crates','llvmkit'):
@@ -61,4 +62,38 @@ end=bb.index('\n    }',start)+6
 method=bb[start:end]
 change('basic_block.rs',method,method+'\n'+method.replace('fn append_instruction','fn append_new_instruction').replace('list.push_back(instr);','if crate::use_list::experiment() & 4 == 0 {list.push_back(instr)}else{list.install_new(instr)}'))
 change('ir_builder.rs','None => bb.append_instruction(edit, id),','None => bb.append_new_instruction(edit, id),')
+if index:
+    path=src/'keyed_list.rs'
+    raw=path.read_text().replace('Copy + Eq + Hash','Number').replace('links: SlotMap<K, Link<K>>','links: Links<K>').replace('links: SlotMap::default()','links: Links::default()')
+    path.write_text(raw+'\n'+(here/'links.rs').read_text())
+    change('use_list.rs','    live: usize,','    live: usize,\n    run: Option<usize>,')
+    add('use_list.rs','''
+fn number(e:ValueUse)->Option<usize>{
+    if let ValueUse::Instruction(k)=e{Some(k.arena_index())}else{None}
+}
+''')
+    change('use_list.rs','self.live += 1;\n        match','''self.live += 1;
+        if let Some(first)=self.run{
+            if number(edge).and_then(|i|i.checked_sub(first))!=Some(slot){
+                self.rebuild_index();
+            }
+            return;
+        }
+        match''')
+    change('use_list.rs','self.slots[slot] = Some(new);','''self.slots[slot] = Some(new);
+        if self.run.is_some(){self.rebuild_index();return true}''')
+    change('use_list.rs','fn take_nearest_head(&mut self, edge: ValueUse) -> Option<usize> {','''fn take_nearest_head(&mut self, edge: ValueUse) -> Option<usize> {
+        if let Some(first)=self.run{
+            let i=number(edge)?.checked_sub(first)?;
+            return (self.slots.get(i)==Some(&Some(edge))).then_some(i);
+        }''')
+    change('use_list.rs','if self.index.is_some() {\n            self.rebuild_index();','if self.index.is_some() || self.run.is_some() {\n            self.rebuild_index();')
+    change('use_list.rs','fn rebuild_index(&mut self) {','''fn rebuild_index(&mut self) {
+        self.run=None;
+        if experiment()&16!=0 && let Some(Some(e))=self.slots.first() && let Some(base)=number(*e)
+          && self.slots.iter().enumerate().all(|(i,e)|e.and_then(number).and_then(|v|v.checked_sub(base))==Some(i)){
+            self.index=None;
+            self.run=Some(base);
+            return
+        }''')
 print(lab)

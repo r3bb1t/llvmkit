@@ -9,7 +9,7 @@ def dep(name,mode='release',fork=False):
     for f in (base/'deps').glob('lib'+name+'-*.rlib'):
         target=f.stem[3:]
         if name=='llvmkit_ir':
-            if str((W/'copy' if fork else repo)/'crates/llvmkit-ir/src/lib.rs') not in f.with_name(target+'.d').read_text(): continue
+            if str((W/'index' if fork=='index' else W/'copy' if fork else repo)/'crates/llvmkit-ir/src/lib.rs') not in f.with_name(target+'.d').read_text(): continue
         if name=='rustix':
             features=json.load(open(base/'.fingerprint'/target/'lib-rustix.json'))['features']
             if 'use-libc' in features:continue

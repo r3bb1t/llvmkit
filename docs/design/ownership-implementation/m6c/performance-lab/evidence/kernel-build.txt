@@ -1,0 +1,49 @@
+dense-native 5.806
+row 72 align 8 edge 24 graph 112 id 16 local 24
+test-dense-native 0.845
+
+running 2 tests
+test edits_and_identity ... ok
+test interruption ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+pages-native 5.706
+row 72 align 8 edge 24 graph 120 id 16 local 24
+test-pages-native 1.076
+
+running 2 tests
+test edits_and_identity ... ok
+test interruption ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+split-native 5.479
+row 64 align 8 edge 24 graph 136 id 16 local 24
+test-split-native 0.877
+
+running 2 tests
+test edits_and_identity ... ok
+test interruption ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+dense-checked 5.377
+row 72 align 8 edge 24 graph 112 id 16 local 24
+test-dense-checked 0.837
+
+running 2 tests
+test edits_and_identity ... ok
+test interruption ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+dense-release 0.805
+row 72 align 8 edge 24 graph 112 id 16 local 24
+test-dense-release 0.987
+
+running 2 tests
+test edits_and_identity ... ok
+test interruption ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
