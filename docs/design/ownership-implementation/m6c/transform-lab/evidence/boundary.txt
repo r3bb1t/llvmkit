@@ -1,0 +1,3 @@
+verified and combined: %X = add i32 %X, 1
+verified and combined: %X = add i32 %X, 0
+accepted a foreign replacement in the invariant-loan design

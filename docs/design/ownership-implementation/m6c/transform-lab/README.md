@@ -1,0 +1,11 @@
+# Transformations · research notebook
+
+Base [e16d353f](https://github.com/r3bb1t/llvmkit/commit/e16d353f84297008cb26edd6ef288b288cc5ca4c). [Consolidated obligations](../architecture.md), [consumer API](../consumer-review/REVIEW.md), [construction](../performance-lab/RESULTS.md), [dense rows](../dense-lab/RESULTS.md), [pass baseline](../pass-lab/RESULTS.md) and [validity-preserving edits](../pass-design/DESIGN.md) apply. Experiments only. No changes to the production API, D1–D18, CI or M7.
+
+## Protocol and checkpoints
+
+1. Test the literal replacement loop, including independent cursors sharing a Rust type, and pin a real upstream exception. A candidate has to admit the actual relationship before it can consume it. [Evidence](evidence/boundary.txt) · [provenance](UPSTREAM.md).
+2. Compose a single private graph, typed editor, DCE, CFG and analysis controls. Compare genuine alternatives, verify externally, and measure realistic algorithms separately from the fixed-shape subset.
+3. Reconcile exported signatures with D8 and D18. Keep the numbers from full LLVMKit separate from the integrated experiment and compare the same algorithm on LLVM as well as native built-in passes. Preserve raw runs, failure cases and editor evidence.
+
+The scratch directory X is independent of every checkout. Start with the environment in [the previous replay](../pass-design/REPLAY.md), then set `export X=$W/transforms` and `mkdir -p "$X" evidence data`. First control from this directory is `python3 boundary.py`. The earlier linker maps were compressed after verifying content. Cargo caches were retained.
