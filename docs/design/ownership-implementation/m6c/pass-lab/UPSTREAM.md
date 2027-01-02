@@ -1,0 +1,5 @@
+# Sources and scope · D11
+
+The independent inputs in inputs.py, front.rs and the later controls in this directory are new research fixtures, with no imported LLVM test cases. The benchmark asks real libraries to run on these inputs. Expected outputs come from direct comparison against pinned LLVM 22.1.4 and independent graph and execution oracles. No LLVM linkage in any Rust crate.
+
+Read paths relative to llvmorg-22.1.4/llvm. Relevant pairs are include/llvm/IR/{PassManager,Dominators,PassInstrumentation}.h with lib/IR/{Dominators,PassManager}.cpp and include/llvm/{IR/PassManagerImpl,Support/GenericDomTreeConstruction}.h, include/llvm/Analysis/{MemorySSA,AliasAnalysis,DemandedBits,ValueTracking}.h and corresponding lib/Analysis implementations, lib/Passes/{PassBuilder.cpp,PassRegistry.def}, lib/Transforms/Scalar/{DCE,InstSimplifyPass}.cpp. Storage comparisons use include/llvm/ADT/{SmallVector,DenseMap,SmallPtrSet,BitVector,SetVector}.h. These are behavioral references and external measurement targets. Experimental alternatives are independent Rust designs. Keep upstream read only.
