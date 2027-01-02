@@ -3,9 +3,9 @@ from compile import *
 import gzip,statistics as st
 sys.path.insert(0,str(here.parent/'consumer-review'))
 from costs import probe
-def compile_probes():
+def compile_probes(advanced=False):
     alloc=probe(W)
-    for fork in [False,True]:
+    for fork in (['index'] if advanced else [False,True]):
         src=Path('src/main.rs').read_text().replace('    let t0 = tick();','''
     let mut log=Vec::with_capacity(n/chunk+1);
     let measure=std::env::var_os("STOP").is_some();
@@ -32,13 +32,14 @@ fn stop(){
  println!("sync");
  std::fs::File::open("/dev/stdin").unwrap().read_exact(&mut [0]).unwrap()
 }'''
-        build('pulse'+str(int(fork)),src,fork=fork,extra=['--extern','stats_alloc='+str(alloc)])
+        build('pulse55' if advanced else 'pulse'+str(int(fork)),src,fork=fork,extra=['--extern','stats_alloc='+str(alloc)])
+    if advanced:return
     cpp=Path('llvm.cpp').read_text().replace('void bench','void stop(){int ack;std::cout<<"sync"<<std::endl;std::cin>>ack;}\nvoid bench')
     for k in (1,2,5,7):cpp=cpp.replace(f't[{k}]=tick();',f'stop();t[{k}]=tick();')
     (W/'pulse.cpp').write_text(cpp)
     sp.run(['bash',here/'cpp.sh','release','pulse'],cwd=W,check=True)
 def memory(exe,s,n):
-    p=sp.Popen(['taskset','-c','1',W/exe],stdin=sp.PIPE,stdout=sp.PIPE,text=True,bufsize=1,env=dict(os.environ,STOP='1',LK_ABLATION='7'))
+    p=sp.Popen(['taskset','-c','1',W/exe],stdin=sp.PIPE,stdout=sp.PIPE,text=True,bufsize=1,env=dict(os.environ,STOP='1',LK_ABLATION='55' if exe=='pulse55' else '7'))
     p.stdin.write(f'{s} {n} 1 {n}\n')
     rows=[]
     for _ in range(4):

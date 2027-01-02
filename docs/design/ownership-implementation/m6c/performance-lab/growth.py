@@ -3,14 +3,15 @@ import json,gzip,statistics as st
 from collections import defaultdict
 def median(xs):return round(st.median(xs),2)
 memory=defaultdict(list)
-for exe,s,n,phases,lines in map(json.loads,open('evidence/memory.jsonl')):
+from pathlib import Path
+for exe,s,n,phases,lines in (json.loads(l) for f in sorted(Path('evidence').glob('*memory.jsonl')) for l in f.open()):
     pre,live,verified,dropped=phases
     row=[(p[k]-pre[k])*1024/n for p,k in [(live,0),(live,1),(verified,1),(dropped,1),(dropped,2)]]
     if lines:
         end,dt,a,d,r,b,o,net=map(int,lines[0].split())
         row.extend([v/n for v in (a,d,r,b,o,b-o)])
     memory[exe,s,n].append(row)
-out={'memory':[[*key,*map(median,zip(*values))] for key,values in memory.items()]}
+out={'memory':[[*key,*(round(st.median(v),7) for v in zip(*values))] for key,values in memory.items()]}
 ticks=defaultdict(list)
 bins=defaultdict(list)
 for line in gzip.open('data/marginal.txt.gz','rt'):

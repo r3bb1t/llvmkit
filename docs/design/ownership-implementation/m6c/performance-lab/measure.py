@@ -12,6 +12,8 @@ def sets(which):
     if which=='quiet':return [(case(s,n),40 if n<=4096 else 4) for n in (256,4096,32768,100000) for s in ('high','bounded','independent','repeat')]
     if which=='tight':return [(case(s,n),40 if n<=4096 else 4) for n in (256,4096,100000) for s in ('high','bounded','repeat')]
     if which=='scans':return [(case(s,n),12 if n<=4096 else 4) for n in [256,4096,32768] for s in ['inst','operands','reverse']]
+    if which=='stride':return [(case(s+str(k),n),12 if n==4096 else 4) for n in (4096,32768) for k in (1,2,8,64,128,256) for s in ('burst','stride') if s=='stride' or k!=1]
+    if which=='stress':return [(case(s,262144),4) for s in ('high','bounded','repeat')]
     if which=='main':return [(case(s,n),100) for n in (256,4096) for s in primary]
     if which=='core':return [(case(s,n),40) for n in (256,4096) for s in ['high','named','bounded','repeat','fold']]
     if which=='allocator':return [(case(s,n),25) for n in (256,4096,16384) for s in ['high','bounded','named']]

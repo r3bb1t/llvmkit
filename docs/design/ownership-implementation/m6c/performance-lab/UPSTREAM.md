@@ -61,3 +61,7 @@ as an external benchmark dependency. No embedding or production dependency.
 For contrast see Rust compiler rustc_index/src/vec.rs IndexVec,
 [1.96.0](https://github.com/rust-lang/rust/blob/1.96.0/compiler/rustc_index/src/vec.rs).
 Typed vector offsets alone cannot separate owners or prove liveness.
+
+The burst and stride controls vary operand selection only. Their independent
+recurrence in extras.py uses the same LangRef wrapping i64 operation,
+x=3 and y=7. Linux /proc/stat steal accounting follows proc_stat(5).

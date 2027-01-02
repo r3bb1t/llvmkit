@@ -131,3 +131,54 @@ It records system CPU pressure, per-CPU /proc/stat and cgroup cpu.stat
 at both ends of each session. Wall, thread CPU and measured session
 effects remain the primary controls. Guest clocks cannot reliably
 identify all virtual CPU scheduling or interference in shared caches.
+
+## Additional tests and session controls
+
+```sh
+# After repeat.sh, no concurrent builds during timing
+python3 extras.py save_mem
+python3 extras.py build_stride >"$W/extrabuild" 2>&1
+python3 extras.py timing
+python3 growth.py >evidence/growth.json
+python3 noise.py >evidence/noise.json
+python3 summarize.py
+python3 visual.py generate
+python3 visual.py check
+python3 visual.py archive
+```
+
+Run each acquisition once in a new lab output area. repeat.sh and
+extras.py timing guard against appending to an existing placement log.
+If rerunning in a disposable checkout, move the tracked stress-placement
+log aside there first. Never concatenate unpaired sessions or delete
+an unfavorable trial. Python Playwright, system Chromium, installed
+fonts and standard ZIP tools are only for offline rendering. Open
+index.html locally after extraction. No network resources.
+
+The placement log fields are series name, session, pinned CPU,
+start/end, monotonic timestamp, cgroup cpu.stat, CPU pressure if available
+and the selected /proc/stat line. CPU pressure was absent. [noise.py](noise.py)
+uses delta steal divided by the sum of the first eight time-field
+deltas, excluding guest double counting. These figures span preheating,
+both workers and IPC. They do not assign lost time to an individual
+pair. CPU1/CPU3 and AB/BA values are split median ratios (wall, CPU).
+cycle takes the median of geometric means of the two ratios in each
+complete AB/BA cycle. The odd-length allocator study omits that field.
+large_gap counts requests whose measured emission wall exceeds thread
+CPU by more than 10 percent. No observation is dropped.
+
+The later memory probes reuse the first handshake with LK_ABLATION=55
+or the standalone dense, paged and split workers. Ignore the synthetic
+1 ns placeholder in their allocator-only log. Only the counts and bytes
+are measured by that probe. Growth rates are stored to seven decimals.
+The compact worker includes a checked graph preflight and observes the
+same clock boundaries. Do not equate any diagnostic worker's throughput
+to an uninstrumented worker.
+
+In [extras.py](extras.py), the same n i64 adds use x exactly n/k times.
+All other steps add the two prior values. Burst puts the x users first.
+Stride interleaves them every k operations. k=1 is the original high
+chain. Inputs, counts, final text and LLVM verification agree across
+three processes. At 4096 the separate recurrence is also executed.
+Stress builds 262144 requests per graph and uses the same restricted
+and indexed oracles. No claim to have executed those deep cases.
