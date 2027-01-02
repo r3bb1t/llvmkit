@@ -1,0 +1,17 @@
+[package]
+name = "transformlab"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[workspace]
+[lib]
+path = "graph.rs"
+[[bin]]
+name = "client"
+path = "client.rs"
+
+[features]
+oracle=[]
+
+[lints.rust]
+unexpected_cfgs = { level="warn", check-cfg=["cfg(wide)", "cfg(linked)", "cfg(invalidate)", "cfg(tiny)", "cfg(flat)", "cfg(testfault)", "cfg(lazy)", "cfg(alloc_stats)", "cfg(unfused)"] }

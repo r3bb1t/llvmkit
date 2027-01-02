@@ -1,0 +1,164 @@
+rust-analyzer 1.96.0 (ac68faa 2026-05-25)
+{
+  "client.rs": {
+    "hints": [
+      [
+        5,
+        ": AddEdit<'_, '_>"
+      ],
+      [
+        6,
+        ": Operand<'_, '_>"
+      ],
+      [
+        6,
+        ": Operand<'_, '_>"
+      ],
+      [
+        13,
+        ": AddEdit<'_, '_>"
+      ],
+      [
+        14,
+        ": Operand<'_, '_>"
+      ],
+      [
+        14,
+        ": Operand<'_, '_>"
+      ],
+      [
+        27,
+        ": AddEdit<'_, '_>"
+      ],
+      [
+        28,
+        ": Operand<'_, '_>"
+      ],
+      [
+        28,
+        ": Operand<'_, '_>"
+      ],
+      [
+        45,
+        ": IntId"
+      ],
+      [
+        46,
+        ": AddEdit<'_, '_>"
+      ],
+      [
+        47,
+        ": Operand<'_, '_>"
+      ],
+      [
+        47,
+        ": Operand<'_, '_>"
+      ],
+      [
+        55,
+        ": Module"
+      ],
+      [
+        62,
+        ": Instruction<'_>"
+      ],
+      [
+        64,
+        ": AddRef<'_>"
+      ],
+      [
+        65,
+        ": IntRef<'_>"
+      ],
+      [
+        71,
+        ": CallRef<'_>"
+      ],
+      [
+        74,
+        ": PhiRef<'_>"
+      ],
+      [
+        75,
+        ": Incoming<'_>"
+      ],
+      [
+        85,
+        ": Vec<IntId>"
+      ],
+      [
+        86,
+        ": &mut Editor<'_>"
+      ],
+      [
+        92,
+        ": Operand<'_, '_>"
+      ],
+      [
+        92,
+        ": Operand<'_, '_>"
+      ]
+    ],
+    "hover let Some(add) = editor.next_add() {\n        let (lhs, rhs) = add.operands();\n        if rhs.is_zero() {\n            add.replace_with(lhs);": "```rust\nlet add: AddEdit<'_, '_>\n```\n\n---\n\nsize = 16 (0x10), align = 0x8, no Drop",
+    "hover if rhs.is_zero() {\n            add.replace_with(lhs);": "```rust\nlet rhs: Operand<'_, '_>\n```",
+    "hover add.replace_with(lhs);": "```rust\ntransformlab::AddEdit\n```\n\n```rust\nimpl<'s, 'g> AddEdit<'s, 'g>\npub fn replace_with(self, operand: Operand<'s, 'g>)\n```",
+    "hover mut work = Vec::new()": "```rust\nlet mut work: Vec<IntId>\n```\n\n---\n\nneeds Drop",
+    "hover incoming in phi.incoming()": "```rust\nlet incoming: Incoming<'_>\n```\n\n---\n\nsize = 24 (0x18), align = 0x8, no Drop",
+    "completion add.replace_with(lhs);": [
+      "depends_on_first",
+      "fold",
+      "id",
+      "insert_copy",
+      "into",
+      "operands",
+      "replace_with",
+      "replace_with_id",
+      "replace_with_left",
+      "try_into"
+    ],
+    "completion editor.simplify_cfg();": [
+      "analyze",
+      "analyze_count",
+      "dead_code",
+      "forget_analysis",
+      "instructions",
+      "into",
+      "next_add",
+      "next_unused",
+      "revisit_add",
+      "rewind",
+      "simplify_cfg",
+      "try_into"
+    ],
+    "completion call.callee(), call.argument()": [
+      "annotation",
+      "argument",
+      "callee",
+      "into",
+      "try_into"
+    ],
+    "completion if rhs.is_zero() {\n            add.replace_with(lhs);": [
+      "clone",
+      "clone_from",
+      "clone_into",
+      "constant",
+      "into",
+      "is_zero",
+      "to_owned",
+      "try_into"
+    ],
+    "definition add.replace_with(lhs);": [
+      "graph.rs:762"
+    ],
+    "definition editor.simplify_cfg();": [
+      "graph.rs:654"
+    ],
+    "references fn pipeline(editor": [
+      "client.rs:56",
+      "client.rs:57"
+    ],
+    "references fn combine(editor": [
+      "client.rs:40"
+    ]
+  }
+}
