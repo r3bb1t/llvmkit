@@ -2,7 +2,7 @@
 from pathlib import Path
 import os,subprocess as sp,shutil
 X=Path(os.environ['X'])
-for f in ('audit.rs','oracle.rs'):shutil.copy2(f,X/f)
+for f in ('audit.rs','oracle.rs','binary.rs'):shutil.copy2(f,X/f)
 for name,opts in [('debug',['-Copt-level=0']),('checked',['-Copt-level=3','-Coverflow-checks=yes']),('flat',['-Copt-level=2','--cfg','flat']),('fused',['--cfg','fixed','--cfg','reverse','--cfg','splice','-Copt-level=3','-Coverflow-checks=yes']),('flatfast',['--cfg','flat','--cfg','reverse','--cfg','splice','-Copt-level=2']),('fault',['--cfg','splice','--cfg','testfault','-Copt-level=1'])]:
     source=Path('graph.rs').read_text()
     if name=='fault':

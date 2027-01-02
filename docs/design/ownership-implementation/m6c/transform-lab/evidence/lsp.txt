@@ -124,6 +124,7 @@ rust-analyzer 1.96.0 (ac68faa 2026-05-25)
       "instructions",
       "into",
       "next_add",
+      "next_binary",
       "next_unused",
       "revisit_add",
       "rewind",
@@ -148,10 +149,10 @@ rust-analyzer 1.96.0 (ac68faa 2026-05-25)
       "try_into"
     ],
     "definition add.replace_with(lhs);": [
-      "graph.rs:762"
+      "graph.rs:839"
     ],
     "definition editor.simplify_cfg();": [
-      "graph.rs:654"
+      "graph.rs:742"
     ],
     "references fn pipeline(editor": [
       "client.rs:56",
@@ -159,6 +160,59 @@ rust-analyzer 1.96.0 (ac68faa 2026-05-25)
     ],
     "references fn combine(editor": [
       "client.rs:40"
+    ]
+  },
+  "opclient.rs": {
+    "hints": [
+      [
+        5,
+        ": BinaryEdit<'_, '_>"
+      ],
+      [
+        6,
+        ": Operand<'_, '_>"
+      ],
+      [
+        6,
+        ": Operand<'_, '_>"
+      ],
+      [
+        14,
+        ": BinaryEdit<'_, '_>"
+      ],
+      [
+        19,
+        ": Operand<'_, '_>"
+      ],
+      [
+        19,
+        ": Operand<'_, '_>"
+      ],
+      [
+        58,
+        ": Module"
+      ],
+      [
+        59,
+        ": &mut Editor<'_>"
+      ]
+    ],
+    "hover let Some(binary) = editor.next_binary()": "```rust\nlet binary: BinaryEdit<'_, '_>\n```\n\n---\n\nsize = 16 (0x10), align = 0x8, no Drop",
+    "hover binary.set_operands(rhs, lhs)": "```rust\ntransformlab::binary::BinaryEdit\n```\n\n```rust\nimpl<'s, 'g> BinaryEdit<'s, 'g>\npub fn set_operands(self, lhs: Operand<'s, 'g>, rhs: Operand<'s, 'g>)\n```",
+    "completion binary.set_operands(rhs, lhs)": [
+      "into",
+      "kind",
+      "operands",
+      "replace_with",
+      "set_operands",
+      "try_into"
+    ],
+    "definition binary.set_operands(rhs, lhs)": [
+      "binary.rs:45"
+    ],
+    "references fn identities(editor": [
+      "opclient.rs:30",
+      "opclient.rs:62"
     ]
   }
 }

@@ -10,6 +10,10 @@ path = "graph.rs"
 name = "client"
 path = "client.rs"
 
+[[bin]]
+name = "operations"
+path = "opclient.rs"
+
 [features]
 oracle=[]
 

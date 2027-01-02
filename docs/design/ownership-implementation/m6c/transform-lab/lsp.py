@@ -19,6 +19,12 @@ probes={'client.rs':[
  ("definition","editor.simplify_cfg();","simplify_cfg"),
  ("references","fn pipeline(editor","pipeline"),
  ("references","fn combine(editor","combine")
+],"opclient.rs":[
+ ("hover","let Some(binary) = editor.next_binary()","binary"),
+ ("hover","binary.set_operands(rhs, lhs)","set_operands"),
+ ("completion","binary.set_operands(rhs, lhs)","binary."),
+ ("definition","binary.set_operands(rhs, lhs)","set_operands"),
+ ("references","fn identities(editor","identities")
 ]}
 def pos(s):
     return dict(line=s.count("\n"),character=len(s.split("\n")[-1].encode("utf-16-le"))//2)
@@ -31,7 +37,7 @@ def run():
         text=path.read_text()
         wire.send(method="textDocument/didOpen",params={"textDocument":dict(**doc,text=text,languageId="rust",version=1)})
         result={}
-        if file=="client.rs":
+        if file.endswith(".rs"):
             hints=wire.call("textDocument/inlayHint",dict(textDocument=doc,range=dict(start=pos(""),end=pos(text))))
             result["hints"]=[(h["position"]["line"]+1,''.join(x['value'] for x in h['label']) if isinstance(h['label'],list) else h['label']) for h in hints if h.get("kind")==1]
         for kind,anchor,part in items:

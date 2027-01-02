@@ -589,6 +589,35 @@ impl Operand<'_, '_> {
     }
 }
 impl<'g> Editor<'g> {
+    fn pair<'s>(&self, site: K, step: Brand<'s>) -> (Operand<'s, 'g>, Operand<'s, 'g>) {
+        let p = &self.pool;
+        let [a, b] = p.at(site).input;
+        let capture = |k| {
+            #[cfg(not(key))]
+            let v = p.at(k);
+            Operand {
+                key: k,
+                #[cfg(not(key))]
+                immediate: (v.op == Const).then_some(v.info),
+                // The verified universe in this control has just four i64 constants.
+                #[cfg(key)]
+                immediate: if k == self.zero {
+                    Some(0)
+                } else if k == self.two {
+                    Some(2)
+                } else if k == self.three {
+                    Some(3)
+                } else if k == *self.five {
+                    Some(5)
+                } else {
+                    None
+                },
+                step,
+                epoch: PhantomData,
+            }
+        };
+        (capture(a.def), capture(b.def))
+    }
     pub fn rewind(&mut self) {
         let b = &self.body;
         let dense = !cfg!(linked) && !b.sparse;
@@ -805,33 +834,7 @@ impl<'s, 'g> AddEdit<'s, 'g> {
         self.ed.id(self.k)
     }
     pub fn operands(&self) -> (Operand<'s, 'g>, Operand<'s, 'g>) {
-        let p = &self.ed.pool;
-        let [a, b] = p.at(self.k).input;
-        let capture = |k| {
-            #[cfg(not(key))]
-            let v = p.at(k);
-            Operand {
-                key: k,
-                #[cfg(not(key))]
-                immediate: (v.op == Const).then_some(v.info),
-                // The verified universe in this control has just four i64 constants.
-                #[cfg(key)]
-                immediate: if k == self.ed.zero {
-                    Some(0)
-                } else if k == self.ed.two {
-                    Some(2)
-                } else if k == self.ed.three {
-                    Some(3)
-                } else if k == *self.ed.five {
-                    Some(5)
-                } else {
-                    None
-                },
-                step: PhantomData,
-                epoch: PhantomData,
-            }
-        };
-        (capture(a.def), capture(b.def))
+        self.ed.pair(self.k, self.step)
     }
     pub fn replace_with(self, operand: Operand<'s, 'g>) {
         self.ed.replace(self.k, operand.key)
@@ -901,6 +904,9 @@ impl<'s, 'g> AddEdit<'s, 'g> {
         Ok(e.id(v))
     }
 }
+#[path = "binary.rs"]
+mod binary;
+pub use binary::{BinaryEdit, BinaryKind};
 #[path = "audit.rs"]
 mod audit;
 #[cfg(feature = "oracle")]
