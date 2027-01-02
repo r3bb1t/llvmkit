@@ -30,3 +30,5 @@ Compare real LLVMKit, the previous combined and closed verification copies, LLVM
 6. [Repeated pass drivers](repeat.py) move fixture screening outside timing and run whole sequences of one and eight function adapters. Real analysis instrumentation is separate from measurement. [Evidence](evidence/series.txt) shows redundant dominance computation even without intermediate verifier visits.
 
 7. [Block dominance ablation](block.rs) on the real isolated LLVMKit types. Ask every ordered block pair before and after each round, compare with a fresh tree on each diagnostic step, admit only the block projection, never reuse instruction snapshots. [Architecture proposal](DESIGN.md) covers the independent obligations and migration gates.
+
+8. [Exclusive instruction totals](evidence/self.jsonl) across three module sizes identify rising per-instruction work in vector collection and hash table filtering after intermediate verification is removed. Reproduce with [selfcost.py](selfcost.py). The case deserves an isolated lookup experiment.
