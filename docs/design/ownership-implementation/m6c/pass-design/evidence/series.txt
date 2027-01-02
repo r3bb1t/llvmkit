@@ -1,0 +1,32 @@
+series pipe many 1 answers [17, 15, 5] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 16, '[1, 16, 0, 0] [1, 16, 64, 16]': 1}
+ref-series pipe many 1 answers [17, 15, 5] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series pipe many 8 answers [17, 15, 5] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 31, '[1, 16, 0, 0] [1, 16, 64, 16]': 1}
+ref-series pipe many 8 answers [17, 15, 5] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series pipe shared 1 answers [49, 61, 36] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 16, '[1, 16, 0, 0] [1, 16, 32, 16]': 1}
+ref-series pipe shared 1 answers [49, 61, 36] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series pipe shared 8 answers [49, 61, 36] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 31, '[1, 16, 0, 0] [1, 16, 32, 16]': 1}
+ref-series pipe shared 8 answers [49, 61, 36] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series pipe edge 1 answers [0, 34, 5] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 16, '[1, 16, 0, 0] [1, 16, 32, 16]': 1}
+ref-series pipe edge 1 answers [0, 34, 5] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series pipe edge 8 answers [0, 34, 5] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 31, '[1, 16, 0, 0] [1, 16, 32, 16]': 1}
+ref-series pipe edge 8 answers [0, 34, 5] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series pipe fallback 1 answers [14, 26, 1] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 16, '[1, 16, 0, 0] [17, 272, 16, 0]': 1}
+ref-series pipe fallback 1 answers [14, 26, 1] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series pipe fallback 8 answers [14, 26, 1] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 31, '[1, 16, 0, 0] [17, 272, 16, 0]': 1}
+ref-series pipe fallback 8 answers [14, 26, 1] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series dompipe many 1 answers [17, 15, 5] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 16, '[1, 16, 0, 0] [1, 16, 64, 16]': 1}
+ref-series dompipe many 1 answers [17, 15, 5] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series dompipe many 8 answers [17, 15, 5] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 31, '[1, 16, 0, 0] [1, 16, 64, 16]': 1}
+ref-series dompipe many 8 answers [17, 15, 5] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series dompipe shared 1 answers [49, 61, 36] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 16, '[1, 16, 0, 0] [1, 16, 32, 16]': 1}
+ref-series dompipe shared 1 answers [49, 61, 36] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series dompipe shared 8 answers [49, 61, 36] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 31, '[1, 16, 0, 0] [1, 16, 32, 16]': 1}
+ref-series dompipe shared 8 answers [49, 61, 36] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series dompipe edge 1 answers [0, 34, 5] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 16, '[1, 16, 0, 0] [1, 16, 32, 16]': 1}
+ref-series dompipe edge 1 answers [0, 34, 5] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series dompipe edge 8 answers [0, 34, 5] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 31, '[1, 16, 0, 0] [1, 16, 32, 16]': 1}
+ref-series dompipe edge 8 answers [0, 34, 5] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series dompipe fallback 1 answers [14, 26, 1] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 16, '[1, 16, 0, 0] [17, 272, 16, 0]': 1}
+ref-series dompipe fallback 1 answers [14, 26, 1] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}
+series dompipe fallback 8 answers [14, 26, 1] {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 31, '[1, 16, 0, 0] [17, 272, 16, 0]': 1}
+ref-series dompipe fallback 8 answers [14, 26, 1] {'computed InnerAnalysisManagerProxy<AnalysisManager<Function>, Module>': 1, 'computed DominatorTreeAnalysis': 16, 'computed TargetLibraryAnalysis': 16, 'computed AssumptionAnalysis': 16, 'computed TargetIRAnalysis': 16}

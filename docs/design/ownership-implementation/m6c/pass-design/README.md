@@ -26,3 +26,5 @@ Compare real LLVMKit, the previous combined and closed verification copies, LLVM
 4. [Adaptive replay](flow.py) retains the loss on a full cascade. Testing equality for 16 steps then falling through to a straight scan helped on long cascades but hurt short ones. Neither 16 nor a compulsory updater is an architecture constant.
 
 5. [Restricted editor](lib.rs), [external program](consumer.rs), [independent oracle](oracle.rs), [compiler and execution evidence](evidence/controls.txt), [LLVM counterexamples](evidence/limits.txt) and [external rust-analyzer session](evidence/editor.txt). This separate executable model tests shared, retargetable block addresses, occurrence freshness, repeated incoming PHI edges, private compound rewrites, checked publication and dynamic analysis dependencies. It is not the measured production copy.
+
+6. [Repeated pass drivers](repeat.py) move fixture screening outside timing and run whole sequences of one and eight function adapters. Real analysis instrumentation is separate from measurement. [Evidence](evidence/series.txt) shows redundant dominance computation even without intermediate verifier visits.

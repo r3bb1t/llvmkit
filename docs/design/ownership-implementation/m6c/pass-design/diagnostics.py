@@ -20,7 +20,9 @@ def build():
     for lib in ['llvmkit_ir','llvmkit_transforms','llvmkit_asmparser','rustix']:
         def eligible(p):
             k=p.stem[3:]
-            if lib=='rustix':return 'use-libc' in (deps.parent/'.fingerprint'/k/'lib-rustix.json').read_text()
+            if lib=='rustix':
+                import json
+                return 'use-libc' in json.loads((deps.parent/'.fingerprint'/k/'lib-rustix.json').read_text())['features']
             return str(U/'proof/crates') in p.with_name(k+'.d').read_text()
         sel=max((q for q in deps.glob('lib'+lib+'-*.rlib') if eligible(q)),key=lambda a:a.stat().st_mtime)
         args+=['--extern',lib+'='+str(sel)]
