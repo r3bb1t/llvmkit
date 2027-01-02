@@ -2,6 +2,12 @@
 
 Research against [2e9f1245](https://github.com/r3bb1t/llvmkit/commit/2e9f12457f9dcd0e75ce3babb3ec89808fee7529), after the [pass laboratory](../pass-lab/RESULTS.md), [storage](../dense-lab/RESULTS.md), [construction](../performance-lab/RESULTS.md), [consumer review](../consumer-review/REVIEW.md) and [consolidation](../architecture.md). Research code only. No authorization to change production, CI, D1–D18 or M7.
 
+**Start here** · [Two-page decision brief](brief.pdf) · [Visual report](index.html) (download and open locally) · [Design](DESIGN.md) · [Evidence and limitations](RESULTS.md) · [Sources](SOURCES.md) · [Run it](REPLAY.md)
+
+**Recommendation.** Carry verified state only through a restricted set of operations with complete coverage. Derive analysis effects from publication. Separate block dominance from changing instruction positions. Avoid a global cache scan on every edit. Keep the current D8 contract until a distinct, audited authority has earned approval.
+
+**Status.** Research complete. The [measured summary](evidence/summary.json) contains 151 cells from 7,188 paired measurements. The ordinary pass pipeline still trails LLVM. The much smaller analysis model both wins and loses depending on workload. No full coverage theorem, no production D18 certification, no permission to begin migration.
+
 ## Protocol
 
 Test four independent claims on each transition.
@@ -34,3 +40,5 @@ Compare real LLVMKit, the previous combined and closed verification copies, LLVM
 8. [Exclusive instruction totals](evidence/self.jsonl) across three module sizes identify rising per-instruction work in vector collection and hash table filtering after intermediate verification is removed. Reproduce with [selfcost.py](selfcost.py). The case deserves an isolated lookup experiment.
 
 9. [Provider lookup experiment](bucket.py) changes one invalidation scan in a second isolated build. At 1,024 functions the paired ratio was .682 [.666, .730]. Matching outcomes and analysis counts preserved. No gain established on 64. [Measurements and limitations](RESULTS.md), [complete replay](REPLAY.md), [external sources](SOURCES.md) and [D11 register](UPSTREAM.md).
+
+10. [Offline visual](index.html), [phone-friendly PDF](brief.pdf), [presentation checks](evidence/render.txt) and [package checksum tool](package.py). 604 metric combinations exercised at each of three widths without network access. The files are ready for discussion. No remaining timed workers.

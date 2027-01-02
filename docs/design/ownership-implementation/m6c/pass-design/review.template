@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLVMKit · What must a pass prove?</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f2eb;color:#172c35;font:16px/1.53 system-ui,sans-serif;font-variant-numeric:tabular-nums}main,header>div{max-width:980px;margin:auto;padding:22px clamp(14px,4vw,36px)}header{color:#f5f6ee;background:#142e38}h1,h2,p{margin:0}h1{font-size:clamp(34px,6.1vw,64px);line-height:1.04;letter-spacing:-.043em;font-weight:650;max-width:810px;margin:17px 0}h2{font-size:clamp(23px,3.8vw,33px);letter-spacing:-.03em;line-height:1.13;margin:6px 0 16px}header p{max-width:685px;color:#d4e5e9;font-size:clamp(15px,2.1vw,19px)}.k,small{font:650 12px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.075em;color:#006653}header .k{color:#9ee3c9}nav{display:flex;flex-wrap:wrap;gap:12px;margin:20px 0 2px}a{color:inherit;text-underline-offset:4px}nav a{font-size:14px}section{margin-bottom:22px;background:#fff;border:1px solid #dfe1d9;border-radius:18px;padding:clamp(15px,3vw,26px)}.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.box{padding:16px;background:#f3f5f4;border-radius:11px;min-width:0}.mint{background:#e2f5ee;color:#005542}.big{font-size:clamp(27px,4.5vw,44px);line-height:1.25;font-weight:680;letter-spacing:-.04em}p+p,.rail+p{margin-top:11px} .fine,footer{font-size:14px;color:#435760}.badge{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}button,select{font:inherit;max-width:100%;border:1px solid #aebfc2;min-height:44px;background:white;border-radius:9px;color:#172c35;padding:9px 13px;cursor:pointer}select{font-size:16px;width:100%;text-overflow:ellipsis}button[aria-pressed=true]{color:white;background:#143d47;border-color:#143d47}button:hover{border-color:#00735d}button:focus-visible,select:focus-visible{outline:3px solid #d39600;outline-offset:3px}label{min-width:0;display:block;font-weight:600;font-size:13px}label select{margin-top:4px;font-weight:400}.caption{display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:15px 0 6px;font-weight:600}.rail{background:#e9eeee;border-radius:3px;height:14px}.rail div{height:100%;min-width:1px;background:#536e83;border-radius:3px}.rail .b{background:#008268}.slate{background:#e9eef1}.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:13px}.chips button{font-size:14px;padding:6px 10px}.verdict{margin:17px 0 7px;font-size:18px;font-weight:650;color:#005542}.diagram{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:14px 0}.diagram i{display:block;min-height:8px;background:#617f93;border-radius:2px}.diagram.good i{background:#088465}.warm{background:#fff0dd;color:#7a400c}summary{cursor:pointer;font-weight:620;padding:8px 0}details{margin-top:12px;border-top:1px solid #d8e0de}code{font:500 14px/1.55 ui-monospace,monospace}pre{padding:15px;margin-bottom:0;background:#142e38;color:#e3f9f3;border-radius:10px;overflow-wrap:anywhere;white-space:pre-wrap}#plot,.block{margin:15px 0}.status{border-top:1px solid #d9e3dd;padding:10px 0}.status strong{display:block;color:#005542}.gap{margin:16px 0}.details{font:13px/1.7 ui-monospace,monospace;overflow-wrap:anywhere}.red{color:#8f420d}.oneline{display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px;font-weight:600}.note{margin-top:15px;padding-left:13px;border-left:3px solid #b36323}.short{max-width:71ch}footer{margin:12px 0 22px}
+@media(max-width:580px){.two{grid-template-columns:minmax(0,1fr);gap:10px}.tight{grid-template-columns:repeat(2,minmax(0,1fr))}.box{padding:12px}.tight .box{font-size:14px}.tight .box small{font-size:11px}.k{font-size:11px}.caption{font-size:14px}.chips button{flex:auto}section{border-radius:13px;margin-bottom:15px}.fine{font-size:13px}nav{gap:10px}.badge{gap:6px}.badge button{padding:6px 12px}}@media print{body{background:white}header{break-after:avoid}nav{display:none}section{break-inside:avoid}*{print-color-adjust:exact}}
+</style></head>
+<body><header><div><div class="k">LLVMKit &nbsp; / &nbsp; IR passes &nbsp; / &nbsp; Research</div>
+<h1>What must a pass prove?</h1>
+<p>When one calculation changes, do we need to recheck every function? For a limited set of edits we kept the graph valid at each step. The independent final audit stayed on.</p>
+<nav><a href="#walks">Verifier</a><a href="#edits">Edits</a><a href="#cache">Analyses</a><a href="#lab">All results</a></nav></div></header>
+<main><section id="walks"><div class="k">LLVMKit &nbsp; / &nbsp; Pass verification</div>
+<h2>What did rechecking cost?</h2>
+<div class="badge" id="sizes"><span>Functions</span></div>
+<div class="two tight">
+<div class="box"><small>Production</small><div class="big" id="visits"></div>intermediate visits<div class="diagram" id="tiles"></div><span id="walkCount"></span></div>
+<div class="box mint"><small>Prototype</small><div class="big">0</div>intermediate visits<div class="diagram good" id="kept"></div><span id="proofCount"></span></div>
+</div>
+<p class="fine gap">Only intermediate verifier visits count here. Each blue mark represents one full walk. Each green mark represents a function whose edits were checked at publication.</p>
+<div id="times"></div>
+<p id="savings" class="verdict"></p><p class="fine" id="life"></p>
+<p class="note" id="llvm"></p>
+<details><summary>What was measured?</summary><p>Each function starts with eight instructions and ends with four. Simplification and dead-code elimination run in order. The prototype combines earlier improvements with operation checks in a disposable copy. Production visit counts are from the preceding pass study. Principal timings are paired medians with 95% bootstrap intervals.</p><p>Changing one fold to an uncovered XOR at 64 functions brought back 4,096 visits. A missing proof still has a cost.</p></details>
+</section>
+<section id="edits"><div class="k">02 &nbsp; / &nbsp; One writer, separate decisions</div>
+<h2>What survives this edit?</h2>
+<div class="chips" id="choices"></div>
+<div class="box slate" id="situation"></div><div id="effects" aria-live="polite"></div>
+<details><summary>Proposed Rust experience</summary><pre><code>let mut m = parse(input)?.verify()?;
+m.run(for_each_function((
+    simplify, simplify_cfg, dce
+)))?;
+m.write(output)?;</code></pre><p class="fine gap">Illustrative future syntax. The separate Rust model runs function items with <code>module.run((simplify, straighten, dce))?</code> and a dynamic list. Production still requires the current verification transition.</p></details></section>
+<section id="cache"><div class="k">03 &nbsp; / &nbsp; Analysis maintenance</div><h2>Updating less can win. Sometimes it loses.</h2>
+<p>Eight functions each contain 4,096 sums. Change one operand, then ask which arguments feed the result of each function.</p>
+<div class="chips gap" id="patterns"></div>
+<div class="box" id="flow"></div><div id="flowtime"></div><p class="fine gap" id="flowref"></p>
+<p class="note">At 32 sums, the stamped model lost the early-stop case by about 2×. This custom analysis was implemented on two representations. It makes no claim about full LLVM optimization passes.</p>
+<div class="box mint gap"><small>Independent block check</small><div class="big">576 → 64</div>Tree builds over eight rounds on 64 diamond-shaped functions. Keeping block-level dominance cut action time by 28% versus rebuilding each round. Instruction positions still need maintenance.</div></section>
+<section id="lookup"><div class="k">04 &nbsp; / &nbsp; A second scaling problem</div><h2>Why search every function’s cache?</h2><p>The old manager searches cached results across the module to find one function. A second prototype looks up that function’s registered analyses directly.</p><div class="chips gap" id="modules"></div><div id="looktimes"></div><div class="verdict" id="lookratio"></div><p id="lookllvm"></p><p class="fine gap">One round of simplification and dead-code elimination. Same invalidation logic. Direct lookup changes search cost, not how many answers expire.</p></section>
+<section id="lab"><div class="k">05 &nbsp; / &nbsp; Explore the paired measurements</div>
+<h2>Compare like with like</h2>
+<label>Experiment<select id="trial"></select></label>
+<div class="two gap"><label>Workload · size · repeats<select id="case"></select></label><label>Metric<select id="metric"><option value="wall">Action · elapsed</option><option value="cpu">Action · thread CPU</option><option value="life">All phases · elapsed</option><option value="lifeCPU">All phases · thread CPU</option></select></label></div>
+<div id="result" aria-live="polite"></div>
+<details open><summary>Reading the result</summary><p class="fine" id="ctx"></p><p class="fine">Lower time wins. Paired ratios divide the second time by the first within each sample, then take the median. An interval crossing 1 leaves the ordering uncertain. All phases include setup, audits and disposal. Different experiments have different work boundaries.</p></details>
+<details><summary>Session and noise checks</summary><div class="details" id="noise"></div></details>
+</section>
+<footer>@@PAIRS@@ pairs · @@SESSIONS@@ fresh process pairs · CPUs 1 and 3 · Guest steal median @@STEAL@@%. Randomized and reversed ordering, 2,000 bootstrap resamples. No timing outliers removed. LLVM 22.1.4 · Rust 1.96 · EPYC 9V74. Offline snapshot. Research only.</footer>
+</main><script>
+const rows=@@DATA@@;
+const $=id=>document.getElementById(id), num=x=>x.toLocaleString('en-US'),time=v=>v<1e3?v.toFixed(1)+' ns':v<1e6?(v/1e3).toFixed(2)+' μs':(v/1e6).toFixed(3)+' ms',median=x=>x[1];
+function pick(t,k,n,r=1){return rows.find(x=>x.trial===t&&x.key===k&&x.n===n&&x.r===r)}
+function pct(v){return (v*100).toFixed(1)+'%'}
+function rat(v){return v.toFixed(v<.1?3:2)+'×'}
+function ci(v){return v.ci.map(rat).join(' – ')}
+function bars(target,a,b,x,y){
+ const m=Math.max(x,y);
+ $(target).innerHTML=[[a,x,''],[b,y,'b']].map(([label,v,cls])=>'<div class="caption"><span>'+label+'</span><span>'+time(v)+'</span></div><div class="rail"><div class="'+cls+'" style="width:'+100*v/m+'%"></div></div>').join('');
+}
+function choices(id,items,fn,start){
+ items.forEach((v,i)=>{const a=document.createElement('button');a.textContent=v;
+ a.onclick=()=>{for(const t of $(id).querySelectorAll('button'))t.setAttribute('aria-pressed',String(t===a));fn(i)};
+ $(id).append(a); if(i===start)a.click()});
+}
+const sizes=[4,16,64];
+choices('sizes',sizes,i=>{
+ const n=sizes[i],walks=2*n-1,d=pick('book','pipe_many',n),z=pick('upstream','pipe_many',n);
+ $('visits').textContent=num(walks*n);$('walkCount').textContent=walks+' full walks';
+ $('proofCount').textContent=n*5+' edits covered';
+ for(const [name,count] of [['tiles',walks],['kept',n]]){
+  $(name).style.gridTemplateColumns='repeat('+[4,6,9][i]+',1fr)';$(name).innerHTML='<i></i>'.repeat(count)}
+ bars('times','Production','Experimental copy',median(d.wall.a),median(d.wall.b));
+ $('savings').textContent=pct(1-median(d.wall.ratio))+' less pass time · '+ci(d.wall)+' of production';
+ $('life').textContent='Including all phases, elapsed time fell by '+pct(1-median(d.life.ratio))+'.';
+ $('llvm').textContent='LLVM still wins. In a separate pair the prototype took '+rat(median(z.wall.ratio))+' LLVM’s pass time ('+ci(z.wall)+').';
+},2);
+const scenarios=[
+ ['Fold + 0','Replace x + 0 with x, then erase the unused sum.','Keep structural validity when every use can take x and all reverse links change with it.','Keep block dominance. Expire changed uses and any answers that read them.','The erased sum’s ID is dead. An old use target cannot follow the replacement.'],
+ ['Delete a block','A global still points to this block through blockaddress.','Refuse deletion. Retarget all external references explicitly, then repair branch and PHI together.','A reference change alone need not invalidate topology. An edge change does.','A second reference still prevents removal, even after moving the first.'],
+ ['Change a global','A helper reads an initializer. The caller’s own instructions stay identical.','Check type, linkage and dependent obligations. A common global requires a zero initializer.','Recompute the dependent summary. Retain the unrelated function’s block answers.','The same live global can have different contents.'],
+ ['Custom rewrite','Both versions pass LLVM verification. One returns 6. The other returns 7.','A structurally valid edit may change behavior. A custom rewrite author owns the semantic claim.','Expire answers that read the changed relationship.','Matching types alone cannot prove mathematical equivalence.'],
+ ['Interruption','The writer stops after a private change, before all indexes agree.','Block ordinary reads and writes until coherent recovery. A verifier cannot fix a half-written index.','Reject even a previously cached hit.','An ordinary user error between successful edits preserves the committed prefix.']
+];
+choices('choices',scenarios.map(x=>x[0]),i=>{
+ const row=scenarios[i];$('situation').textContent=row[1];$('effects').innerHTML=['Structural validity','Analysis answers','What the caller sees'].map((h,j)=>'<div class="status"><strong>'+h+'</strong>'+row[j+2]+'</div>').join('')
+},0);
+choices('patterns',['Last sum','Stops early','Full cascade'],i=>{
+ const key=['tail','stop','carry'][i],d=pick('update',key,4096,31),a=pick('matching',key,4096,31);
+ $('flow').className='box '+(i===2?'warm':'mint');
+ $('flow').innerHTML='<div class="big">'+(i===2?'4,096':'1')+' / 4,096</div> sums visited per edit. '+['Only the final sum changed.','The existing input already reached this point. Propagation stops when the answer matches.','Every answer changes. Testing for equality at every step costs extra.'][i];
+ bars('flowtime','Rescan','Maintain',median(d.wall.a)/31,median(d.wall.b)/31);
+ $('flowref').textContent='Per edit including the eight queries. Maintained vs rescan '+rat(median(d.wall.ratio))+' ('+ci(d.wall)+'). Against LLVM running the same update strategy, the stamped model took '+rat(median(a.wall.ratio))+' ('+ci(a.wall)+').';
+},2);
+const sizes2=[16,64,128,512,1024];choices('modules',sizes2.map(n=>num(n)+' functions'),i=>{
+const n=sizes2[i], d=pick('bucket','pipe_many',n),ref=pick('fastref','pipe_many',n);
+bars('looktimes','Search cache','Direct lookup',median(d.wall.a),median(d.wall.b));
+$('lookratio').textContent=(d.wall.ci[1]>=1?'No clear winner':pct(1-median(d.wall.ratio))+' less pass time')+' · '+ci(d.wall)+' of scan';
+$('lookllvm').textContent='The revised worker took '+rat(median(ref.wall.ratio))+' LLVM’s pass time and '+rat(median(ref.life.ratio))+' its time over all phases.';
+},4);
+const names={
+ book:'Production → operation checks',prior:'Local verifier → operation checks',upstream:'LLVM → operation checks',rebuilt:'Rebuilt Core → operation checks',series:'LLVM → repeated pipeline',block:'Rebuild trees → keep block answers',update:'Stamped · rescan → update',llvmupdate:'LLVM · rescan → update',matching:'LLVM → stamped · update',fullscan:'LLVM → stamped · rescan',adaptive:'Rescan → bounded early stop',again:'Early stop → bounded early stop',bucket:'Cache scan → targeted lookups',fastref:'LLVM → targeted lookups'
+};
+const keys={many:'Straight-line',shared:'Calls + global',edge:'Branches + PHI',fallback:'Uncovered XOR',tail:'Last sum',carry:'Full cascade',stop:'Stops early'};
+function option(menu,label,v){const op=document.createElement('option');op.textContent=label;op.value=v;$(menu).add(op)}
+for(const [id,title] of Object.entries(names))if(rows.some(r=>r.trial===id))option('trial',title,id);
+function loadCells(){
+ const t=$('trial').value;$('case').replaceChildren();let sel;
+ rows.forEach((v,i)=>{if(v.trial===t){const k=v.key.split('_');option('case',(k[0]==='dompipe'?'DT · ':k[0]==='static'?'Static · ':'')+keys[k.at(-1)]+' · '+v.n+' · '+v.r+'×',i);if(v.key==='pipe_many'&&v.n===64&&v.r===1)sel=i}});
+ if(sel!==undefined)$('case').value=sel;show()
+}
+function show(){
+ const row=rows[Number($('case').value)],m=row[$('metric').value],q=median(m.ratio);
+ $('result').innerHTML='<div id="plot"></div><div class="big '+(q>1?'red':'')+'">'+rat(q)+'</div><p>Paired median · 95% interval '+ci(m)+'</p><p class="fine">'+row.pairs+' pairs · second compared with first</p>';
+ bars('plot',row.left,row.right,median(m.a),median(m.b));
+ $('noise').textContent='Six sessions · '+m.sessions.map(rat).join(' / ')+' | CPU 1, 3 · '+m.cpu.map(rat).join(' / ')+' | Forward, reverse · '+m.order.map(rat).join(' / ')+' | p95 times · '+time(m.a[2])+' / '+time(m.b[2]);
+ $('ctx').textContent=(row.key.includes('_')?'Size counts functions. DT requests dominance before and after the two passes. ':'Size counts sums per function. All eight functions participate. ')+(row.trial==='block'?'Each round includes every ordered block pair. ':'')+'Times cover the complete selected batch.';
+}
+$('trial').onchange=loadCells;$('case').onchange=show;$('metric').onchange=show;loadCells();
+</script></body></html>

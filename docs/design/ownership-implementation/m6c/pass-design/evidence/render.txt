@@ -1,0 +1,3 @@
+320 604 metric views, no page overflow, no requests or script errors
+390 604 metric views, no page overflow, no requests or script errors
+1280 604 metric views, no page overflow, no requests or script errors
