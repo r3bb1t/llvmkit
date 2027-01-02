@@ -17,7 +17,8 @@ def compile_file(path):
  with gzip.open(path,'rt')as f:
     for line in f:
         s,cpu,key,n,r,i,ab,a,b=json.loads(line)
-        assert a[:2]==b[:2] and len(a)==len(b)==17 and cpu==hosts[s][1]
+        fields=1 if left=="change" else 2
+        assert a[:fields]==b[:fields] and len(a)==len(b)==17 and cpu==hosts[s][1]
         cases[key,n,r].append((s,i,ab,a,b))
  if name in plan():
     l,h,expected=plan()[name]

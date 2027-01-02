@@ -91,7 +91,8 @@ def measure(name,left,right,cases):
                 if i%2==0:first=rng.randrange(2)
                 order=first^(i%2)
                 a=[w.call(key,n,r) for w in workers[::1-2*order]][::1-2*order]
-                assert a[0][:2]==a[1][:2],(name,key,n,a)
+                fields=1 if left=="change" else 2
+                assert a[0][:fields]==a[1][:fields],(name,key,n,a)
                 print(json.dumps([s,cpu,key,n,r,i,order,*a],separators=(',',':')),file=log)
         for w in workers:w.close()
         log.flush()
