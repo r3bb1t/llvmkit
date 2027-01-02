@@ -144,3 +144,65 @@ payloads out of line alone leaves 160 B global and 144 B constant payloads
 as alternative size floors. Split at the value level too. See
 [LLVM sizes](evidence/environment.txt) for the corresponding base
 objects without trailing operands.
+
+## Ablations and position within a function
+
+[Raw pairs](data) · [summary](evidence/summary.json), isolate profile
+native at 4096. Each cell has its own unchanged production reference.
+Values are paired median wall ratios. Compare the confidence intervals
+before interpreting small changes.
+
+| Overlay | High | Bounded | Independent | Repeated |
+|---|---:|---:|---:|---:|
+| 0 vector control | 0.99 | 1.02 | 1.02 | 0.98 |
+| 1 one inline edge | 0.91 | 0.91 | 1.06 | 0.97 |
+| 2 one inline index position | 0.90 | 1.07 | 0.98 | 1.00 |
+| 4 fresh install only | 1.04 | 1.04 | 1.05 | 1.00 |
+| 7 combined | 0.81 | 0.93 | 0.99 | 0.99 |
+| 8 no index control | 0.79 | 1.05 | 0.66 | 1.02 |
+
+Combined high 95% interval 0.78–0.85, independent 0.86–1.06. The
+large index still matters. For 32768 high the indexed combination gave
+0.92 [0.80, 1.05] while the incomplete control gave 0.71 [0.65, 0.75].
+No case here justifies removing the index without an efficient substitute.
+
+```sh
+python3 pulse.py compile_probes
+python3 pulse.py collect
+python3 growth.py >evidence/growth.json
+```
+
+[Raw growth](data/marginal.txt.gz) columns are run, shape, chunk,
+executable, end count, elapsed ns, cumulative allocations, deallocations,
+reallocations and corresponding bytes (last is net resize). Eight
+runs per shape, instrumented release. One builder visit per chunk.
+Pulse0 is production and pulse1 is overlay 7. Per-operation logging
+cost and the instrumented allocator preclude direct timing comparisons
+against uninstrumented workers. [Summary](evidence/growth.json) points
+are median ns per request and median counter deltas per chunk. Bins
+include *both* chunks requesting over 200000 bytes and all others as
+separate series, grouped by 8192 instructions. No tail filtering.
+
+At high 31 → 32 the median goes from 235 ns to 5098 ns, one allocation
+to 38 as the index starts. At 57 two tables grow, four allocations,
+9632 bytes. The 128-add chunks ending at 3584, 3712 and 4096 cost 547,
+2779 and 436 ns/add, respectively. The middle chunk requested 622624
+bytes. Even in the smaller-growth stratum, high rises from 521 to
+1403 ns/add from first to last bin, bounded from 449 to 669, independent
+from 663 to 1798. Capacity events explain spikes. They do not explain
+the whole drift.
+
+[Resident snapshots](evidence/memory.jsonl) cover three fresh processes
+per cell. Each tuple has executable, shape, n, four snapshots in KiB
+(RSS, private dirty, peak RSS), then optional Rust allocator totals.
+Phases are initialized, just built, verified, destroyed including print.
+growth.json memory reports median bytes per request over the initialized
+level for live RSS, live dirty, verified dirty, dropped dirty, peak RSS,
+then the Rust allocation, deallocation, resize, allocated byte, freed byte
+and net retained requested byte rates. Instrumented and page-granular,
+including touched allocator overhead, uncommitted pages and reuse can
+make these numbers quite different from requested bytes. At 100k high,
+LLVM live dirty grew by 146 B/add, production 619, combination 458.
+Post-drop deltas of 197, 273, 111 B/add include retained allocator pages
+and first-touch effects from verification and printing. They are not a
+leak diagnosis.
