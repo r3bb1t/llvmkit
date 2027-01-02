@@ -1,0 +1,32 @@
+matched-core many 102 102
+tx-final-fixed-splice-reverse many 102 102
+tx-final-flat-splice-reverse many 102 102
+matched-core chain 6 6
+tx-final-fixed-splice-reverse chain 6 6
+tx-final-flat-splice-reverse chain 6 6
+matched-core fan 6 6
+tx-final-fixed-splice-reverse fan 6 6
+tx-final-flat-splice-reverse fan 6 6
+matched-core cold 6 6
+tx-final-fixed-splice-reverse cold 6 6
+tx-final-flat-splice-reverse cold 6 6
+matched-core calls 6 6
+tx-final-fixed-splice-reverse calls 6 6
+tx-final-flat-splice-reverse calls 6 6
+matched-core join 102 102
+tx-final-fixed-splice-reverse join 102 102
+tx-final-flat-splice-reverse join 102 102
+matched-core flow 6 6
+tx-final-fixed-splice-reverse flow 6 6
+tx-final-flat-splice-reverse flow 6 6
+matched-core mixed 102 102
+tx-final-fixed-splice-reverse mixed 102 102
+tx-final-flat-splice-reverse mixed 102 102
+many 2048 8192 0 225a06b2dd9011e0890e84c15c5da0b823e0209986277a804ebf647f62b28ead 50bccf09f34496c69ae6c368ad13842525ab330208c0c9f08f61b0b104236105
+chain 2048 2049 0 1b79f3dcebbdfacd7fff1925b7f1b1446ad454aa4b2881e1451c1a50b5b6c75c a23a171d397cafb464146deca1515767756de28dacb8a766de90bf33ede5644f
+fan 2048 2049 0 778db5125581e207c63d0bd5ef35c96336524bffaa9e4fc652db8099e62ec540 09a8656c7c5f0c0eb1a3e71c01f759749354a4dd1a798df2b3a718880145d996
+cold 2048 2049 0 a23a171d397cafb464146deca1515767756de28dacb8a766de90bf33ede5644f a23a171d397cafb464146deca1515767756de28dacb8a766de90bf33ede5644f
+calls 2048 2049 0 f0a5555e58bcd74d1164d92236e21247ef38c6f60101698ec26b76b9a3e7f994 d0cfe49fe799ac8551685a3e1ecfbc4097c7337f117ebc4b5da837fdc585e349
+join 2048 4096 0 d3e8c1454553f24b2d9b7c285c1ca38720fdb113fcb5d94f7c8cdee5eba7c7ed 322fc9bdc295393030295a34040a6367e81e9e12594e142b8ca521e557ef0bce
+flow 2048 2049 2050 1b79f3dcebbdfacd7fff1925b7f1b1446ad454aa4b2881e1451c1a50b5b6c75c a23a171d397cafb464146deca1515767756de28dacb8a766de90bf33ede5644f
+mixed 2048 8192 0 ae79cb4d74d0f544765b19485678342c5e4b2bf05823e97361f95b1749d43d9d 2f4cac386a4d1e7e333fcda901d6d02c0897d4897f0407c7badb5e4c66708a52

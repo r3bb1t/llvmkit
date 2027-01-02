@@ -23,3 +23,5 @@ All pinned LLVM C++ paths use [llvmorg-22.1.4](https://github.com/llvm/llvm-proj
 * interrupt.py injects a fault into a temporary copy only. Its owned and borrowed callers contrast Rust catch boundaries for the same interrupted doRAUW analogue. LLVM has no corresponding Rust reuse test. Caught unwinding is an adversarial test, never a recovery mechanism for direct methods.
 
 * confirm.py reruns the same verified operations with the post-extraction API. Only programs without the separate 2 + 3 fold participate in the binary visitor comparison. The Rust operation patterns match add(x,0) and sub(x,0) with the latter absent from the timed fixture. Matching outcomes, cache and mutation tests use the same LLVM references as binary.rs.
+
+* exact.py checks analytic modular results in the guest by comparing all 64 bits before reducing to a single success bit. Echo is the execution-only identity. It checks canonical pre/post text independently on larger bodies. These are original differential controls for the same generated programs, not replacement tests for the upstream suite. The visual and its viewport tests report archived numbers. No counterpart in LLVM.

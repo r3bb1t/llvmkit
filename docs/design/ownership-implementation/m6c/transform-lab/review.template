@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LLVMKit · What can a pass prove?</title>
+<style>
+@style@
+:root{--ink:#132d36;--muted:#47636a;--line:#c9d8d6;--win:#00766c;--loss:#a33f19;--wash:#e3efeb;--ref:#476080}
+*{box-sizing:border-box}body{margin:0;background:#f4f4ed;color:var(--ink);font:16px/1.53 system-ui,sans-serif}
+main,header,footer{max-width:980px;margin:auto;padding:20px clamp(12px,4.2vw,40px)}
+header{display:flex;justify-content:space-between;align-items:center;font-size:12px;letter-spacing:.1em;text-transform:uppercase}
+.logo{display:flex;align-items:center;gap:8px;font-weight:840}
+h1,h2,h3,h4,p{margin:0}h1{font-size:clamp(35px,6.6vw,66px);letter-spacing:-.055em;line-height:1.04;max-width:680px;margin-bottom:16px}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.14;letter-spacing:-.037em;margin:8px 0 14px}h3{font-size:19px;line-height:1.3}
+h4,.label{font:700 12px/1.4 system-ui;letter-spacing:.06em;text-transform:uppercase}
+p{max-width:70ch;margin:10px 0;color:var(--muted)}b{color:var(--ink)}.large{font-size:clamp(17px,2.4vw,21px)}
+section{padding:clamp(16px,3vw,29px);background:#fff;margin-top:22px;border:1px solid var(--line);border-radius:18px;min-width:0}
+main{padding-top:12px}.label{color:var(--win)}.small,footer,small{font-size:13px;color:var(--muted)}
+nav,.tabs,.tokens{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}
+a,button,select{cursor:pointer;color:var(--ink);font:inherit;font-weight:630}a{font-size:14px;text-decoration-color:var(--win);text-underline-offset:5px;margin-right:8px}
+button,select{font-size:14px;background:white;border-radius:9px;border:1px solid #9db5b0;padding:10px 12px;min-height:43px;max-width:100%}
+button[aria-pressed=true]{color:white;background:var(--ink);border-color:var(--ink)}
+select{width:100%;margin-top:5px;min-width:0}label{min-width:0;font-size:13px;font-weight:650;color:var(--muted)}
+.big{font-weight:760;letter-spacing:-.045em;font-size:clamp(26px,4.2vw,43px);line-height:1.18;font-variant-numeric:tabular-nums}
+.duo,.tri{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin:18px 0}
+.tri{grid-template-columns:repeat(3,minmax(0,1fr))}.tile,aside{background:var(--wash);border-radius:11px;padding:15px;overflow-wrap:anywhere}
+.tile p,aside p{margin:5px 0 0}.warm{background:#ffeadc}.loss{color:var(--loss)}.win{color:var(--win)}
+.track{position:relative;background:#eff3f2;height:13px;margin-top:6px;border-radius:3px}
+.bar{background:var(--win);height:100%;border-radius:3px}.over{background:#c35528}
+.line{position:absolute;height:23px;width:2px;top:-5px;background:#1a303e}
+.stat{display:flex;gap:6px;justify-content:space-between;align-items:baseline;font-variant-numeric:tabular-nums;font-weight:630;font-size:15px}
+.row{margin:15px 0}.row small{font-size:12px}.row .stat span:last-child{white-space:nowrap}
+pre{margin:12px 0 17px;border-radius:12px;font:14px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;padding:16px}
+pre.code{background:#0d1117;color:#e6edf3}pre.hover{background:#ebf1f3;color:#193e4f}code{font:14px/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+.tokens code{padding:3px 7px;background:var(--wash);border-radius:5px}
+details{border-top:1px solid var(--line);padding:11px 0}summary{cursor:pointer;font-weight:660}
+#raw{overflow-wrap:anywhere}#raw p{font-size:14px}.secondary{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:baseline;margin:12px 0}
+#code2[hidden],#code1[hidden]{display:none}
+@media(max-width:570px){.duo,.tri{grid-template-columns:minmax(0,1fr)}section{padding:15px}.stat{font-size:14px}main{padding-top:8px}pre{font-size:12px;padding:11px}button{padding:8px 10px}header{font-size:10px}}
+</style></head>
+<body><header><span class="logo"><svg width="35" height="27" viewBox="0 0 35 27" aria-hidden="true"><path d="M5 6H21L30 20H5L14 6" stroke="#00766c" stroke-width="2.5" fill="none"/><circle cx="5" cy="6" r="5" fill="#132d36"/><circle cx="30" cy="20" r="5" fill="#00766c"/><circle cx="5" cy="20" r="5" fill="#132d36"/></svg> LLVMKit / M6C</span><span>Research · 22.1.4</span></header>
+<main><h1>What can a pass prove?</h1>
+<p class="large">A pass can use a current operand directly. Picking the <b>right</b> operand is still the author’s job.</p>
+<nav><a href="#times">Speed</a><a href="#rust">Rust editor</a><a href="#analysis">Analysis</a><a href="#memory">Memory</a><a href="#lab">All pairs</a></nav>
+<section id="times"><div class="label">01 / Speed · Lower is faster</div><h2>Two different comparisons</h2>
+<div class="duo"><div class="tile warm"><h4>Earlier LLVMKit copy</h4><div class="big loss" id="old"></div><b>of LLVM’s time</b><p>1,024 small functions. Real InstSimplify + DCE with earlier verification and cache changes. LLVM still wins.</p></div>
+<div class="tile"><h4>Compact Rust experiment</h4><div class="big win" id="new"></div><b>of matching C++ time</b><p>2,048 mixed functions. Same narrow rewrites on two different graphs. This does not measure a full optimizer.</p></div></div>
+<h3>Matched algorithms on LLVM IR</h3>
+<p>Choose the Rust storage. The vertical line marks LLVM at 1×. Each row has its own measured pair and a 95% interval.</p>
+<div class="tabs" id="layouts"><button data-v="match">First pages</button><button data-v="finalfixed">Fixed pages</button><button data-v="finalflat">Flat</button></div>
+<div id="bars"></div>
+<p class="small">2,048 units, one round. The unit is a function for mixed, named and repeated-edge cases. Otherwise it is a step in one function. All measurements include actual edits and use maintenance. No full audit inside these actions.</p>
+<details><summary>Why the difference?</summary><p>The compact model has ordered occurrence links, exact IDs, per-function data, implicit authority and no allocating operand snapshots. Only its admitted grammar is implemented. Both matching passes omit general LLVM simplification, debug salvage and arbitrary CFG surgery. The C++ worker still pays LLVM’s object and naming costs.</p><p>The baseline production action took 21.1 ms at 64 functions. The earlier modified LLVMKit copy took about 0.67 ms and LLVM about 0.16 ms in another session. The compact model changes both storage and scope.</p></details>
+</section>
+<section><div class="label">Scaling · fixed pages</div><h2>As one function grows</h2>
+<label>Choose a workload<select id="scale"></select></label><div id="curve"></div><p class="small">Each bar shows time per step for the Rust action. The labels include the corresponding C++ time on LLVM. A chain step starts with three arithmetic instructions. The largest cases have 12 pairs, so treat them as stress tests.</p>
+</section>
+<section id="rust"><div class="label">02 / Downstream Rust</div><h2>One borrow, one decision</h2>
+<p>Select a compiled example. The editor moves past the current site before yielding it. A replacement consumes that site.</p>
+<div class="tabs" id="code"><button data-v="1">Remove + 0</button><button data-v="2">Swap roles</button></div>
+<div id="code1">@rust@</div><div id="code2" hidden>@roles@</div>
+<aside><h3>Why keep the type evidence local?</h3><p>Rust rejected using a saved operand at the next site with E0499 and a second use of the consumed site with E0382. A detached ID can survive. Reopen it and read the current operands.</p></aside>
+<h2>Try a wrong rewrite</h2><p>The function starts with x = 9 and y = 4. Replace the first sum in <code>(x + 0) + y</code>.</p>
+<div class="tabs" id="choice"><button data-v="x">Choose x</button><button data-v="zero">Choose zero</button></div>
+<div class="tile" id="answer" aria-live="polite"></div>
+<p class="small">Both forms verify. The execution values are from the wrong.rs control before and after the incorrect substitution. The left choice displays the unchanged mathematical answer. In unrestricted LLVM, even a verified add can use itself in unreachable code. Direct replacement requires more than classification.</p>
+</section>
+<section id="analysis"><div class="label">03 / Analysis and validity</div><h2>When does an edit cost a walk?</h2>
+<div class="tabs" id="modes"><button data-v="eager">Read between edits</button><button data-v="batch">Read after edits</button></div><div id="reads"></div>
+<p>Equal dependency masks let the analysis update its live count and keep downstream answers. A changed input set dirties it. This proof applies only to the formal-dependency query.</p>
+<aside><h3>Verification has a different job</h3><p id="audit"></p><p>Retain independent verification of imports, uncertain effects and recovery. Current D8 still applies. No production exemption was granted.</p></aside>
+<details><summary>What if the pass unwinds?</summary><p>After an injected failure, a pass that caught it internally could reuse a borrowed editor and clear a pending flag. Consuming the editor at the interruptible boundary prevented reuse. Keep callbacks outside direct publication.</p></details>
+</section>
+<section id="memory"><div class="label">04 / Physical cost</div><h2>What did the workers allocate?</h2>
+<label>Peak heap, diagnostic build<select id="heap"></select></label><div id="mem"></div>
+<p class="small">Massif, 2,048 units, includes build, verification, printing and destruction. Heap plus estimated allocator overhead. These are different implementations with different printers, not retained graph sizes.</p>
+<div class="duo"><div class="tile"><div class="big">48 B</div><b>One compact row</b><p>Includes the stamped identity, ordering and two linked data slots. Shared and auxiliary records cost more.</p></div><div class="tile warm"><div class="big">43,508</div><b>Older copy allocations</b><p>512 functions in the action. Using direct binary roles and caching reachability removed 512 allocations. Timing stayed inconclusive.</p></div></div>
+</section>
+<section id="lab"><div class="label">05 / Explore the evidence</div><h2>@pairs@ pairs · @cells@ cases</h2>
+<p>Six process pairs per trial on CPUs 1 and 3. Median guest steal was @steal@%. Keep the intervals in view. No outliers were discarded.</p>
+<div class="tri"><label>Comparison<select id="trial"></select></label><label>Case and rounds<select id="case"></select></label><label>Metric<select id="metric"><option value="wall">Action · wall</option><option value="cpu">Action · CPU</option><option value="life">All phases · wall</option><option value="lifeCPU">All phases · CPU</option></select></label></div>
+<div id="raw" aria-live="polite"></div>
+<details><summary>How to read the numbers</summary><p>The ratio is the median of right time divided by left time within each pair. Dividing the two displayed medians can give a different number. The interval resamples process sessions and complete opposite-order cycles. Each worker records seven wall and thread CPU intervals. CPU clocks in this guest can also include scheduling noise.</p><p>The legacy, replay and store series compare different scopes. Their whole-worker clocks include parsing on one side and fixture generation on the other. They are diagnostic only. The main matched trials compare equivalent actions, not equivalent whole-lifetime services. Use RESULTS.md and REPLAY.md for the full methods and exclusions.</p></details>
+</section></main>
+<footer>LLVMKit · Research only · D1–D18 unchanged · Rust 1.96 · LLVM 22.1.4 · Independent programs, offline results</footer>
+<script>
+const data=@rows@,heap=@heap@;
+const $=id=>document.getElementById(id);
+const find=(t,k,n,r=1)=>data.find(a=>a.trial===t&&a.key===k&&a.n===n&&a.r===r);
+const labels={mixed:'Mixed functions',many:'Named functions',flow:'Analysis between edits',join:'Repeated edges and PHIs',chain:'Arithmetic and DCE',fan:'High fan-out',calls:'Calls with annotation',cold:'Unchanged code'};
+const ratio=m=>m.ratio[1],x=v=>v<.01?v.toFixed(5):v.toFixed(2),usec=v=>(v<1000?v.toFixed(0)+' ns':v<1e6?(v/1000).toFixed(2)+' µs':(v/1e6).toFixed(2)+' ms');
+function tabs(id,f,initial){const a=[...$(id).querySelectorAll('button')];for(let b of a){b.onclick=()=>{a.forEach(k=>k.setAttribute('aria-pressed',String(k===b)));f(b.dataset.v)}}a[initial||0].click()}
+function row(label,val,top,number,note='',ref=0){
+return '<div class="row"><div class="stat"><span>'+label+'</span><span>'+number+'</span></div><div class="track">'+(ref?'<span class="line" style="left:'+100*ref/top+'%"></span>':'')+'<div style="width:'+100*val/top+'%;'+(!ref?'background:var(--ref)':'')+'" class="bar '+(val>1?'over':'')+'"></div></div><small>'+note+'</small></div>'}
+$('old').textContent=x(ratio(find('gap','pipe_many',1024).wall))+'×';
+$('new').textContent=Math.round(100*ratio(find('finalfixed','run_mixed',2048).wall))+'%';
+tabs('layouts',t=>{$('bars').innerHTML=Object.entries(labels).map(([k,label])=>{
+const m=find(t,'run_'+k,2048).wall;return row(label,ratio(m),2.1,x(ratio(m))+'×',m.ci.map(x).join(' – ')+' · '+usec(m.b[1])+' vs '+usec(m.a[1]),1)}).join('')},1);
+tabs('code',v=>{$('code1').hidden=v!=='1';$('code2').hidden=v!=='2'});
+tabs('choice',v=>{const ok=v==='x';$('answer').classList.toggle('warm',!ok);
+$('answer').innerHTML='<div class="big">'+(ok?'9 + 4 = 13':'0 + 4 = 4')+'</div><b>Verifier passed · '+(ok?'answer preserved':'wrong answer')+'</b>'});
+tabs('modes',v=>{const a=v==='eager',q=a?find('expire','run_flow',2048):find('expire','batch_chain',4096,8),m=q.wall;
+$('reads').innerHTML='<div class="tile"><div class="big">'+x(ratio(m))+'×</div>Time with conservative invalidation relative to maintenance<p>95% interval '+m.ci.map(x).join(' – ')+' · '+q.n+' steps · '+q.r+' rounds</p></div>'+row('Maintain',m.a[1],Math.max(m.a[1],m.b[1]),usec(m.a[1]))+row('Invalidate',m.b[1],Math.max(m.a[1],m.b[1]),usec(m.b[1]))});
+$('audit').textContent='Checking the whole compact graph inside each of eight rounds took '+x(ratio(find('api','audit_chain',2048,8).wall))+'× the action time on the chain. Both sides still performed the final audit.';
+function options(id,values){$(id).replaceChildren(...values.map(([k,label])=>new Option(label,k)))}
+options('scale',['chain','fan','flow','cold'].map(k=>[k,labels[k]]));
+$('scale').onchange=()=>{
+let v=[2048,16384,65536].map(n=>find('finalfixed','run_'+$('scale').value,n)),top=Math.max(...v.map(q=>q.wall.b[1]/q.n));
+$('curve').innerHTML=v.map(q=>row(q.n.toLocaleString('en-US')+' steps',q.wall.b[1]/q.n,top,(q.wall.b[1]/q.n).toFixed(1)+' ns', 'LLVM '+(q.wall.a[1]/q.n).toFixed(1)+' ns · '+x(ratio(q.wall))+'× ['+q.wall.ci.map(x).join(', ')+']')).join('')};
+$('scale').onchange();
+options('heap',Object.entries(labels));
+$('heap').onchange=()=>{let h=heap[$('heap').value];
+$('mem').innerHTML=[['matched-release','LLVM'],['tx-profile','First pages'],['tx-diagkey','Fixed + keys']].map(([k,name])=>row(name,h[k],Math.max(...Object.values(h)),(h[k]/1024).toFixed(1)+' KiB')).join('')};$('heap').onchange();
+const descriptions={match:'First pages vs LLVM',endflat:'Flat + ordered moves',endfixed:'Fixed + ordered moves',finalfixed:'Fixed · final vs LLVM',finalflat:'Flat · final vs LLVM',direct:'Flat vs fixed directly',patterns:'Generic vs add visitor',legacy:'Production vs restricted',gap:'Earlier copy vs LLVM',intervene:'Real pass interventions',oldnew:'Revised copy vs LLVM',expire:'Analysis strategies',parts:'Component passes',api:'Editor alternatives',generic:'Static vs dynamic',standard:'Standard release',largest:'Initial stress',replay:'X-only vs built-ins',store:'X-only vs earlier copy'};
+options('trial',[...new Set(data.map(a=>a.trial))].sort().map(t=>[t,descriptions[t]||t]));
+let cases=[];
+function show(){
+let q=cases[+$('case').value],m=q[$('metric').value],v=ratio(m);
+const warn=['legacy','replay','store'].includes(q.trial)?'<aside class="warm">Different semantic scope and input methods. Do not rank implementations from this pair.</aside>':'';
+$('raw').innerHTML=warn+'<div class="secondary"><span class="big '+(v>1?'loss':'win')+'">'+x(v)+'×</span> right / left · 95% interval '+m.ci.map(x).join(' – ')+'</div>'+
+row('Left · '+q.left,m.a[1],Math.max(m.a[1],m.b[1]),usec(m.a[1]))+row('Right · '+q.right,m.b[1],Math.max(m.a[1],m.b[1]),usec(m.b[1]))+
+'<p>'+q.pairs+' pairs · session ratios '+m.sessions.map(x).join(' / ')+'</p><p>CPU 1 and 3 · '+m.cpu.map(x).join(' / ')+'<br>Left then right and reverse · '+m.order.map(x).join(' / ')+'</p><p>Right p5 / p50 / p95 / p99 · '+m.b.map(usec).join(' / ')+'</p>'}
+function load(){cases=data.filter(q=>q.trial===$('trial').value);options('case',cases.map((q,i)=>[i,q.key+' · '+q.n+' × '+q.r]));show()}
+$('trial').onchange=load;$('case').onchange=$('metric').onchange=show;$('trial').value='finalfixed';load();
+</script></body></html>
