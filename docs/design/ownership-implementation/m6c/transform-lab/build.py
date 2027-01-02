@@ -14,7 +14,7 @@ def build(name):
     if not diagnostic and name!='release':flags+=['-Ctarget-cpu=native']
     if name in ('checked','profile'):flags+=['-Coverflow-checks=yes']
     for k in name.split('-'):
-        if k in ['xonly','flat','wide','tiny','linked','invalidate','unfused','lazy','packed']:
+        if k in ['xonly','flat','wide','tiny','linked','invalidate','unfused','lazy','packed','fixed','splice','reverse']:
             flags+=['--cfg',k]
     folder=X/name;folder.mkdir(exist_ok=True)
     libpath=folder/'libtransformlab.rlib'

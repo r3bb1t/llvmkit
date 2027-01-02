@@ -1,0 +1,25 @@
+define i64 @f0(i64 %x, i64 %y) {
+entry:
+%0 = add i64 %x, 0
+%1 = sub i64 %0, %x
+%2 = add i64 %0, %y
+ret i64 %2
+}
+define i32 @main() {
+%a = call i64 @f0(i64 9, i64 4)
+%b = trunc i64 %a to i32
+ret i32 %b
+}
+execution 13
+define i64 @f0(i64 %x, i64 %y) {
+entry:
+%0 = sub i64 0, %x
+%1 = add i64 0, %y
+ret i64 %1
+}
+define i32 @main() {
+%a = call i64 @f0(i64 9, i64 4)
+%b = trunc i64 %a to i32
+ret i32 %b
+}
+execution 4

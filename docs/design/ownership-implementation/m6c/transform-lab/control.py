@@ -9,6 +9,7 @@ bad=[
  ('own','a:&mut Editor','if let Some(i)=a.next_add(){ let (v,_)=i.operands(); i.replace_with(v); }',None),
  ('own-helper','a:AddEdit','let (v,_)=a.operands(); a.replace_with(v);',None),
  ('cross-owner','a:&mut Editor,b:&mut Editor','let i=a.next_add().unwrap();let j=b.next_add().unwrap();let (v,_)=i.operands();j.replace_with(v);','lifetime'),
+ ('nested','a:&mut Module,b:&mut Module','a.run(|ea|b.run(|eb|{let i=ea.next_add().unwrap();let j=eb.next_add().unwrap();let (v,_)=i.operands();j.replace_with(v);Ok(())}))?;','E0521'),
  ('next','a:&mut Editor','let i=a.next_add().unwrap();let (v,_)=i.operands();let j=a.next_add().unwrap();j.replace_with(v);','E0499'),
  ('forgotten','a:&mut Editor','let i=a.next_add().unwrap();let (v,_)=i.operands();std::mem::forget(i);a.next_add().unwrap().replace_with(v);','E0499'),
  ('overlap','a:&mut Editor','let mut it=a.instructions();a.dead_code();let _=it.next();','E0502'),

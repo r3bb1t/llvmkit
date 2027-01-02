@@ -1,0 +1,22 @@
+debug
+foreign, unavailable, forgotten, free-list ABA, checked insertion and callback prefix passed
+mixed worklists, 35 repeats, multiplicity, use order and corruption controls passed
+100000-step chain passed
+checked
+foreign, unavailable, forgotten, free-list ABA, checked insertion and callback prefix passed
+mixed worklists, 35 repeats, multiplicity, use order and corruption controls passed
+100000-step chain passed
+flat
+foreign, unavailable, forgotten, free-list ABA, checked insertion and callback prefix passed
+mixed worklists, 35 repeats, multiplicity, use order and corruption controls passed
+100000-step chain passed
+fused
+foreign, unavailable, forgotten, free-list ABA, checked insertion and callback prefix passed
+mixed worklists, 35 repeats, multiplicity, use order and corruption controls passed
+100000-step chain passed
+flatfast
+foreign, unavailable, forgotten, free-list ABA, checked insertion and callback prefix passed
+mixed worklists, 35 repeats, multiplicity, use order and corruption controls passed
+100000-step chain passed
+fault
+injected interior fault rejected read, verification, edit and cached use

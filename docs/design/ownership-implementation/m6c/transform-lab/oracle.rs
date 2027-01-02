@@ -13,7 +13,9 @@ pub fn usage(m: &Module) -> (usize, usize, usize, usize, usize, usize) {
     let p = &m.pool;
     #[cfg(flat)]
     let capacity = p.rows.capacity();
-    #[cfg(not(flat))]
+    #[cfg(fixed)]
+    let capacity = p.pages.len() * PAGE;
+    #[cfg(not(any(flat, fixed)))]
     let capacity = p.pages.iter().map(|x| x.capacity()).sum();
     let scans = m
         .bodies

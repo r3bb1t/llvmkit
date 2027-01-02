@@ -56,10 +56,10 @@ def variants():
         for n in (31,128,513):
             w='matched-core'; f,h,_=emit(w,'run_'+k,n,2)
             v=canonical(f)
-            for w in ('page','flat','wide','linked','tiny','invalidate','release','checked'):
+            for w in ('page','flat','wide','linked','tiny','invalidate','release','checked','splice','fixed','reverse','fixed-splice-reverse','flat-splice-reverse'):
                 f,a,_=emit('tx-'+w,'run_'+k,n,2)
                 assert a==h and canonical(f)==v,(k,n,w)
-            print('8 builds',k,n,*h,flush=True)
+            print('13 builds',k,n,*h,flush=True)
     for mode in ('work','role','dynamic','split','audit','batch'):
         for k in ('chain','fan','calls','join'):
             f,h,_=emit('tx-page',mode+'_'+k,127,3)

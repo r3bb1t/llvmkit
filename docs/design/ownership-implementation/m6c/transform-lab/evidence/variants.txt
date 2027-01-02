@@ -1,0 +1,48 @@
+13 builds many 31 124 0
+13 builds many 128 512 0
+13 builds many 513 2052 0
+13 builds chain 31 32 0
+13 builds chain 128 129 0
+13 builds chain 513 514 0
+13 builds fan 31 32 0
+13 builds fan 128 129 0
+13 builds fan 513 514 0
+13 builds cold 31 32 0
+13 builds cold 128 129 0
+13 builds cold 513 514 0
+13 builds calls 31 32 0
+13 builds calls 128 129 0
+13 builds calls 513 514 0
+13 builds join 31 62 0
+13 builds join 128 256 0
+13 builds join 513 1026 0
+13 builds flow 31 32 33
+13 builds flow 128 129 130
+13 builds flow 513 514 515
+13 builds mixed 31 123 0
+13 builds mixed 128 512 0
+13 builds mixed 513 2052 0
+work chain ('128', '0')
+work fan ('128', '0')
+work calls ('128', '0')
+work join ('254', '0')
+role chain ('128', '0')
+role fan ('128', '0')
+role calls ('128', '0')
+role join ('254', '0')
+dynamic chain ('128', '0')
+dynamic fan ('128', '0')
+dynamic calls ('128', '0')
+dynamic join ('254', '0')
+split chain ('128', '0')
+split fan ('128', '0')
+split calls ('128', '0')
+split join ('254', '0')
+audit chain ('128', '0')
+audit fan ('128', '0')
+audit calls ('128', '0')
+audit join ('254', '0')
+batch chain ('128', '129')
+batch fan ('128', '129')
+batch calls ('128', '2')
+batch join ('254', '3')

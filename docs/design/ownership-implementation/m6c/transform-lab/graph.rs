@@ -89,8 +89,10 @@ const PAGE: usize = 256;
 const PAGE: usize = 32;
 #[derive(Default)]
 struct Pool {
-    #[cfg(not(flat))]
+    #[cfg(not(any(flat, fixed)))]
     pages: Vec<Vec<Row>>,
+    #[cfg(fixed)]
+    pages: Vec<Box<[Row; PAGE]>>,
     #[cfg(flat)]
     rows: Vec<Row>,
     len: usize,
@@ -147,8 +149,20 @@ impl Pool {
                 self.pages.try_reserve(1).map_err(|_| Storage)?;
                 let mut page = Vec::new();
                 page.try_reserve_exact(PAGE).map_err(|_| Storage)?;
+                #[cfg(fixed)]
+                {
+                    page.resize(PAGE, Row::bare(Nil));
+                    let block = page.into_boxed_slice().try_into().map_err(|_| Invalid)?;
+                    self.pages.push(block)
+                }
+                #[cfg(not(fixed))]
                 self.pages.push(page)
             }
+            #[cfg(fixed)]
+            {
+                self.pages[i / PAGE][i % PAGE] = row;
+            }
+            #[cfg(not(fixed))]
             self.pages[i / PAGE].push(row)
         }
         self.len += 1;
@@ -216,6 +230,31 @@ impl Pool {
     fn rauw(&mut self, from: K, to: K) {
         // All roles in the admitted scalar grammar accept the same i64.
         // The chosen definition precedes the source. It cannot be the source.
+        #[cfg(splice)]
+        {
+            let mut key = self.at(from).head;
+            if key == 0 {
+                return;
+            }
+            let mut old = self.at(to).head;
+            if old != 0 {
+                self.link(old).prior = key
+            }
+            while key != 0 {
+                let e = self.link(key);
+                let next = e.after;
+                *e = Link {
+                    def: to,
+                    prior: next,
+                    after: old,
+                };
+                old = key;
+                key = next;
+            }
+            self.edit(from).head = 0;
+            self.edit(to).head = old;
+        }
+        #[cfg(not(splice))]
         loop {
             let head = self.at(from).head;
             if head == 0 {
@@ -413,7 +452,13 @@ impl Module {
                 v = b.append(p, Add, self.two, self.three, 1)?;
                 for j in 0..3 {
                     b.append(p, Sub, v, x, 2 + 2 * j)?;
-                    v = b.append(p, Add, v, if j == 0 || cfg!(xonly) { x } else { y }, 3 + 2 * j)?;
+                    v = b.append(
+                        p,
+                        Add,
+                        v,
+                        if j == 0 || cfg!(xonly) { x } else { y },
+                        3 + 2 * j,
+                    )?;
                 }
             }
             Join => {
@@ -575,6 +620,16 @@ impl<'g> Editor<'g> {
     }
     // The reverse traversal visits each predecessor after all later ordinary users.
     pub fn dead_code(&mut self) {
+        if cfg!(reverse) && !self.body.sparse {
+            for k in (self.body.start..self.body.limit).rev() {
+                let r = self.pool.at(k);
+                if r.op.pure() && r.head == 0 {
+                    self.erase_unused(k)
+                }
+            }
+            self.rewind();
+            return;
+        }
         let mut k = self.body.last;
         while k != 0 {
             let r = self.pool.at(k);
@@ -690,7 +745,7 @@ impl<'g> Editor<'g> {
             cells: Vec::new(),
         });
         // Scans are diagnostic only. Failure to allocate is explicit and leaves no cache.
-        q.scans = q.scans.checked_add(1).ok_or(Storage)?;
+        q.scans = q.scans.saturating_add(1);
         q.active = 2;
         let mut k = b.first;
         while k != 0 {

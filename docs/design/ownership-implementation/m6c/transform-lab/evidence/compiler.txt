@@ -1,6 +1,7 @@
 own []
 own-helper []
 cross-owner [(None, 'lifetime may not live long enough'), (None, 'lifetime may not live long enough'), (None, 'aborting due to 2 previous errors')]
+nested [('E0521', 'borrowed data escapes outside of closure'), ('E0521', 'borrowed data escapes outside of closure'), (None, 'aborting due to 2 previous errors')]
 next [('E0499', 'cannot borrow `*a` as mutable more than once at a time'), (None, 'aborting due to 1 previous error')]
 forgotten [('E0499', 'cannot borrow `*a` as mutable more than once at a time'), (None, 'aborting due to 1 previous error')]
 overlap [('E0502', 'cannot borrow `*a` as mutable because it is also borrowed as immutable'), (None, 'aborting due to 1 previous error')]
