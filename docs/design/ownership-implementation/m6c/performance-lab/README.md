@@ -92,3 +92,49 @@ within each successive two pairs. No filtering. Sample units are whole
 function groups, never individual dependent instructions. Perturbation
 from timers and per-request setup matters most on tiny cases. The
 same input order is deliberate across implementations.
+
+## Baseline checkpoint
+
+[Raw paired observations](data/) · [Untimed oracle](evidence/validated.txt)
+· [Estimates](evidence/summary.json). Re-run `python3 -B summarize.py`
+with NumPy. Pair by case, profile, group size, session and pair number.
+The first six files cover 141 configurations and 21,714 paired requests.
+Run validate.py with llvm-native rust-native and each of main, scale,
+allocator and schedule, and with llvm-core rust-native core. The allocator
+label selects jemalloc for both timed workers. The untimed equality check
+for that case uses the same binary under the default allocator.
+
+Each summary field a (reference), b (comparison) or ratio has p05,
+median, p95 and p99. Times are ns per requested operation. Ratios are
+medians of paired ratios. `ci` is the equal-tailed 95% interval and
+`upper` the one-sided 95% bound. Use 2,000 replicates, resampling sessions
+with replacement, then circular blocks of successive AB/BA cycles within
+each selected session. Block length is in the JSON. The allocator study
+has 25 pairs per session, including the final unmatched order. Resample
+circular blocks of individual pairs there. The session medians reveal
+between-run variation. Six sessions limit tail accuracy, especially for
+the largest cases (24 pairs). Use these for screening. Repeat troublesome
+comparisons on an isolated host. No outcomes discarded. A single-job
+copy typecheck overlapped late scale sessions. No timing data are pooled
+across suites. Compare to the matching reference only.
+
+| Case | LLVM ns | LLVMKit ns | Paired factor and 95% interval |
+|---|---:|---:|---|
+| Native high 256 | 39.96 | 226.60 | 4.92 [4.50, 5.51] |
+| Native high 4096 | 36.39 | 305.58 | 7.65 [7.32, 8.19] |
+| Native protected 4096 | 39.22 | 285.63 | 6.90 [6.54, 7.35] |
+| Native dynamic 4096 | 37.69 | 263.15 | 6.35 [5.95, 6.73] |
+| Native named 4096 | 189.41 | 619.27 | 3.18 [3.03, 3.42] |
+| Repository release high 4096 | 36.10 | 428.78 | 10.66 [10.08, 11.87] |
+| Rebuilt LLVMCore high 4096 | 28.69 | 285.58 | 8.72 [7.61, 10.04] |
+
+The independent gap reproduces. The same more-than-doubling of absolute
+native cost did **not** reproduce. At 4096, native high thread time gives
+7.64×, while including verification, formatting and destruction gives
+1.81× wall. In the separate scale study, bounded 100k is 305 ns,
+repeated 311, high 523, independent 1031. All have two operands per
+instruction. Their definitions have very different reverse degrees.
+In schedule at 4096, continuous costs 260, reopen each time 290,
+32-op visits 275, split blocks 274, 16 serial functions 275, alternating
+functions every operation 413. Neither fan-out alone nor a repeated
+linear prefix scan accounts for all the scaling.
