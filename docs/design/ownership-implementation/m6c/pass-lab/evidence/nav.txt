@@ -1,0 +1,5 @@
+rust-analyzer 1.96.0 (ac68faa 2026-05-25)
+dominators compute_block_dominance 3 ['cfg_edit_plan.rs', 'dominators.rs']
+dominators DominatorTree 108 ['analysis_manager.rs', 'analysis_preservation.rs', 'assumption_cache.rs', 'assumptions.rs', 'basic_block_split.rs', 'capability_typestate.rs', 'cfg_edit_plan.rs', 'checked_phi_edges.rs', 'dominator_tree_basic.rs', 'dominators.rs', 'emission_fault_tests.rs', 'inst_simplify_pass.rs', 'iterated_dominance_frontier.rs', 'known_fp_class.rs', 'lib.rs', 'memory_ssa.rs', 'pass_context.rs', 'pass_handler.rs', 'phi_check.rs', 'phi_insertion.rs', 'position.rs', 'region_clone.rs', 'snapshot_admission.rs', 'speculation.rs', 'ssa_repair.rs', 'value_tracking.rs', 'verifier.rs']
+pass_manager/analysis_manager function_key 3 ['analysis_manager.rs']
+analysis/memory_ssa MemorySsaAnalysis 9 ['lib.rs', 'memory_ssa.rs', 'pass_handler.rs']

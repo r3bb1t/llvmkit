@@ -11,3 +11,5 @@ Six independent sessions, two alternating placements, randomize direction and re
 ## Checkpoints
 
 1. Input generator and method. Reuse the previous environment with `P=$W/passes`. Run `python3 inputs.py` here. Includes original synthetic inputs and unedited compiler output from `front.rs`. The next steps are the paired drivers, real-crate dominance replacement and reader experiments.
+
+2. [Rust](bench.rs), [reference](ref.cpp), [LSP boundaries](evidence/nav.txt). The reference uses the pinned libraries externally. The previous Core build lacked RTTI needed by the pass libraries. Build `bash core.sh` under P, then `bash ref.sh release`, `bash ref.sh native`, `bash ref.sh core`. Run `bash kit.sh kit release val native`. LLVM release libraries stay at distribution settings except the rebuilt Core in core. The first compiler case (intrinsics.rs) was rejected at intrinsic declaration attributes. front.rs instead computes shift/XOR arithmetic with the same compiler, with no edits to generated IR. An early mixed-input run found the partial simplifier did not remove x + 0. Keep it as a negative control and use a foldable arithmetic seed for comparisons.
