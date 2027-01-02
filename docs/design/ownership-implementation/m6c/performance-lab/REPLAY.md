@@ -212,3 +212,27 @@ during the last two adds. No public reserve is proposed. All outputs
 compared and verified. Input sizes in this test exceed the execution
 oracle limit. Use exact request counts in the review for the points
 that are very close together.
+
+For the final in-memory evidence run `python3 audit.py >evidence/edges.txt`.
+Use the same Cargo artifacts as compiled previously. This control uses
+existing public legacy observations only to read independent evidence.
+It does not propose keeping erased handles. The driver deliberately
+alternates two uses from the same user with single occurrences after
+a dense prefix and checks both positions through erasure. See the
+[measured findings](RESULTS.md).
+
+Final evidence audit after visual generation
+
+```sh
+python3 audit_data.py
+pdfinfo summary.pdf
+python3 visual.py archive
+```
+
+The data audit checks side order, counts, uses, case coverage,
+placement, unique pair IDs, summary and embedded graph consistency.
+The renderer exercises all case and size selectors at 340, 390 and
+1440 pixels with networking disabled. The PDF is a curated two-page
+snapshot of this acquisition. If repeating measurements, revise its
+source text before issuing a replacement. The report archive includes
+a SHA256SUMS list of all contents except the list itself.

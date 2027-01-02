@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LLVMKit · Construction costs</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#142e35;background:#f4f3ec;font:15px/1.53 system-ui,sans-serif;--a:#14647c;--b:#b34023;--t:#187357;--m:#475d61}
+header{background:#102e36;color:#fff;padding:22px max(calc((100% - 1120px)/2),5% ) 36px}
+header p{max-width:66ch;color:#d9ece7;margin:12px 0}
+nav{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;border-top:1px solid #47717a;margin-top:22px;padding-top:16px}
+nav a{color:#a1e5d1;text-decoration:none}
+.tag,h4{font-size:11px;letter-spacing:1.55px;font-weight:750;text-transform:uppercase}
+.tag{color:#96e9c9}h4{color:var(--m);margin:0 0 8px}h1,h2,h3,p{margin:0 0 12px}
+h1,h2{font-family:Georgia,serif;letter-spacing:-.03em;font-weight:500;line-height:1.05}
+h1{font-size:clamp(34px,5.2vw,70px);margin-top:24px}h2{font-size:clamp(27px,4vw,38px)}h3{font-size:17px}
+main{width:min(1120px,92%);margin:0 auto 50px}
+section{padding:32px 0 22px;border-bottom:1px solid #bac9c4}
+.grid,.tiles,.inputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.tiles,.inputs{grid-template-columns:repeat(3,minmax(0,1fr));margin:15px 0}
+.box,details{background:#fff;border:1px solid #d5ded9;padding:18px;border-radius:12px;min-width:0}
+.box b,.tiles b,.num{font-variant-numeric:tabular-nums}strong.big{display:block;font:550 clamp(25px,3vw,34px)/1.3 system-ui;letter-spacing:-1px;margin-bottom:5px}
+.note,small{font-size:13px;color:var(--m)}.strip{border-left:4px solid #28785f;padding:12px 16px;background:#e1eee7;margin:12px 0 18px;font-size:14px}
+label{font-weight:680;display:block;font-size:13px;min-width:0}
+select{display:block;min-width:0;max-width:100%;width:100%;margin-top:6px;color:#143139;background:white;border-radius:8px;padding:10px 6px;border:1px solid #9bb0ac;font:15px system-ui}
+summary{font-weight:700;cursor:pointer}details{margin-top:14px}details[open] summary{margin-bottom:10px}
+svg{display:block;width:100%;height:auto;overflow:visible}svg text{font:11.5px system-ui;fill:#3e575b}
+.a{color:var(--a)}.b{color:var(--b)}.t{color:var(--t)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;background:currentColor}
+.pill{display:inline-block;font-size:12px;background:#e7efe8;padding:4px 8px;border-radius:14px}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;margin:6px 0;color:var(--m)}
+.bar{margin:12px 0 16px} .bar span{display:flex;justify-content:space-between;font-size:13px;gap:6px}
+.bar em{display:block;background:#eff2ef;height:8px;margin-top:4px;border-radius:2px}
+.bar i{display:block;height:100%;border-radius:2px}
+.overflow{overflow:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px}
+td,th{padding:7px 4px;border-bottom:1px solid #d7e2dc;text-align:right}td:first-child,th:first-child{text-align:left}
+code{font:13px ui-monospace,monospace;overflow-wrap:anywhere}button{background:#fff;color:#135b59;padding:10px;border:1px solid #82a29a;font-weight:650;border-radius:8px;cursor:pointer}
+footer{font-size:12px;margin:24px 0}
+@media(max-width:780px){.grid,.tiles,.inputs{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}.tiles .box:last-child,.inputs label:first-child,.inputs label:nth-child(3){grid-column:1/-1}.inputs label:nth-child(2){grid-column:1/-1}.box{padding:14px}.tiles .box{padding:11px}.tiles small{font-size:12px}.inputs{gap:9px}h4{font-size:10px;letter-spacing:1px}select{font-size:16px}header{padding-bottom:22px}section{padding-top:23px}nav{gap:9px}}
+@media(max-width:380px){.tiles,.inputs{grid-template-columns:1fr}}
+</style></head>
+<body><header><div class="tag">LLVMKit / M6C · offline research</div>
+<h1>What does an add cost?</h1>
+<p>One request goes through folding, publication, two operand registrations and insertion. Follow the measured cost as the graph grows.</p>
+<div id="meta" class="tag"></div>
+<nav><a href="#study">Compare builds</a><a href="#cost">Instruction counts</a><a href="#growth">Growth spikes</a><a href="#memory">Storage</a><a href="#notes">Limits</a></nav></header>
+<main>
+<section id="study"><h2>Paired measurements</h2>
+<p>Each run uses one CPU for both workers. Pick a comparison and a workload. The intervals describe the ratio, not the two individual times.</p>
+<div class="inputs">
+<label>Study<select id="trial"></select></label>
+<label>Profile<select id="profile"></select></label>
+<label>Implementation and reference<select id="pair"></select></label>
+<label>Workload<select id="work"></select></label>
+<label>Requests<select id="size"></select></label>
+<label>Measurement<select id="metric"><option value="wall">Emission · wall</option><option value="cpu">Emission · thread CPU</option><option value="total">Whole request · wall</option><option value="totalcpu">Whole request · thread CPU</option></select></label></div>
+<div class="strip" id="qual"></div>
+<div id="tiles" class="tiles" aria-live="polite"></div>
+<div class="grid">
+<div class="box"><h3>Scaling · median ns / request</h3><div id="legend" class="legend"></div><div id="trend"></div><small>Horizontal positions use log₂ request counts. The two dots at each count show separate medians.</small></div>
+<div class="box"><h3>Time ratio · paired median</h3><div id="effect"></div><small>Whiskers span the two-sided 95% block bootstrap interval. The dashed line marks parity. Lower favors the candidate.</small></div>
+<div class="box"><h3>Where the wall time went</h3><div class="legend" id="legend2"></div><div id="phases"></div><small>Median ns per request in each region. Phase medians need not sum to the median total.</small></div>
+<div class="box"><h3>Noise check</h3><div id="noise"></div><div id="sessions"></div><small>Each bar shows one session’s median ratio. Alternating CPU placement does not eliminate neighbor or allocator effects.</small></div>
+</div>
+<details><summary>Distribution and raw file</summary><div id="raw"></div></details>
+</section>
+<section id="cost"><h2>Work inside the builder</h2>
+<p>Dynamic guest instructions from Callgrind. These are counts, not nanoseconds. LLVM and Rust release workers use clock probes. Rust uses a separate libc clock backend.</p>
+<div class="grid"><div class="box"><label>Program<select id="cg"></select></label><div id="counts"></div><div id="reads"></div></div>
+<div class="box"><h3>Production · 4,096 high fan-out</h3><p class="note">Approximate guest instructions per add. The nested measurements come from a separate run. A parent includes its children.</p><div id="inside"></div><small>Reverse-use maintenance alone takes about 912 guest instructions. The entire LLVM emission loop averages about 628 per add.</small></div></div>
+</section>
+<section id="growth"><h2>Local cost, not just averages</h2>
+<p>Instrumented release, eight runs. Each window contains 128 adds. The first 160 adds were also measured one at a time.</p>
+<div class="inputs"><label>Sharing<select id="sharing"></select></label><label>Worker<select id="pulse"><option value="pulse0">Production</option><option value="pulse1">Inline combination</option></select></label><label>Window<select id="range"><option value="1">First 160 · each add</option><option value="128">First 8,192 · chunks</option></select></label></div>
+<div class="grid"><div class="box"><h3>Median ns / add by endpoint</h3><div id="spikes"></div><p id="peak" class="note"></p></div><div class="box"><h3>Growth over 131,072 adds</h3><div class="legend"><span class="a">● ≤ 200 kB requested / chunk</span><span class="b">● &gt; 200 kB</span></div><div id="bins"></div><small>Each group covers 8,192 adds. Both strata are shown. A missing orange point means no large allocation burst in that group.</small></div></div>
+</section>
+<section id="memory"><h2>Storage and allocation</h2>
+<div class="inputs"><label>Sharing<select id="memcase"></select></label><label>Requests<select id="memsize"></select></label></div>
+<div class="grid"><div class="box"><h3>Live private dirty bytes / request</h3><div id="dirty"></div><small>Median change from initialization, three fresh processes. Includes allocator effects. Page rounding and first touch influence small sizes.</small></div>
+<div class="box"><h3>Allocated by the emitter</h3><div id="alloc"></div><small>Instrumented Rust allocation requests per operation. Includes separate constant materialization. LLVM’s DHAT timing scope differs.</small></div>
+<div class="box"><h3>Representation · bytes</h3><div id="layout"></div><small>The value record includes the payload. Physical rows exclude external tables and capacity slack.</small></div>
+<div class="box"><h3>Heap attribution · 4,096 high</h3><div id="heap"></div><small>DHAT requested bytes over the entire process, including verification and output. Counts differ from resident pages.</small></div></div>
+</section>
+<section id="notes"><h2>How to read the evidence</h2>
+<div class="strip">The indexed copy changes real LLVMKit storage in a disposable tree. The dense graph is a restricted i64 experiment. Neither certifies production panic freedom.</div>
+<p>The noise panel compares wall and CPU time, both orders and independent restarts. A ratio near one needs a narrow interval and a regression review. A large wall/CPU gap can identify preemption. Matching clocks cannot rule out frequency, cache or virtual CPU interference.</p>
+<p>The release gate requires a one-sided 95% upper bound at or below 1.05 against the matching current implementation, or an explicit investigation and disposition. LLVM comparisons have different objectives.</p>
+<p>Each raw file is included in the full research archive. See README.md, RESULTS.md, MODELS.md, COSTS.md and REPLAY.md for the contracts, sources and commands.</p>
+<button onclick="window.print()">Print current selection</button>
+</section>
+<footer>AMD EPYC 9V74 guest · Rust 1.96.0 · LLVM 22.1.4 · research base 6fa05cc5 · all data embedded</footer>
+</main><script id="facts" type="application/json">@@JSON@@</script><script>@@JS@@</script></body></html>

@@ -6,6 +6,29 @@ The production crates, lock and manifest are identical at 3f43565b and
 work. The external C++ harness is a separate measurement process. It is
 never linked into Rust. Keep original sources and existing caches intact.
 
+## Final evidence index
+
+**[Findings and recommendation](RESULTS.md)** · [Design and acceptance gates](DESIGN.md)
+· [Two-page PDF](summary.pdf) · [Download the offline package](performance.zip).
+Extract it and open `index.html` in a browser. GitHub raw HTML may be
+shown as text. No network access or JavaScript packages are needed.
+
+The complete study contains 78,918 pairs across 744 configurations.
+It includes 600-pair baseline cells, separate interference checks,
+small and large graphs through 262144 requests, in-memory occurrence
+audits, compiler controls and independent execution. Distinguish the
+integrated crate overlays from the restricted i64 storage model.
+
+* [Physical path and attribution](COSTS.md), [experiments](MODELS.md),
+  [observations](data), [summary](evidence/summary.json),
+  [noise](evidence/noise.json), [memory](evidence/growth.json).
+* [Source and test provenance](UPSTREAM.md), [additional build and
+  reproduction instructions](REPLAY.md), [diagnostic outputs](evidence).
+* Start a rerun in a separate checkout with the same production base
+  and this directory at the research revision. Keep the recorded data
+  separate from new outputs. The historical checkpoints below refer
+  to earlier subsets of the final dataset.
+
 ## Starting evidence and plan
 
 The supplied EPYC 9V74 data are independent observations. We lack the

@@ -1,0 +1,3 @@
+340 [744, 744] configurations, clock selection, offline charts and overflow OK
+390 [744, 744] configurations, clock selection, offline charts and overflow OK
+1440 [744, 744] configurations, clock selection, offline charts and overflow OK

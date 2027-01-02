@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>LLVMKit IR performance · findings</title>
+<style>
+@page{size:A4;margin:0}*{box-sizing:border-box}
+body{margin:0;color:#15323a;font:13.6px/1.48 system-ui,sans-serif}
+article{width:210mm;height:296mm;padding:15mm 16mm 13mm;position:relative;break-after:page}
+article:last-of-type{break-after:auto}
+header{color:#fff;background:#12343c;padding:23px;margin-bottom:18px;border-radius:8px}
+header small{color:#a7e7d2}small,footer,th{font-size:11.5px;font-weight:650;letter-spacing:.35px}
+h1,h2{font-family:Georgia,serif;font-weight:500;line-height:1.04;margin:10px 0}
+h1{font-size:36px}h2{font-size:24px;margin-top:22px}
+p{margin:6px 0 11px}aside{background:#e5f1eb;border-left:4px solid #197259;padding:12px 15px;margin-top:17px}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+td,th{text-align:right;border-bottom:1px solid #d5dad6;padding:7px 4px}td:first-child,th:first-child{text-align:left}
+th{color:#48656b}footer{position:absolute;bottom:11mm;left:16mm;right:16mm;display:flex;justify-content:space-between;border-top:1px solid #b9c9c4;padding-top:10px;color:#405c63}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0}
+.grid div{background:#f1f3ee;padding:10px 12px;border-radius:5px;font-size:12px}
+strong{font-size:24px;display:block;color:#12654d}
+.bar{margin:6px 0;display:grid;grid-template-columns:129px 1fr 54px;gap:8px;font-size:13px}
+.bar em{background:#edf1ef;height:13px;margin-top:4px}
+.bar i{display:block;height:100%;background:#167054}
+.gray{color:#465f65;font-size:12px}
+li{margin:7px 0}ol{padding-left:22px}
+</style>
+<article>
+<header><small>LLVMKIT &nbsp; / &nbsp; M6C &nbsp; / &nbsp; PERFORMANCE INVESTIGATION</small>
+<h1>Where the time goes</h1>
+The builder pays for large records, allocation and two kinds of indexing. The largest gains came from changing how links are stored.</header>
+<h2>Ordinary emission compared with LLVM 22.1.4</h2>
+<p>Two i64 parameters, one repeatedly reused. Median native wall ns per add in the repeat without concurrent research builds. Ratios use paired samples.</p>
+<table><tr><th>Adds</th><th>LLVM</th><th>LLVMKit</th><th>Median ratio</th><th>95% interval</th></tr>
+<tr><td>256</td><td>48.51</td><td>216.90</td><td>4.55×</td><td>3.86–5.15</td></tr>
+<tr><td>4,096</td><td>36.16</td><td>261.03</td><td>6.56×</td><td>5.83–7.52</td></tr>
+<tr><td>32,768</td><td>43.71</td><td>336.58</td><td>8.09×</td><td>6.21–8.31</td></tr>
+<tr><td>100,000</td><td>42.77</td><td>468.39</td><td>11.16×</td><td>9.74–11.75</td></tr></table>
+<h2>What changed in the real crate</h2>
+<p>A disposable LLVMKit copy stored single edges and positions inline, recognized consecutive users and indexed block neighbors directly. It retained a sparse fallback for irregular graphs.</p>
+<div class="grid"><div><strong>0.63×</strong>Indexed / production<br>4,096 adds · 0.60–0.67</div><div><strong>0.47×</strong>Indexed / production<br>100k adds · 0.36–0.57</div><div><strong>3.80×</strong>Indexed / LLVM<br>4,096 adds · 3.68–3.96</div></div>
+<p class="gray">Separate comparisons. Indexed / rebuilt native LLVMCore was 5.06× at 4,096. Including verification, output and destruction reduced indexed / prebuilt LLVM to 1.11×.</p>
+<h2>Live memory growth at 100,000 adds</h2>
+<div class="bar">LLVM<em><i style="width:23.6%;background:#1b627d"></i></em>146 B</div>
+<div class="bar">LLVMKit<em><i style="width:100%;background:#b54126"></i></em>619 B</div>
+<div class="bar">Indexed copy<em><i style="width:65%"></i></em>402 B</div>
+<div class="bar">Restricted model<em><i style="width:11.8%"></i></em>73 B</div>
+<p class="gray">Median private dirty increase per add. Three fresh instrumented processes per cell.</p>
+<aside><b>Noise is material.</b> Guest CPU steal ranged from 9.36% to 35.80% over 72 restart windows. The direct 4,096-add improvement survived both placements and both execution orders. The exact ratio remains host-dependent.</aside>
+<footer><span>6fa05cc5 · Rust 1.96 · EPYC 9V74 guest</span><span>MEASURED RESULTS &nbsp; 1 / 2</span></footer>
+</article>
+<article>
+<header><small>RESEARCH ONLY &nbsp; / &nbsp; D1–D18 REMAIN MANDATORY</small>
+<h1>Keep the guarantees. Change the layout.</h1>
+The safe indexed experiment narrowed the gap. A full implementation meeting the approved architecture has yet to demonstrate parity.</header>
+<h2>Dynamic work at 4,096 adds</h2>
+<table><tr><th>Release probe</th><th>Guest instructions</th><th>Reads</th><th>Writes</th><th>Cond. branches</th></tr>
+<tr><td>LLVM</td><td>628</td><td>154</td><td>114</td><td>71</td></tr>
+<tr><td>LLVMKit</td><td>2,925</td><td>739</td><td>613</td><td>362</td></tr>
+<tr><td>Indexed copy</td><td>1,921</td><td>547</td><td>461</td><td>255</td></tr></table>
+<p class="gray">Callgrind per request. Hardware counters were unavailable. Independent allocation probes found 8,216 reverse-list allocation requests in production and 24 in the first inline combination.</p>
+<h2>Why growth matters</h2>
+<p>The reverse index starts at 32 users. Two maps can grow together. A 24-byte binary payload lives in a 320-byte value record. Even bounded fan-out gets slower. Two heavily reused inputs made production cost about 995 ns/add at 100k versus 294 ns with bounded use.</p>
+<p>The separate one-block i64 model stores both occurrences in a 72-byte row. It emitted at 5.24 ns/add against LLVM’s 34.09 at 4,096, yet rose to 37 ns at 262,144. The capacity experiment identifies a costly growth boundary. The model omits general-purpose features and cannot support a product speed claim.</p>
+<h2>Recommended implementation sequence</h2>
+<ol><li>Keep module and function identity at the owner boundary. Carry exact type and availability evidence across compatible appends.</li>
+<li>Test dense typed rows with safe occurrence links and explicit order. Split uncommon payloads, keep optional state cold and preflight growth inside publication.</li>
+<li>Require equivalent registration, folding, names, stale-ID rejection, interruption handling, verification and execution on real consumers.</li>
+<li>Measure sparse users, high fan-out, transformations, aggregate traffic and deep graphs on isolated hardware. Hold regressions for review.</li></ol>
+<aside><b>Decision boundary.</b> The indexed copy showed no clear improvement on the seven-step lifter. Calls, GEP, folding, traversal and verification remain expensive. No full D18 certification, CI change or production implementation is included.</aside>
+<footer><span>Open index.html from the archive for every measured pair group.</span><span>ARCHITECTURE &nbsp; 2 / 2</span></footer>
+</article></html>
