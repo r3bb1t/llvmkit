@@ -1,0 +1,1 @@
+800 graphs, 509361 ordered pairs against vertex removal, depths checked

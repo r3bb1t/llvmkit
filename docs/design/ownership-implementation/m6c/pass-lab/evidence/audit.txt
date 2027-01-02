@@ -1,0 +1,40 @@
+simp_ident ref-release 0 ['1', '0']
+simp_ident kit-release 0 ['9', '0']
+pipe_mixed ref-release 0 ['9', '0']
+pipe_mixed kit-release 0 ['17', '0']
+pipe_unsupported ref-release 0 ['67', '0']
+pipe_unsupported kit-release 101 [] thread 'main' (41500) panicked at bench.rs:181:53:
+called `Result::unwrap()` on an `Err` value: Expected { expected: "intrinsic declaration attribute mismatch", loc: Span { start: 5145, end: 5160 } }
+note: run with `RUST_BACKTRACE=1` e
+dce_dead 256 [9, 32, 0] 214d0e6b8f6843bf 214d0e6b8f6843bf 214d0e6b8f6843bf True
+dce_star 256 [9, 32, 0] 214d0e6b8f6843bf 214d0e6b8f6843bf 214d0e6b8f6843bf True
+simp_prop 128 [133, 133, 133] 732bcdee21efbd15 732bcdee21efbd15 732bcdee21efbd15 True
+pipe_fan 128 [9, 1, 5] b93851c159100726 b93851c159100726 b93851c159100726 True
+dompipe_clean 64 [5, 186, 5] 9ae1e6be38ac031b 9ae1e6be38ac031b 9ae1e6be38ac031b True
+pipe_many 16 [17, 15, 5] bfa325322231b314 bfa325322231b314 bfa325322231b314 True
+static_clean 16 [69, 106, 5] f9a30a5feee8200a f9a30a5feee8200a f9a30a5feee8200a True
+dompipe_diamond 16 [17, 32, 0] 4dda9d0a4fb5b109 4dda9d0a4fb5b109 4dda9d0a4fb5b109 True
+pipe_mem 32 [137, 191, 0] f70f3afa48c3c687 f70f3afa48c3c687 f70f3afa48c3c687 True
+pipe_nest 64 [9, 159, 0] 084a4d2778ddc6a4 084a4d2778ddc6a4 084a4d2778ddc6a4 True
+pipe_rust 1 [142, 20, 0] af8d9807aa8f8c57 a4d9eb9c58ca570c a4d9eb9c58ca570c False
+---
+
++++
+
+@@ -69,7 +69,8 @@
+
+ %niter.ncmp.3 = icmp eq i64 %niter.next.3, %unroll_iter
+ br i1 %niter.ncmp.3, label %bb3.loopexit.unr-lcssa, label %bb2
+ }
+-define hidden noundef i64 @_ZN5front6filter17h349f49e1778d3979E(i64 noundef %x, i64 noundef %y) unnamed_addr #1 {
++declare void @llvm.assume(i1 noundef) #1
++define hidden noundef i64 @_ZN5front6filter17h349f49e1778d3979E(i64 noundef %x, i64 noundef %y) unnamed_addr #2 {
+ start:
+ %_3 = icmp ult i64 %x, %y
+ br i1 %_3, label %bb1, label %bb2
+@@ -87,10 +88,9 @@
+
+ %_0.sroa.0.0 = phi i64 [ %1, %bb1 ], [ %0, %bb2 ]
+ ret i64 %_0.sroa.0.0
+vermem_mem 16 [73, 79, 0] 41ddaa5a090f78aa 41ddaa5a090f78aa 41ddaa5a090f78aa True
+fixed_add 128 [9, 95, 0] a50e2f9168eb29c6 a50e2f9168eb29c6 a50e2f9168eb29c6 True
