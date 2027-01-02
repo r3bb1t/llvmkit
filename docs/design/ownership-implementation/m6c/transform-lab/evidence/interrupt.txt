@@ -1,0 +1,3 @@
+rejected design: after an interior catch a borrowed editor still let the pass inspect and clear pending
+consuming boundary: an interior catch has no editor and owner remains quarantined
+error[E0382]: borrow of moved value: `e`
