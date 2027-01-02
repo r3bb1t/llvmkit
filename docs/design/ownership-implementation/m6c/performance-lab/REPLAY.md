@@ -182,3 +182,33 @@ chain. Inputs, counts, final text and LLVM verification agree across
 three processes. At 4096 the separate recurrence is also executed.
 Stress builds 262144 requests per graph and uses the same restricted
 and indexed oracles. No claim to have executed those deep cases.
+
+Run the following before final noise.py, summarize.py and visual.py.
+Preserve existing placement files separately when reproducing in a
+disposable checkout. Wait for validation and all other processes to exit
+before collecting the timed rounds. This run overlapped the capacity
+validation with part of the checked build, never with the capacity timing.
+
+```sh
+python3 -u controls.py >evidence/controls.txt
+python3 capacity.py build >evidence/capacity.txt 2>&1
+bash checked.sh
+python3 capacity.py measure
+```
+
+Checked.sh uses a dedicated target and the same opt-level, native, fat LTO
+and one codegen unit with overflow checks enabled across rebuilt packages.
+The joint trial compares against the unchanged native worker. Controls.py
+keeps the first comparison on an unoptimized, overflow-checked test binary,
+then inspects checked optimized IR for the non-inlined model publication
+body. No allowlisting of upstream guards.
+
+Capacity compares exactly the same high sequence in ordinary dense,
+paged and planned dense models. The planned control exploits the known
+batch length only and includes additional try_reserve_exact(n+1) inside
+emit. The two parameters already occupy rows. n=2^k−3 leaves room
+for the return in the last power-of-two capacity, n=2^k requires growth
+during the last two adds. No public reserve is proposed. All outputs
+compared and verified. Input sizes in this test exceed the execution
+oracle limit. Use exact request counts in the review for the points
+that are very close together.

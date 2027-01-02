@@ -1,0 +1,47 @@
+accepted 0
+cross-visit 1
+error[E0521]: borrowed data escapes outside of closure
+error[E0521]: borrowed data escapes outside of closure
+error: aborting due to 2 previous errors
+after-return 1
+error[E0382]: borrow of moved value: `b`
+error: aborting due to 1 previous error
+escape 1
+error: lifetime may not live long enough
+error: aborting due to 1 previous error
+alias 1
+error[E0501]: cannot borrow `*g` as mutable because previous closure requires unique access
+error[E0500]: closure requires unique access to `*g` but it is already borrowed
+error: aborting due to 2 previous errors
+unoptimized 0.435
+
+running 2 tests
+test edits_and_identity ... ok
+test interruption ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+leaf.ll 0.789
+LLVM IR checked publish · 173 lines
+br i1 %_39, label %bb13, label %bb14
+tail call void @llvm.assume(i1 %_42)
+tail call void @llvm.experimental.noalias.scope.decl(metadata !481)
+tail call void @llvm.experimental.noalias.scope.decl(metadata !484)
+br i1 %_5.i.i, label %bb1.i.i, label %bb19.thread
+tail call void @llvm.experimental.noalias.scope.decl(metadata !499)
+%7 = tail call i64 @llvm.umax.i64(i64 %5, i64 4)
+; call alloc::raw_vec::RawVecInner<A>::finish_grow
+call fastcc void @"_ZN5alloc7raw_vec20RawVecInner$LT$A$GT$11finish_grow17h8ea4457216ba376dE"(ptr noalias noundef align 8 captures(none) dereferenceable(24) %self3.i.
+br i1 %9, label %bb18, label %bb19
+tail call void @llvm.experimental.noalias.scope.decl(metadata !503)
+tail call void @llvm.experimental.noalias.scope.decl(metadata !504)
+tail call void @llvm.experimental.noalias.scope.decl(metadata !505)
+tail call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(56) %_19.sroa.5.0.end.i.i.i.sroa_idx, i8 0, i64 56, i1 false)
+br i1 %switch.not, label %bb8, label %bb38
+br i1 %_12.i.i.not, label %bb25, label %bb8.i
+br i1 %14, label %bb27, label %bb3.i
+br i1 %_14.i.i.not, label %bb25, label %bb10.i
+br i1 %18, label %bb6, label %bb8
+br i1 %_12.i.i32.not, label %bb34, label %bb8.i35
+br i1 %20, label %bb36, label %bb3.i39
+br i1 %_14.i.i41.not, label %bb34, label %bb10.i43

@@ -43,5 +43,7 @@ def order(path):
 if __name__=='__main__':
     out=reduce_log('evidence/placement.jsonl')
     if Path('evidence/stress-placement.jsonl').exists():out.extend(reduce_log('evidence/stress-placement.jsonl'))
+    if Path('evidence/checked-placement.jsonl').exists():out.extend(reduce_log('evidence/checked-placement.jsonl'))
+    if Path('evidence/capacity-placement.jsonl').exists():out.extend(reduce_log('evidence/capacity-placement.jsonl'))
     rows=[r for p in sorted(Path('data').glob('*.csv.gz')) for r in order(p)]
     print(json.dumps(dict(sessions=out,cases=rows),separators=(',',':')))

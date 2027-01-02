@@ -65,3 +65,8 @@ Typed vector offsets alone cannot separate owners or prove liveness.
 The burst and stride controls vary operand selection only. Their independent
 recurrence in extras.py uses the same LangRef wrapping i64 operation,
 x=3 and y=7. Linux /proc/stat steal accounting follows proc_stat(5).
+
+The capacity sensitivity controls reuse high and differ only in growth.
+The overflow profile reuses joint. Neither alters operation semantics.
+The Rust IndexVec comparison refers to Idx and the push implementation
+in the linked source. No source was imported from rustc.
