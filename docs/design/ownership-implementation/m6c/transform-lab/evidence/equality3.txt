@@ -1,0 +1,46 @@
+key many 33 132 0 147
+key many 257 1028 0 147
+key chain 33 34 0 46
+key chain 257 258 0 238
+key fan 33 34 0 110
+key fan 257 258 0 238
+key cold 33 34 0 46
+key cold 257 258 0 238
+key calls 33 34 0 4
+key calls 257 258 0 4
+key join 33 66 0 166
+key join 257 514 0 166
+key flow 33 34 35 46
+key flow 257 258 259 238
+key mixed 33 132 0 234
+key mixed 257 1028 0 234
+simp 16 narrow ('112', '0') 214 {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 16, '[1, 16, 0, 0] [1, 16, 16, 16]': 1}
+simp 16 ref-core ('64', '0') 214 {}
+simp 64 narrow ('448', '0') 214 {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 64, '[1, 64, 0, 0] [1, 64, 64, 64]': 1}
+simp 64 ref-core ('256', '0') 214 {}
+simp 512 narrow ('3584', '0') 214 {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 512, '[1, 512, 0, 0] [1, 512, 512, 512]': 1}
+simp 512 ref-core ('2048', '0') 214 {}
+dce 16 narrow ('80', '0') 214 {'[1, 16, 0, 0] [1, 16, 48, 0]': 1}
+dce 16 ref-core ('80', '0') 214 {}
+dce 64 narrow ('320', '0') 214 {'[1, 64, 0, 0] [1, 64, 192, 0]': 1}
+dce 64 ref-core ('320', '0') 214 {}
+dce 512 narrow ('2560', '0') 214 {'[1, 512, 0, 0] [1, 512, 1536, 0]': 1}
+dce 512 ref-core ('2560', '0') 214 {}
+dompipe 16 narrow ('64', '0') 214 {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 16, '[1, 16, 0, 0] [1, 16, 64, 16]': 1}
+dompipe 16 ref-core ('64', '0') 214 {}
+dompipe 64 narrow ('256', '0') 214 {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 64, '[1, 64, 0, 0] [1, 64, 256, 64]': 1}
+dompipe 64 ref-core ('256', '0') 214 {}
+dompipe 512 narrow ('2048', '0') 214 {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 512, '[1, 512, 0, 0] [1, 512, 2048, 512]': 1}
+dompipe 512 ref-core ('2048', '0') 214 {}
+static 16 narrow ('64', '0') 214 {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 16, '[1, 16, 0, 0] [1, 16, 64, 16]': 1}
+static 16 ref-core ('64', '0') 214 {}
+static 64 narrow ('256', '0') 214 {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 64, '[1, 64, 0, 0] [1, 64, 256, 64]': 1}
+static 64 ref-core ('256', '0') 214 {}
+static 512 narrow ('2048', '0') 214 {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 512, '[1, 512, 0, 0] [1, 512, 2048, 512]': 1}
+static 512 ref-core ('2048', '0') 214 {}
+pipe 16 narrow ('64', '0') 214 {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 16, '[1, 16, 0, 0] [1, 16, 64, 16]': 1}
+pipe 16 ref-core ('64', '0') 214 {}
+pipe 64 narrow ('256', '0') 214 {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 64, '[1, 64, 0, 0] [1, 64, 256, 64]': 1}
+pipe 64 ref-core ('256', '0') 214 {}
+pipe 512 narrow ('2048', '0') 214 {'computed llvmkit_ir::dominators::DominatorTreeAnalysis': 512, '[1, 512, 0, 0] [1, 512, 2048, 512]': 1}
+pipe 512 ref-core ('2048', '0') 214 {}

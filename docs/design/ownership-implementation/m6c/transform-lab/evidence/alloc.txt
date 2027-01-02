@@ -1,0 +1,128 @@
+tx-page many 513 2052 0 layout (48, 4, 96, 24) usage (5136, 5376, 2052, 3591, 0, 0)
+tx-flat many 513 2052 0 layout (48, 4, 96, 24) usage (5136, 8192, 2052, 3591, 0, 0)
+tx-fixed-splice-reverse many 513 2052 0 layout (48, 4, 96, 24) usage (5136, 5376, 2052, 3591, 0, 0)
+tx-wide many 513 2052 0 layout (96, 8, 128, 32) usage (5136, 5376, 2052, 3591, 0, 0)
+tx-invalidate many 129 516 0 layout (48, 4, 96, 24) usage (1296, 1536, 516, 903, 0, 0)
+tx-page chain 513 514 0 layout (48, 4, 96, 24) usage (1547, 1792, 514, 1027, 0, 0)
+tx-flat chain 513 514 0 layout (48, 4, 96, 24) usage (1547, 2048, 514, 1027, 0, 0)
+tx-fixed-splice-reverse chain 513 514 0 layout (48, 4, 96, 24) usage (1547, 1792, 514, 1027, 0, 0)
+tx-wide chain 513 514 0 layout (96, 8, 128, 32) usage (1547, 1792, 514, 1027, 0, 0)
+tx-invalidate chain 129 130 0 layout (48, 4, 96, 24) usage (395, 512, 130, 259, 0, 0)
+tx-page fan 513 514 0 layout (48, 4, 96, 24) usage (522, 768, 514, 1027, 0, 0)
+tx-flat fan 513 514 0 layout (48, 4, 96, 24) usage (522, 1024, 514, 1027, 0, 0)
+tx-fixed-splice-reverse fan 513 514 0 layout (48, 4, 96, 24) usage (522, 768, 514, 1027, 0, 0)
+tx-wide fan 513 514 0 layout (96, 8, 128, 32) usage (522, 768, 514, 1027, 0, 0)
+tx-invalidate fan 129 130 0 layout (48, 4, 96, 24) usage (138, 256, 130, 259, 0, 0)
+tx-page cold 513 514 0 layout (48, 4, 96, 24) usage (521, 768, 514, 1027, 0, 0)
+tx-flat cold 513 514 0 layout (48, 4, 96, 24) usage (521, 1024, 514, 1027, 0, 0)
+tx-fixed-splice-reverse cold 513 514 0 layout (48, 4, 96, 24) usage (521, 768, 514, 1027, 0, 0)
+tx-wide cold 513 514 0 layout (96, 8, 128, 32) usage (521, 768, 514, 1027, 0, 0)
+tx-invalidate cold 129 130 0 layout (48, 4, 96, 24) usage (137, 256, 130, 259, 0, 0)
+tx-page calls 513 514 0 layout (48, 4, 96, 24) usage (1035, 1280, 514, 1027, 0, 0)
+tx-flat calls 513 514 0 layout (48, 4, 96, 24) usage (1035, 2048, 514, 1027, 0, 0)
+tx-fixed-splice-reverse calls 513 514 0 layout (48, 4, 96, 24) usage (1035, 1280, 514, 1027, 0, 0)
+tx-wide calls 513 514 0 layout (96, 8, 128, 32) usage (1035, 1280, 514, 1027, 0, 0)
+tx-invalidate calls 129 130 0 layout (48, 4, 96, 24) usage (267, 512, 130, 259, 0, 0)
+tx-page join 513 1026 0 layout (48, 4, 96, 24) usage (5135, 5376, 1026, 1539, 0, 0)
+tx-flat join 513 1026 0 layout (48, 4, 96, 24) usage (5135, 8192, 1026, 1539, 0, 0)
+tx-fixed-splice-reverse join 513 1026 0 layout (48, 4, 96, 24) usage (5135, 5376, 1026, 1539, 0, 0)
+tx-wide join 513 1026 0 layout (96, 8, 128, 32) usage (5135, 5376, 1026, 1539, 0, 0)
+tx-invalidate join 129 258 0 layout (48, 4, 96, 24) usage (1295, 1536, 258, 387, 0, 0)
+tx-page flow 513 514 515 layout (48, 4, 96, 24) usage (1547, 1792, 514, 1027, 1, 2048)
+tx-flat flow 513 514 515 layout (48, 4, 96, 24) usage (1547, 2048, 514, 1027, 1, 2048)
+tx-fixed-splice-reverse flow 513 514 515 layout (48, 4, 96, 24) usage (1547, 1792, 514, 1027, 1, 2048)
+tx-wide flow 513 514 515 layout (96, 8, 128, 32) usage (1547, 1792, 514, 1027, 1, 2048)
+tx-invalidate flow 129 130 131 layout (48, 4, 96, 24) usage (395, 512, 130, 259, 130, 512)
+tx-page mixed 513 2052 0 layout (48, 4, 96, 24) usage (5905, 6144, 2052, 3591, 0, 0)
+tx-flat mixed 513 2052 0 layout (48, 4, 96, 24) usage (5905, 8192, 2052, 3591, 0, 0)
+tx-fixed-splice-reverse mixed 513 2052 0 layout (48, 4, 96, 24) usage (5905, 6144, 2052, 3591, 0, 0)
+tx-wide mixed 513 2052 0 layout (96, 8, 128, 32) usage (5905, 6144, 2052, 3591, 0, 0)
+tx-invalidate mixed 129 516 0 layout (48, 4, 96, 24) usage (1489, 1536, 516, 903, 0, 0)
+run_many 256 1 build 13 0 8 160128 0 24480
+run_many 256 1 initial 3 3 0 43605 43605 0
+run_many 256 1 edit 0 0 0 0 0 0
+run_many 256 1 end 2565 2578 12 125334 285462 53235
+run_many 2048 8 build 83 0 14 1195008 0 199200
+run_many 2048 8 initial 3 3 0 348245 348245 0
+run_many 2048 8 edit 0 0 0 0 0 0
+run_many 2048 8 end 20485 20568 15 1001622 2196630 425971
+run_chain 256 1 build 6 0 0 49632 0 0
+run_chain 256 1 initial 3 3 0 13192 13192 0
+run_chain 256 1 edit 0 0 0 0 0 0
+run_chain 256 1 end 774 780 501 30546 80178 9595
+run_chain 2048 8 build 27 0 3 308352 0 672
+run_chain 2048 8 initial 3 3 0 104584 104584 0
+run_chain 2048 8 edit 0 0 0 0 0 0
+run_chain 2048 8 end 6150 6177 4089 297042 605394 130939
+run_fan 256 1 build 4 0 0 25056 0 0
+run_fan 256 1 initial 3 3 0 4505 4505 0
+run_fan 256 1 edit 0 0 0 0 0 0
+run_fan 256 1 end 774 778 501 17771 42827 9595
+run_fan 2048 8 build 11 0 2 111360 0 288
+run_fan 2048 8 initial 3 3 0 34969 34969 0
+run_fan 2048 8 edit 0 0 0 0 0 0
+run_fan 2048 8 end 6150 6161 4089 194667 306027 130939
+run_cold 256 1 build 4 0 0 25056 0 0
+run_cold 256 1 initial 3 3 0 4488 4488 0
+run_cold 256 1 edit 0 0 0 0 0 0
+run_cold 256 1 end 774 778 501 17746 42802 9595
+run_cold 2048 8 build 11 0 2 111360 0 288
+run_cold 2048 8 initial 3 3 0 34952 34952 0
+run_cold 2048 8 edit 0 0 0 0 0 0
+run_cold 2048 8 end 6150 6161 4089 194642 306002 130939
+run_calls 256 1 build 5 0 0 37344 0 0
+run_calls 256 1 initial 3 3 0 8857 8857 0
+run_calls 256 1 edit 0 0 0 0 0 0
+run_calls 256 1 end 518 523 502 41579 78923 27504
+run_calls 2048 8 build 19 0 3 210048 0 672
+run_calls 2048 8 initial 3 3 0 69785 69785 0
+run_calls 2048 8 edit 0 0 0 0 0 0
+run_calls 2048 8 end 4102 4121 4089 331883 541931 221040
+run_join 256 1 build 13 0 8 160128 0 24480
+run_join 256 1 initial 3 3 0 43605 43605 0
+run_join 256 1 edit 0 0 0 0 0 0
+run_join 256 1 end 1029 1042 11 92797 252925 26611
+run_join 2048 8 build 83 0 14 1195008 0 199200
+run_join 2048 8 initial 3 3 0 348245 348245 0
+run_join 2048 8 edit 0 0 0 0 0 0
+run_join 2048 8 end 8197 8280 14 741501 1936509 212979
+run_flow 256 1 build 6 0 0 49632 0 0
+run_flow 256 1 initial 3 3 0 13192 13192 0
+run_flow 256 1 edit 1 0 7 1024 0 1016
+run_flow 256 1 end 774 781 501 30546 81202 9595
+run_flow 2048 8 build 27 0 3 308352 0 672
+run_flow 2048 8 initial 3 3 0 104584 104584 0
+run_flow 2048 8 edit 1 0 10 8192 0 8184
+run_flow 2048 8 end 6150 6178 4089 297042 613586 130939
+run_mixed 256 1 build 14 0 8 172416 0 24480
+run_mixed 256 1 initial 3 3 0 50150 50150 0
+run_mixed 256 1 edit 0 0 0 0 0 0
+run_mixed 256 1 end 2309 2323 11 128239 300655 49128
+run_mixed 2048 8 build 95 0 14 1342464 0 199200
+run_mixed 2048 8 initial 3 3 0 400486 400486 0
+run_mixed 2048 8 edit 0 0 0 0 0 0
+run_mixed 2048 8 end 18437 18532 14 1024687 2367151 393192
+batch_chain 256 1 build 6 0 0 49632 0 0
+batch_chain 256 1 initial 3 3 0 13192 13192 0
+batch_chain 256 1 edit 1 0 7 1024 0 1016
+batch_chain 256 1 end 774 781 501 30546 81202 9595
+batch_chain 2048 8 build 27 0 3 308352 0 672
+batch_chain 2048 8 initial 3 3 0 104584 104584 0
+batch_chain 2048 8 edit 1 0 10 8192 0 8184
+batch_chain 2048 8 end 6150 6178 4089 297042 613586 130939
+work_chain 256 1 build 6 0 0 49632 0 0
+work_chain 256 1 initial 3 3 0 13192 13192 0
+work_chain 256 1 edit 1 0 6 6144 0 6048
+work_chain 256 1 end 774 781 501 30546 86322 9595
+work_chain 2048 8 build 27 0 3 308352 0 672
+work_chain 2048 8 initial 3 3 0 104584 104584 0
+work_chain 2048 8 edit 1 0 9 49152 0 49056
+work_chain 2048 8 end 6150 6178 4089 297042 654546 130939
+audit_chain 256 1 build 6 0 0 49632 0 0
+audit_chain 256 1 initial 3 3 0 13192 13192 0
+audit_chain 256 1 edit 3 3 0 13192 13192 0
+audit_chain 256 1 end 774 780 501 30546 80178 9595
+audit_chain 2048 8 build 27 0 3 308352 0 672
+audit_chain 2048 8 initial 3 3 0 104584 104584 0
+audit_chain 2048 8 edit 24 24 0 836672 836672 0
+audit_chain 2048 8 end 6150 6177 4089 297042 605394 130939

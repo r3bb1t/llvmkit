@@ -4,7 +4,7 @@ import subprocess as sp,os,sys,json,time,resource
 X=Path(os.environ['X'])
 W=X.parent
 def build(name):
-    diagnostic=name in ('profile','alloc')
+    diagnostic=name in ('profile','alloc','diagkey')
     deps=W/'cargo'/('release' if diagnostic else 'native')/'deps'
     def usable(p):
         cfg=deps.parent/'.fingerprint'/p.stem[3:]/'lib-rustix.json'
@@ -12,9 +12,10 @@ def build(name):
     lib=max((p for p in deps.glob('librustix-*.rlib') if usable(p)),key=lambda p:p.stat().st_mtime)
     flags=['--edition=2024','-Ccodegen-units=1','-Copt-level='+('1' if diagnostic or name=='release' else '3')]
     if not diagnostic and name!='release':flags+=['-Ctarget-cpu=native']
-    if name in ('checked','profile'):flags+=['-Coverflow-checks=yes']
+    if name in ('checked','profile','diagkey'):flags+=['-Coverflow-checks=yes']
+    if name=='diagkey':flags+=['--cfg','key','--cfg','fixed','--cfg','reverse','--cfg','splice']
     for k in name.split('-'):
-        if k in ['xonly','flat','wide','tiny','linked','invalidate','unfused','lazy','packed','fixed','splice','reverse']:
+        if k in ['xonly','flat','wide','tiny','linked','invalidate','unfused','lazy','key','fixed','splice','reverse']:
             flags+=['--cfg',k]
     folder=X/name;folder.mkdir(exist_ok=True)
     libpath=folder/'libtransformlab.rlib'

@@ -1,0 +1,344 @@
+page [485, 6480, 284] [24, 799, 166]
+; bench::main 461 20
+; transformlab::audit::<impl transformlab::Module>::audit 160 14
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 4 4
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 8 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 8 8
+; transformlab::Site::pair 6 12
+; transformlab::Pool::detach 10 16
+; transformlab::Pool::attach 8 14
+; transformlab::Body::unlink 16 18
+; transformlab::Editor::analyze 28 4
+; transformlab::Editor::next_add 9 8
+; transformlab::Pool::new_slot 7 2
+; transformlab::Body::append 5 4
+; transformlab::Editor::replace 19 16
+; transformlab::AddEdit::fold 10 12
+; transformlab::AddEdit::operands 8 12
+8 transformlab::Module::fixture::IDS
+101 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+108 core::ptr::drop_in_place<transformlab::Pool>
+112 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+141 bench::client::combine
+169 transformlab::Pool::put
+189 core::ptr::drop_in_place<transformlab::Module>
+229 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+268 transformlab::Editor::next_add
+285 transformlab::AddEdit::operands
+320 transformlab::Pool::detach
+321 transformlab::Body::append
+375 transformlab::Pool::attach
+399 transformlab::Pool::new_slot
+450 transformlab::AddEdit::fold
+561 transformlab::Body::unlink
+599 transformlab::Editor::replace
+1222 transformlab::Editor::analyze
+5110 transformlab::audit::<impl transformlab::Module>::audit
+21501 bench::main
+checked [488, 6514, 284] [24, 828, 166]
+; bench::main 471 20
+; transformlab::audit::<impl transformlab::Module>::audit 161 14
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 4 4
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 8 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 8 8
+; transformlab::Site::pair 6 12
+; transformlab::Pool::detach 10 16
+; transformlab::Pool::attach 8 14
+; transformlab::Body::unlink 21 18
+; transformlab::Editor::analyze 33 4
+; transformlab::Editor::next_add 10 8
+; transformlab::Pool::new_slot 7 2
+; transformlab::Body::append 5 4
+; transformlab::Editor::replace 21 16
+; transformlab::AddEdit::fold 11 12
+; transformlab::AddEdit::operands 8 12
+8 transformlab::Module::fixture::IDS
+101 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+108 core::ptr::drop_in_place<transformlab::Pool>
+112 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+141 bench::client::combine
+169 transformlab::Pool::put
+189 core::ptr::drop_in_place<transformlab::Module>
+229 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+280 transformlab::Editor::next_add
+285 transformlab::AddEdit::operands
+320 transformlab::Pool::detach
+321 transformlab::Body::append
+375 transformlab::Pool::attach
+399 transformlab::Pool::new_slot
+478 transformlab::AddEdit::fold
+625 transformlab::Editor::replace
+630 transformlab::Body::unlink
+1229 transformlab::Editor::analyze
+5133 transformlab::audit::<impl transformlab::Module>::audit
+20424 bench::main
+flat [479, 6407, 240] [20, 731, 124]
+; bench::main 416 22
+; bench::client::combine 22 16
+; transformlab::audit::<impl transformlab::Module>::audit 152 14
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 3 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 8 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 7 6
+; transformlab::Pool::rauw 18 14
+; transformlab::Body::unlink 10 6
+; transformlab::Pool::drop_inputs 15 16
+; transformlab::Editor::analyze 25 4
+; transformlab::Body::append 3 2
+; transformlab::Pool::put 13 12
+; transformlab::Editor::replace 13 8
+8 transformlab::Module::fixture::IDS
+66 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+101 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+125 core::ptr::drop_in_place<transformlab::Module>
+170 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+189 transformlab::Body::append
+205 transformlab::Pool::new_slot
+263 transformlab::Body::unlink
+313 transformlab::Editor::replace
+372 transformlab::Pool::drop_inputs
+523 transformlab::Pool::rauw
+546 transformlab::Pool::put
+766 bench::client::combine
+1016 transformlab::Editor::analyze
+4778 transformlab::audit::<impl transformlab::Module>::audit
+21070 bench::main
+fixed [482, 6441, 228] [21, 762, 112]
+; bench::main 464 24
+; bench::client::combine 15 10
+; transformlab::audit::<impl transformlab::Module>::audit 152 14
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 3 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 8 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 7 6
+; transformlab::Pool::rauw 8 8
+; transformlab::Body::unlink 10 6
+; transformlab::Pool::detach 6 8
+; transformlab::Editor::analyze 24 4
+; transformlab::Pool::new_slot 8 2
+; transformlab::Body::append 3 2
+; transformlab::Pool::put 11 10
+; transformlab::Editor::replace 13 8
+; transformlab::AddEdit::fold 7 6
+8 transformlab::Module::fixture::IDS
+77 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+97 core::ptr::drop_in_place<transformlab::Pool>
+101 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+173 core::ptr::drop_in_place<transformlab::Module>
+191 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+199 transformlab::Body::append
+214 transformlab::Pool::detach
+344 transformlab::Editor::replace
+351 transformlab::AddEdit::fold
+370 transformlab::Body::unlink
+383 transformlab::Pool::rauw
+416 bench::client::combine
+457 transformlab::Pool::put
+1066 transformlab::Editor::analyze
+1239 transformlab::Pool::new_slot
+4845 transformlab::audit::<impl transformlab::Module>::audit
+22589 bench::main
+splice [486, 6486, 300] [25, 805, 182]
+; bench::main 459 20
+; transformlab::audit::<impl transformlab::Module>::audit 160 14
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 4 4
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 8 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 8 8
+; transformlab::Site::pair 6 12
+; transformlab::Pool::rauw 13 20
+; transformlab::Body::unlink 16 18
+; transformlab::Pool::detach 10 16
+; transformlab::Editor::analyze 27 4
+; transformlab::Editor::next_add 9 8
+; transformlab::Pool::new_slot 7 2
+; transformlab::Body::append 5 4
+; transformlab::Pool::attach 8 14
+; transformlab::AddEdit::operands 8 12
+; transformlab::Editor::replace 15 12
+; transformlab::AddEdit::fold 10 12
+8 transformlab::Module::fixture::IDS
+101 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+108 core::ptr::drop_in_place<transformlab::Pool>
+112 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+141 bench::client::combine
+169 transformlab::Pool::put
+189 core::ptr::drop_in_place<transformlab::Module>
+229 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+268 transformlab::Editor::next_add
+285 transformlab::AddEdit::operands
+320 transformlab::Pool::detach
+321 transformlab::Body::append
+375 transformlab::Pool::attach
+399 transformlab::Pool::new_slot
+432 transformlab::Editor::replace
+450 transformlab::AddEdit::fold
+537 transformlab::Pool::rauw
+561 transformlab::Body::unlink
+1226 transformlab::Editor::analyze
+5110 transformlab::audit::<impl transformlab::Module>::audit
+21197 bench::main
+reverse [485, 6487, 284] [24, 806, 166]
+; bench::main 469 20
+; transformlab::audit::<impl transformlab::Module>::audit 160 14
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 4 4
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 8 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 8 8
+; transformlab::Site::pair 6 12
+; transformlab::Pool::detach 10 16
+; transformlab::Pool::attach 8 14
+; transformlab::Body::unlink 16 18
+; transformlab::Editor::analyze 27 4
+; transformlab::Editor::next_add 9 8
+; transformlab::Pool::new_slot 7 2
+; transformlab::Body::append 5 4
+; transformlab::AddEdit::operands 8 12
+; transformlab::Editor::replace 19 16
+; transformlab::AddEdit::fold 10 12
+8 transformlab::Module::fixture::IDS
+101 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+108 core::ptr::drop_in_place<transformlab::Pool>
+112 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+141 bench::client::combine
+169 transformlab::Pool::put
+189 core::ptr::drop_in_place<transformlab::Module>
+229 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+268 transformlab::Editor::next_add
+285 transformlab::AddEdit::operands
+320 transformlab::Pool::detach
+321 transformlab::Body::append
+375 transformlab::Pool::attach
+399 transformlab::Pool::new_slot
+450 transformlab::AddEdit::fold
+561 transformlab::Body::unlink
+599 transformlab::Editor::replace
+1226 transformlab::Editor::analyze
+5110 transformlab::audit::<impl transformlab::Module>::audit
+21549 bench::main
+fixed-splice-reverse [482, 6441, 228] [21, 762, 112]
+; bench::main 465 24
+; bench::client::combine 15 10
+; transformlab::audit::<impl transformlab::Module>::audit 152 14
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 3 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 8 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 7 6
+; transformlab::Pool::rauw 7 8
+; transformlab::Body::unlink 10 6
+; transformlab::Pool::detach 6 8
+; transformlab::Editor::analyze 24 4
+; transformlab::Pool::new_slot 8 2
+; transformlab::Body::append 3 2
+; transformlab::Pool::put 11 10
+; transformlab::Editor::replace 13 8
+; transformlab::AddEdit::fold 7 6
+8 transformlab::Module::fixture::IDS
+77 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+97 core::ptr::drop_in_place<transformlab::Pool>
+101 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+173 core::ptr::drop_in_place<transformlab::Module>
+191 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+199 transformlab::Body::append
+214 transformlab::Pool::detach
+331 transformlab::Pool::rauw
+344 transformlab::Editor::replace
+351 transformlab::AddEdit::fold
+370 transformlab::Body::unlink
+416 bench::client::combine
+457 transformlab::Pool::put
+1066 transformlab::Editor::analyze
+1239 transformlab::Pool::new_slot
+4845 transformlab::audit::<impl transformlab::Module>::audit
+22632 bench::main
+flat-splice-reverse [479, 6418, 234] [20, 742, 118]
+; bench::main 439 22
+; bench::client::combine 22 16
+; transformlab::audit::<impl transformlab::Module>::audit 152 14
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 3 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 8 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 7 6
+; transformlab::Pool::rauw 7 8
+; transformlab::Body::unlink 10 6
+; transformlab::Pool::drop_inputs 15 16
+; transformlab::Editor::analyze 24 4
+; transformlab::Body::append 3 2
+; transformlab::Pool::put 13 12
+; transformlab::Editor::replace 13 8
+8 transformlab::Module::fixture::IDS
+66 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+101 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+125 core::ptr::drop_in_place<transformlab::Module>
+170 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+189 transformlab::Body::append
+205 transformlab::Pool::new_slot
+213 transformlab::Pool::rauw
+263 transformlab::Body::unlink
+313 transformlab::Editor::replace
+372 transformlab::Pool::drop_inputs
+546 transformlab::Pool::put
+766 bench::client::combine
+1032 transformlab::Editor::analyze
+4778 transformlab::audit::<impl transformlab::Module>::audit
+21870 bench::main
+key-fixed-splice-reverse [482, 6422, 224] [21, 743, 108]
+; bench::main 451 24
+; bench::client::combine 10 6
+; transformlab::audit::<impl transformlab::Module>::audit 152 14
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 3 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 8 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 7 6
+; transformlab::Pool::rauw 7 8
+; transformlab::Body::unlink 10 6
+; transformlab::Pool::detach 6 8
+; transformlab::Editor::analyze 24 4
+; transformlab::Pool::new_slot 8 2
+; transformlab::Body::append 3 2
+; transformlab::Pool::put 11 10
+; transformlab::Editor::replace 13 8
+; transformlab::AddEdit::fold 7 6
+8 transformlab::Module::fixture::IDS
+77 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+97 core::ptr::drop_in_place<transformlab::Pool>
+101 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+173 core::ptr::drop_in_place<transformlab::Module>
+191 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+199 transformlab::Body::append
+214 transformlab::Pool::detach
+331 transformlab::Pool::rauw
+344 transformlab::Editor::replace
+351 transformlab::AddEdit::fold
+370 transformlab::Body::unlink
+412 bench::client::combine
+457 transformlab::Pool::put
+1066 transformlab::Editor::analyze
+1239 transformlab::Pool::new_slot
+4845 transformlab::audit::<impl transformlab::Module>::audit
+22605 bench::main
+key-flat-splice-reverse [480, 6439, 238] [21, 763, 122]
+; bench::main 464 30
+; bench::client::combine 10 6
+; transformlab::audit::<impl transformlab::Module>::audit 152 14
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 3 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 8 2
+; transformlab::audit::<impl transformlab::Module>::audit::{{closure}} 7 6
+; transformlab::Pool::rauw 7 8
+; transformlab::Body::unlink 10 6
+; transformlab::Pool::drop_inputs 15 16
+; transformlab::Editor::analyze 24 4
+; transformlab::Body::append 3 2
+; transformlab::Pool::put 13 12
+; transformlab::Editor::replace 13 8
+; transformlab::AddEdit::fold 8 6
+8 transformlab::Module::fixture::IDS
+66 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+101 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+125 core::ptr::drop_in_place<transformlab::Module>
+170 transformlab::audit::<impl transformlab::Module>::audit::{{closure}}
+189 transformlab::Body::append
+205 transformlab::Pool::new_slot
+213 transformlab::Pool::rauw
+263 transformlab::Body::unlink
+313 transformlab::Editor::replace
+372 transformlab::Pool::drop_inputs
+383 bench::client::combine
+422 transformlab::AddEdit::fold
+546 transformlab::Pool::put
+1032 transformlab::Editor::analyze
+4778 transformlab::audit::<impl transformlab::Module>::audit
+22880 bench::main

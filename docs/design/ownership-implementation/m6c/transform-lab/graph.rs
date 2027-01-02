@@ -516,6 +516,8 @@ impl Module {
                 root: self.root,
                 f: i,
                 pending: &mut self.pending,
+                #[cfg(key)]
+                zero: self.zero,
                 two: self.two,
                 three: self.three,
                 five: &mut self.five,
@@ -554,6 +556,8 @@ pub struct Editor<'g> {
     root: u64,
     f: usize,
     pending: &'g mut bool,
+    #[cfg(key)]
+    zero: K,
     two: K,
     three: K,
     five: &'g mut K,
@@ -804,10 +808,25 @@ impl<'s, 'g> AddEdit<'s, 'g> {
         let p = &self.ed.pool;
         let [a, b] = p.at(self.k).input;
         let capture = |k| {
+            #[cfg(not(key))]
             let v = p.at(k);
             Operand {
                 key: k,
+                #[cfg(not(key))]
                 immediate: (v.op == Const).then_some(v.info),
+                // The verified universe in this control has just four i64 constants.
+                #[cfg(key)]
+                immediate: if k == self.ed.zero {
+                    Some(0)
+                } else if k == self.ed.two {
+                    Some(2)
+                } else if k == self.ed.three {
+                    Some(3)
+                } else if k == *self.ed.five {
+                    Some(5)
+                } else {
+                    None
+                },
                 step: PhantomData,
                 epoch: PhantomData,
             }
