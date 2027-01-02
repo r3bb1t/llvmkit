@@ -1,0 +1,308 @@
+rust-analyzer 1.96.0 (ac68faa 2026-05-25)
+{
+  "consumer.rs": {
+    "hints": [
+      [
+        15,
+        ": Function"
+      ],
+      [
+        16,
+        ": Global"
+      ],
+      [
+        35,
+        ": Session"
+      ],
+      [
+        36,
+        ": Global"
+      ],
+      [
+        37,
+        ": Global"
+      ],
+      [
+        38,
+        ": Function"
+      ],
+      [
+        39,
+        ": Function"
+      ],
+      [
+        40,
+        ": Function"
+      ],
+      [
+        42,
+        ": Block<'_>"
+      ],
+      [
+        43,
+        ": Int"
+      ],
+      [
+        46,
+        ": Block<'_>"
+      ],
+      [
+        47,
+        ": Int"
+      ],
+      [
+        52,
+        ": Block<'_>"
+      ],
+      [
+        53,
+        ": Int"
+      ],
+      [
+        54,
+        ": Int"
+      ],
+      [
+        68,
+        ": App"
+      ],
+      [
+        69,
+        ": Query<Shape>"
+      ],
+      [
+        71,
+        ": Query<i64>"
+      ],
+      [
+        73,
+        ": Verified"
+      ],
+      [
+        73,
+        ": Function"
+      ],
+      [
+        73,
+        ": Function"
+      ],
+      [
+        73,
+        ": Function"
+      ],
+      [
+        73,
+        ": Global"
+      ],
+      [
+        73,
+        ": Global"
+      ],
+      [
+        73,
+        ": Int"
+      ],
+      [
+        73,
+        ": Int"
+      ],
+      [
+        73,
+        ": Int"
+      ],
+      [
+        73,
+        ": Int"
+      ],
+      [
+        106,
+        "Result<Result<(Verified, …), …>, …>"
+      ],
+      [
+        105,
+        "JoinHandle<Result<(Verified, …), …>>"
+      ],
+      [
+        74,
+        "= (Verified, Function, Function, …)"
+      ],
+      [
+        76,
+        ": Session"
+      ],
+      [
+        77,
+        ": Function"
+      ],
+      [
+        78,
+        ": Function"
+      ],
+      [
+        79,
+        ": Function"
+      ],
+      [
+        80,
+        ": Global"
+      ],
+      [
+        81,
+        ": Global"
+      ],
+      [
+        82,
+        ": Int"
+      ],
+      [
+        84,
+        ": Block<'_>"
+      ],
+      [
+        85,
+        ": Int"
+      ],
+      [
+        86,
+        ": Int"
+      ],
+      [
+        87,
+        ": Int"
+      ],
+      [
+        88,
+        ": Int"
+      ],
+      [
+        89,
+        ": Int"
+      ],
+      [
+        90,
+        ": Int"
+      ],
+      [
+        91,
+        ": Int"
+      ],
+      [
+        108,
+        ": Query<Shape>"
+      ],
+      [
+        115,
+        ": Left"
+      ],
+      [
+        116,
+        ": Editor<'_>"
+      ],
+      [
+        121,
+        ": Local<'_>"
+      ],
+      [
+        123,
+        ": Left"
+      ],
+      [
+        133,
+        ": Left"
+      ],
+      [
+        155,
+        ": i32"
+      ],
+      [
+        156,
+        ": impl FnMut(&mut Editor<'_>) -> …"
+      ],
+      [
+        165,
+        ": i64"
+      ],
+      [
+        172,
+        ": Session"
+      ],
+      [
+        173,
+        ": Function"
+      ],
+      [
+        174,
+        ": Block<'_>"
+      ],
+      [
+        176,
+        ": Int"
+      ],
+      [
+        177,
+        ": Int"
+      ],
+      [
+        178,
+        ": Int"
+      ],
+      [
+        180,
+        ": Verified"
+      ]
+    ],
+    "hover saved = entry.call": "```rust\nlet saved: Int\n```\n\n---\n\nsize = 24 (0x18), align = 0x8, no Drop",
+    "hover summary = Query::new": "```rust\nlet mut summary: Query<i64>\n```\n\n---\n\nneeds Drop",
+    "hover captured = module.view()": "```rust\nlet captured: Left\n```\n\n---\n\nsize = 32 (0x20), align = 0x8, no Drop",
+    "hover local = editor.local()": "```rust\nlet mut local: Local<'_>\n```\n\n---\n\nsize = 24 (0x18), align = 0x8, no Drop",
+    "completion saved = entry.call": [
+      "branch_twice",
+      "call",
+      "int_add",
+      "into",
+      "literal",
+      "load",
+      "param",
+      "ret",
+      "try_into"
+    ],
+    "completion local.replace_left(captured, x)": [
+      "dce",
+      "into",
+      "replace_left",
+      "simplify",
+      "try_into"
+    ],
+    "completion local = editor.local()": [
+      "function",
+      "into",
+      "local",
+      "simplify_cfg",
+      "try_into",
+      "view"
+    ],
+    "completion module.run((simplify": [
+      "audit",
+      "dynamic",
+      "each",
+      "edit",
+      "export_join",
+      "into",
+      "retarget",
+      "run",
+      "set_initializer",
+      "try_into",
+      "view"
+    ],
+    "definition module.run((simplify": [
+      "lib.rs:591"
+    ],
+    "definition local.replace_left(captured, x)": [
+      "lib.rs:451"
+    ],
+    "references fn simplify(e:": [
+      "consumer.rs:145",
+      "consumer.rs:161"
+    ]
+  }
+}

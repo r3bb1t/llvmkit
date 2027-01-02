@@ -1,0 +1,8 @@
+duplicate PHI node has multiple entries for the same basic block with different incoming values!
+placement Instruction does not dominate all uses!
+adjacency musttail call must precede a ret with an optional bitcast
+alias Alias must point to a definition
+immarg immarg operand has non-immediate parameter
+shared initializer 'common' global must have a zero initializer!
+structurally valid differing behavior 1 6
+structurally valid differing behavior 2 7

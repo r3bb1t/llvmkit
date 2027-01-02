@@ -1,0 +1,71 @@
+
+running 7 tests
+test oracle::forgotten_and_forged ... ok
+test oracle::interrupted ... ok
+test oracle::ordinary_errors_and_external_unwinding ... ok
+test oracle::shared_block_dependency ... ok
+test oracle::check_freshness_inputs ... ok
+test oracle::agreement_of_current_reads ... ok
+test oracle::external ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 7 tests
+test oracle::forgotten_and_forged ... ok
+test oracle::check_freshness_inputs ... ok
+test oracle::interrupted ... ok
+test oracle::agreement_of_current_reads ... ok
+test oracle::ordinary_errors_and_external_unwinding ... ok
+test oracle::shared_block_dependency ... ok
+test oracle::external ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+read-only [('E0599', "no method named `simplify_cfg` found for struct `editlab::View<'a>` in the current scope")]
+local-only [('E0599', "no method named `simplify_cfg` found for struct `editlab::Local<'a>` in the current scope")]
+no-module [('E0599', "no method named `set_initializer` found for mutable reference `&mut editlab::Editor<'_>` in the current scope")]
+no-bypass [('E0616', 'field `g` of struct `editlab::Editor` is private')]
+no-forgery [('E0451', 'fields `site` and `stamp` of struct `editlab::Left` are private')]
+no-double-loan [('E0499', 'cannot borrow `*v` as mutable more than once at a time')]
+no-overlap [('E0502', 'cannot borrow `*v` as mutable because it is also borrowed as immutable')]
+consumed [('E0382', 'borrow of moved value: `v`')]
+roles [('E0308', 'mismatched types')]
+no-transition [('E0599', 'no method named `run` found for mutable reference `&mut editlab::Session` in the current scope')]
+positive []
+before 0 18
+after 0 18
+changed 0 40
+rebuilt 0 40
+before 1 20
+after 1 20
+changed 1 40
+rebuilt 1 40
+before -1 16
+after -1 16
+changed -1 40
+rebuilt -1 40
+before 7 32
+after 7 32
+changed 7 40
+rebuilt 7 40
+before 17 52
+after 17 52
+changed 17 40
+rebuilt 17 40
+before 115 248
+after 115 248
+changed 115 40
+rebuilt 115 40
+before -9223372036854775808 18
+after -9223372036854775808 18
+changed -9223372036854775808 40
+rebuilt -9223372036854775808 40
+before 9223372036854775807 16
+after 9223372036854775807 16
+changed 9223372036854775807 40
+rebuilt 9223372036854775807 40
+pinned 9
+split 9
+moved 9
+unmaintained address refused opt-22: <stdin>:1:39: error: use of undefined value '%out'
