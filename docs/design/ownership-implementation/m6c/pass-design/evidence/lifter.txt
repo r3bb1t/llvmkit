@@ -1,0 +1,12 @@
+prefix 1000 0
+prefix 1004 0
+prefix 1008 4
+resumed 100c 6
+resumed 1010 7
+resumed 1014 8
+resumed 1020 9
+built 9 reparsed 9
+before lifted 15 lines 15
+after lifted 15 lines 15
+reparsed lifted 15 lines 15
+upstream lifted 15 lines 15
