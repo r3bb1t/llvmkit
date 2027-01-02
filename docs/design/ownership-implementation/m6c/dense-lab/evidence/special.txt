@@ -1,0 +1,54 @@
+proof-tests 1.085
+
+running 3 tests
+test generation_and_reclaim ... ok
+test recycled_before_older_live_row ... ok
+test pending_and_callback ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+proof-native 7.353
+   text	   data	    bss	    dec	    hex	filename
+ 370720	  11704	    530	 382954	  5d7ea	/dev/shm/lk-speed/proof-native
+slot-native proof-native high 256 257 256 03e198792da5d48b
+slot-native proof-native repeat 256 257 0 981c244317e4bd73
+slot-native proof-native bounded 256 257 1 2ca83dfdd8abb81a
+slot-native proof-native mixed 256 771 512 319d96859052ed3e
+slot-native proof-native fold 256 1 0 fbfae9cd728e7ce6
+slot-native proof-native churn 256 1 0 3ddd16c4593f1f82
+proof-checked 6.839
+   text	   data	    bss	    dec	    hex	filename
+ 371800	  12016	   3226	 387042	  5e7e2	/dev/shm/lk-speed/proof-checked
+slot-native proof-checked high 256 257 256 03e198792da5d48b
+slot-native proof-checked repeat 256 257 0 981c244317e4bd73
+slot-native proof-checked bounded 256 257 1 2ca83dfdd8abb81a
+slot-native proof-checked mixed 256 771 512 319d96859052ed3e
+slot-native proof-checked fold 256 1 0 fbfae9cd728e7ce6
+slot-native proof-checked churn 256 1 0 3ddd16c4593f1f82
+special-tests 1.221
+
+running 3 tests
+test recycled_before_older_live_row ... ok
+test pending_and_callback ... ok
+test generation_and_reclaim ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+special-native 7.246
+   text	   data	    bss	    dec	    hex	filename
+ 371788	  11704	   3554	 387046	  5e7e6	/dev/shm/lk-speed/special-native
+slot-native special-native high 256 257 256 03e198792da5d48b
+slot-native special-native repeat 256 257 0 981c244317e4bd73
+slot-native special-native bounded 256 257 1 2ca83dfdd8abb81a
+slot-native special-native mixed 256 771 512 319d96859052ed3e
+slot-native special-native fold 256 1 0 fbfae9cd728e7ce6
+slot-native special-native churn 256 1 0 3ddd16c4593f1f82
+special-checked 6.837
+   text	   data	    bss	    dec	    hex	filename
+ 372952	  12016	   2074	 387042	  5e7e2	/dev/shm/lk-speed/special-checked
+slot-native special-checked high 256 257 256 03e198792da5d48b
+slot-native special-checked repeat 256 257 0 981c244317e4bd73
+slot-native special-checked bounded 256 257 1 2ca83dfdd8abb81a
+slot-native special-checked mixed 256 771 512 319d96859052ed3e
+slot-native special-checked fold 256 1 0 fbfae9cd728e7ce6
+slot-native special-checked churn 256 1 0 3ddd16c4593f1f82

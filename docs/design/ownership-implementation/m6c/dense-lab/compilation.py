@@ -27,6 +27,7 @@ def alternatives():
             sp.run([exe],input='high 16384 1 32\nbounded 1024 8 64\nliteral 768 1 768\nmixed 1024 1 64\n',text=True,check=True,stdout=sp.DEVNULL)
 def build_times():
     for key in ['baseline','tile']:
+        if key=='baseline' and (N/'down-baseline').exists():continue
         path=here if key=='baseline' else Path((N/'tile/path').read_text())
         env=['env','CARGO_TARGET_DIR='+str(N/('clean-'+key))]
         for name,cmd in [('metadata',['check']),('clean',['build']),('noop',['build'])]:
@@ -48,9 +49,16 @@ def build_times():
 import time,sys,subprocess
 t=time.monotonic()
 subprocess.run(['cc',*sys.argv[1:]],check=True)
-print('link-wall',time.monotonic()-t,file=sys.stderr)
+open(sys.argv[0]+'.wall','w').write(str(time.monotonic()-t))
 """)
         wrap.chmod(0o755)
-        timed(key+'-relink',[*cmd,'-Clinker='+str(wrap),'-o',out/'relink'])
+        timed(key+'-relink',[*cmd,'-Clinker-flavor=gcc','-Clinker='+str(wrap),'-o',out/'relink'])
+def retry():
+    out=N/'down-baseline'
+    wrap=out/'driver-wrapper'
+    wrap.write_text((out/'ld.py').read_text().replace("print('link-wall',time.monotonic()-t,file=sys.stderr)","open(sys.argv[0]+'.wall','w').write(str(time.monotonic()-t))"))
+    wrap.chmod(0o755)
+    lib=select('llvmkit_ir')
+    timed('baseline-relink-fixed',['rustc','--crate-name','down','--edition=2024','-L','dependency='+str(lib.parent),'--extern','rustix='+str(dep('rustix')),'--extern','llvmkit_ir='+str(lib),out/'driver.rs','-Copt-level=1','-Cincremental='+str(out/'inc'),'-Clinker-flavor=gcc','-Clinker='+str(wrap),'-o',out/'relink'])
 if __name__=='__main__':
     for s in sys.argv[1:]:globals()[s]()
