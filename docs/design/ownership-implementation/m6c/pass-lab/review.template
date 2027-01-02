@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LLVMKit · The cost of a pass</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#142f3e;background:#f2f4f3;font:15px/1.53 system-ui,sans-serif;font-variant-numeric:tabular-nums}main,header>div{max-width:1076px;margin:auto;padding:28px 4vw}header{color:#fcfbf2;background:#102e3e;border-bottom:5px solid #21bda1}header p{max-width:690px;color:#d8e6e9;font-size:17px}p{margin:8px 0 15px}h1,h2,h3{line-height:1.12;letter-spacing:-.04em;margin:10px 0}h1{font-size:clamp(36px,6.6vw,74px);font-weight:730}h2{font-size:clamp(24px,4vw,36px)}h3{font-size:21px}small,.k,.meta{font-size:12px;line-height:1.5;color:#4f6571}small{display:block}b{font-weight:720}.k{font-weight:750;color:#006e63;text-transform:uppercase;letter-spacing:.13em}header .k{color:#6be1c8}.flex,nav{display:flex;flex-wrap:wrap;gap:12px;align-items:center}nav{gap:8px}a,button{font:inherit;text-decoration:none;cursor:pointer}nav a{font-size:13px;border:1px solid #588093;padding:6px 12px;color:#fff;border-radius:20px}nav a:hover{background:#166a6d}.stats,.grid,.filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}.stats>div{border-top:1px solid #547786;padding:12px 0;color:#d4e8ec;font-size:13px}.stats strong{font-size:clamp(24px,3vw,34px);display:block;color:#78ead0;letter-spacing:-.03em}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}section{margin-bottom:26px;scroll-margin:20px}article,.card{padding:clamp(14px,2.4vw,28px);border-radius:16px;background:white;border:1px solid #d5dedf;min-width:0}article p,.card p{color:#3f5969}select,input,button{color:#153948;background:#f4f9f8;border-radius:7px;min-height:40px;padding:8px 10px;font-size:14px;border:1px solid #c5d4d7;max-width:100%;width:100%;min-width:0}select{font-weight:600}label{min-width:0;font-size:12px;color:#546873;font-weight:650}label>*{margin-top:5px}button{width:auto;background:#103b50;color:white}button:hover{background:#006e63}.filters{gap:8px;margin:12px 0}.bars{margin:14px 0}.bar{margin:10px 0}.bar>div,.spread{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}.bar i{display:block;height:8px;margin:5px 0;background:#edf0ef;border-radius:5px;overflow:hidden}.bar em{display:block;min-width:2px;height:100%;border-radius:4px}.wash{background:#ecf9f6;padding:12px;border-left:3px solid #119481;color:#16524e;margin:13px 0;font-size:14px}.shade{color:#9e451d;background:#fff5e9;border-color:#de7536}.big{font-size:24px;font-weight:780;letter-spacing:-.03em}.chart{width:100%;display:block;max-height:348px}.legend{display:flex;flex-wrap:wrap;gap:8px 17px;font-size:12px}.legend b:before{content:"";display:inline-block;width:10px;height:10px;margin-right:5px;border-radius:6px;background:var(--c)}.matrix{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}.cell{border-top:1px solid #d9e3e4;overflow-wrap:anywhere;padding:10px 1px}.cell summary{list-style:none;cursor:pointer}.cell summary::-webkit-details-marker{display:none}.cell summary:before{content:"＋";float:right;color:#167c75;margin-left:9px}.cell[open] summary:before{content:"−"}.cell[open]{background:#f3f8f8;padding:12px;border-radius:8px}.pill{font-size:12px;color:#337368;font-weight:700;letter-spacing:.05em}.ratio{font-size:17px;font-weight:750;white-space:nowrap}.axis{position:relative;background:#e6eceb;height:4px;margin:12px 4px;border-radius:2px}.axis i,.axis b,.axis em{position:absolute;background:var(--c)}.axis i{width:1px;height:15px;top:-5px;background:#769398;left:50%}.axis b{height:5px}.axis em{width:10px;height:10px;top:-3px;border-radius:9px;transform:translateX(-50%)}.detail{margin:10px 0;font-size:13px}.detail div{border-top:1px dotted #b7ced2;padding:4px 0;display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:5px}.detail span+span{text-align:right}#list{margin-top:12px}.note{font-size:13px;color:#536871}footer{margin:20px 0;color:#556b77}.top{color:#066d66;font-weight:bold}.cols{display:grid;grid-template-columns:1.5fr 1fr;gap:24px;align-items:center}.controls{border-bottom:1px solid #d1dce0;padding:4px 0 12px}#query{max-width:340px;flex:1}.mid{font-weight:600;color:#1c505c;font-size:13px}
+@media(max-width:720px){.grid,.cols{grid-template-columns:1fr}.filters{grid-template-columns:1fr 1fr}.filters label:last-child{grid-column:1/-1}.stats{gap:9px}.stats>div{font-size:11.5px}.stats strong{font-size:clamp(20px,6.5vw,28px)}header>div,main{padding:20px 4vw}.cols{gap:8px}.card p,article p{font-size:14px}header p{font-size:15px}.matrix{grid-template-columns:1fr}.bar{font-size:14px}.k{font-size:11px}.filters select{padding:5px 4px;font-size:13px}.flex{gap:6px}.detail{font-size:12px}.detail div{grid-template-columns:1fr 1fr 1fr}#reset{padding:6px 9px}}
+</style></head>
+<body id="top"><header><div>
+<div class="k">LLVMKit　 /　 Pass laboratory　 03</div>
+<h1>The cost of a pass</h1>
+<p>Two dirty passes on 64 functions triggered 8,128 function visits. How much work could the graph owner prove unnecessary?</p>
+<div class="stats"><div><strong>26,688</strong>paired samples</div><div><strong>481</strong>comparisons</div><div><strong>23.1%</strong>median guest steal</div></div>
+<nav><a href="#growth">Scaling</a><a href="#experiments">Changes</a><a href="#memoryPanel">Memory</a><a href="#explorer">All data ↓</a></nav>
+</div></header>
+<main>
+<section class="card" id="growth"><div class="k">01　 /　 Scaling</div>
+<h2>One edit, many rechecks</h2>
+<div class="cols"><div>
+<label>Choose a scaling curve<select id="trend"><option value="pipeline">Simplify + DCE · functions</option><option value="dom">Dominance · forward edges</option><option value="mask">DemandedBits · live rounds</option></select></label>
+<div id="plot"></div><div id="legend" class="legend"></div>
+<small>Median action time. Both axes are logarithmic. Each dot is a measured size. Series can come from independent pairs.</small></div>
+<div id="observation"></div></div>
+</section>
+<section id="experiments"><div class="k">02　 /　 Paired changes</div><h2>Which work can go away?</h2>
+<div class="grid">
+<article><h3>One function at a time</h3><div id="local"></div><p>Only on independent numeric bodies. Each dirty function gets a local verifier visit. Full verification remains at both module boundaries.</p><small>A general replacement must also track dependencies on shared IR.</small></article>
+<article><h3>Reuse argument dominance</h3><div id="edit"></div><p>1,024 separate checked replacements. Same-function arguments already dominate these ordinary adds. All other cases keep the general path.</p><small>Bulk RAUW did not show a reliable gain.</small></article>
+<article><h3>Keep analysis facts current</h3><div id="cache"></div><p>Complete scans, including eight primes. A private occurrence counter can incorporate the exact edit at publication. This is a restricted model.</p><div id="caches" class="note"></div></article>
+<article><h3>Read pages in order</h3><div id="storage"></div><p>After a break in physical order, follow the authoritative links. Repeatedly restarting slices lost 27% under churn.</p><small>48-byte model. No full pass manager. Bars show time relative to linked traversal.</small></article>
+</div></section>
+<section id="memoryPanel"><div class="k">03　 /　 Diagnostic runs</div><h2>Memory and executed work</h2>
+<div class="grid">
+<article><h3>Allocation traffic</h3><select aria-label="Memory workload" id="memory"></select><div id="memchart"></div><div class="note" id="memnote"></div><small>Gross requests include temporary storage. Process peak includes allocator and executable pages. No matched LLVM allocation trace.</small></article>
+<article><h3>Simulated instructions</h3><select id="event" aria-label="Callgrind workload"></select><div id="events"></div><small>Callgrind over the action only. Separate release builds, libc clocks. Hardware counters unavailable. A software model cannot predict scheduling or bandwidth.</small></article>
+</div></section>
+<section class="card" id="explorer"><div class="k">04　 /　 All paired samples</div><h2>Compare a workload</h2>
+<p>Select a row for p95, setup, verification, printing, teardown and session spread. The center line is parity. The point is the paired median. The bar is its 95% interval.</p>
+<div class="controls"><div class="filters">
+<label>Study<select id="group"></select></label>
+<label>Time<select id="clock"><option value="wall">Action · wall</option><option value="cpu">Action · CPU</option><option value="life">Lifetime · wall</option></select></label>
+<label>Worker comparison<select id="trial"></select></label>
+</div><div class="flex"><input type="search" id="query" placeholder="Search e.g. dce, roles, warm" aria-label="Filter by workload"><button id="reset">Show all</button></div>
+<div class="wash" id="description"></div>
+<div id="total" class="mid"></div><small>Right ÷ left · logarithmic scale clipped at 1/100× and 100×. A point to the left favors the right worker. Action times divide repeats, lifetime includes the full batch.</small></div>
+<div id="list"></div></section>
+<section class="card"><h3>What I would carry forward</h3><p>Keep stamped rows as the leading common case. Make readers fast on ordered pages and robust after reuse. Store analysis facts against a private, immutable numbering. Require independent rechecks wherever the owner cannot establish locality.</p><small>Research on 1c80ea14 · Rust 1.96 · LLVM 22.1.4 · EPYC 9V74 · six independent process pairs per cell on two placements. Session and order-block bootstrap, 2,000 replicates. Keep all slow pairs. The controls measure incomplete contracts. See RESULTS.md for exclusions and reproduction details.</small></section>
+<footer><a href="#top" class="top">↑ Return to summary</a>　·　Offline edition</footer></main>
+<script>const D=@@DATA@@;
+@@JS@@</script></body></html>

@@ -2,7 +2,7 @@
 
 Research from [1c80ea14](https://github.com/r3bb1t/llvmkit/commit/1c80ea14). [D1–D18](../architecture.md), the [reader contract](../consumer-review/REVIEW.md), [first](../performance-lab/RESULTS.md) and [second](../dense-lab/RESULTS.md) experiments are prerequisites. Nothing here authorizes a port.
 
-**Start with [the recommendation](RESULTS.md), [offline review](index.html), [executive PDF](summary.pdf) or [reproduction guide](REPLAY.md).** The review runs locally. The HTML source view on GitHub will not render the charts. Extract the archive first. The definitive raw clocks are the gzip and host files in [data](data). No production source, doctrine, CI or M7 changes.
+**Start with [the recommendation](RESULTS.md), [offline review](index.html), [executive PDF](summary.pdf) or [reproduction guide](REPLAY.md).** [Download the compact offline ZIP](offline.zip?raw=1) for the charts, PDF and findings. The complete research package also includes data, evidence and code. To regenerate it, run `python3 report.py archive` from this directory. The review runs locally. The HTML source view on GitHub will not render the charts. Extract the archive first. The definitive raw clocks are the gzip and host files in [data](data). No production source, doctrine, CI or M7 changes.
 
 ## Protocol recorded before timing
 

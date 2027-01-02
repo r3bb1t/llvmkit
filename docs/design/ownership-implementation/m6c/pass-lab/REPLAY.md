@@ -1,6 +1,6 @@
 # Reproduce the pass study
 
-The ZIP is sufficient to read the study and reprocess its paired samples. Compiling the experiments requires a **checkout of the research commit** with this folder in place. The subject code is unchanged from 1c80ea14. Check out a disposable copy for a new run. Some scripts overwrite named evidence files and the overlay builders intentionally refuse an existing destination. No installed pass library or production sources are changed by these scripts.
+The full pass-review.zip archive is sufficient to read the study and reprocess its paired samples. Compiling the experiments requires a **checkout of the research commit** with this folder in place. The subject code is unchanged from 1c80ea14. Check out a disposable copy for a new run. Some scripts overwrite named evidence files and the overlay builders intentionally refuse an existing destination. No installed pass library or production sources are changed by these scripts.
 
 ## Machine and build
 
@@ -67,4 +67,4 @@ Each .host line records session, CPU, binaries and before/after monotonic time, 
 
 The first local verification trial overlapped the answers diagnostic compilation pinned to CPUs 0 and 2. Both the original and a separate repeat without that build are retained. The prefix quiet identifies the latter. It still has neighbors. Do not pool the two.
 
-The report requires Python Playwright and local Chromium for tests and PDF only. The reader needs no server, libraries or network. Open index.html from the extracted archive. Use `sha256sum -c SHA256SUMS` inside the extracted pass-lab directory.
+The compact offline.zip contains the two visuals, RESULTS.md and their checksums. The full archive additionally contains the scripts, raw samples and evidence. All source and raw inputs needed alongside the earlier labs are versioned here. Generate both under a separate destination with `DEST="$P" python3 report.py archive`. The report requires Python Playwright and local Chromium for tests and PDF only. The reader needs no server, libraries or network. Open index.html from the extracted archive. Use `sha256sum -c SHA256SUMS` inside the extracted pass-lab directory.

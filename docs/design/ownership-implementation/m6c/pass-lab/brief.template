@@ -1,0 +1,51 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>LLVMKit · Pass performance decision</title>
+<style>
+@page{size:A4;margin:0}*{box-sizing:border-box}body{margin:0;color:#153547;background:#fff;font:14px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}article{width:210mm;height:296.8mm;break-after:page;padding:13mm 15mm;position:relative}article:last-child{break-after:auto}.tag,footer{font:bold 11px/1.2 system-ui;letter-spacing:1.55px;text-transform:uppercase;color:#08776b}.tag span,footer span{float:right}header{background:#102e3e;color:white;padding:25px 32px;margin:17px 0 23px;border-bottom:5px solid #129f8c;border-radius:4px}h1{font-size:36px;letter-spacing:-1.3px;line-height:1.08;margin:0 0 11px}header p{font-size:16px;margin:0;color:#dcebf0}h2{font-size:21px;letter-spacing:-.55px;margin:20px 0 6px;line-height:1.2}p{margin:5px 0 12px}.numbers,.pair{display:flex;gap:14px}.numbers div,.pair div{flex:1;background:#edf5f4;border-radius:4px;padding:12px 14px;font-size:13px}.numbers b{display:block;color:#07695e;font-size:25px;line-height:1.4}.pair b{color:#006e64}table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{text-align:right;border-bottom:1px solid #d6e0e4;padding:7px 5px}th{background:#e5efee;color:#153f52;font-size:12px}th:first-child,td:first-child{text-align:left}.note,footer{color:#53707d;font-size:12px}.note{margin:9px 0}footer{position:absolute;bottom:11mm;left:15mm;right:15mm;border-top:1px solid #b5c7ce;padding-top:10px;font-size:10px}.bar{display:grid;grid-template-columns:149px 1fr 85px;align-items:center;font-size:13px;margin:8px 0}.bar span{text-align:right}.bar i{display:block;height:11px;background:#148379;border-radius:2px}.alert{padding:10px 16px;border-left:3px solid #b45826;background:#fff5ee;margin:15px 0}ol{padding-left:22px;margin-top:8px}li{margin:7px 0}li::marker{font-weight:bold;color:#0a7d70}
+article:last-child header{padding:21px 27px;margin-bottom:16px}
+article:last-child h2{margin-top:16px}
+article:last-child li{margin:5px 0}
+article:last-child .pair p{margin:4px 0 7px}
+article:last-child .note{font-size:11.5px}
+article:last-child{line-height:1.39}
+</style><body>
+<article>
+<div class="tag">LLVMKit　 /　 Pass laboratory 03 <span>Research　 ·　 1c80ea14</span></div>
+<header><h1>The cost of a pass</h1><p>Keep stamped rows as the leading common case. Fix repeated verification and analysis work before freezing the storage layout.</p></header>
+<div class="numbers"><div><b>26,688</b>paired samples</div><div><b>481</b>comparisons</div><div><b>23.1%</b>median guest steal</div></div>
+<h2>How the current library compares</h2>
+<p>Time in the pass or analysis relative to LLVM 22.1.4. Below 1× favors LLVMKit. Each row uses identical input IR. The supported algorithms and manager obligations differ.</p>
+<table><tr><th>Native workload</th><th>Ratio</th><th>95% interval</th><th>Lifetime</th></tr>
+<tr><td>Function no-op · 32 functions</td><td>0.89×</td><td>0.64 – 1.03</td><td>1.17×</td></tr>
+<tr><td>Compiler shift/XOR · simplify + DCE</td><td>1.17×</td><td>1.05 – 1.36</td><td>1.12×</td></tr>
+<tr><td>MemorySSA build · 64 rounds</td><td>1.80×</td><td>1.62 – 2.09</td><td>1.29×</td></tr>
+<tr><td>Dead chain · 128 adds</td><td>5.02×</td><td>4.79 – 5.34</td><td>1.84×</td></tr>
+<tr><td>DemandedBits · 256 live rounds</td><td>18.40×</td><td>15.60 – 20.22</td><td>3.74×</td></tr>
+<tr><td>Dirty pipeline · 16 functions</td><td>22.49×</td><td>18.48 – 29.82</td><td>4.50×</td></tr>
+<tr><td>Dominance · 512 forward edges</td><td>87.47×</td><td>67.39 – 93.97</td><td>12.36×</td></tr></table>
+<h2>The dominant cost is repeated work</h2>
+<p>At 64 independent functions, two changing passes triggered <b>127 full checks, 8,128 function visits and 8,192 tree builds</b>. Verification used about 93% of instrumented elapsed time. The number of visits grew quadratically.</p>
+<div class="bar">Combined overlay<i style="width:100%;background:#a95329"></i><span>21.63 ms</span></div>
+<div class="bar">Plus local checks<i style="width:5.48%"></i><span>1.18 ms</span></div>
+<p class="note">Same LLVMKit graph. Both copies use parent intervals and DCE scratch. The second verifies each changed function and still verifies the whole module at entry and exit. Paired ratio 0.0528 [0.0447, 0.0613].</p>
+<div class="alert"><b>Closed inputs only.</b> At 512 functions the local experiment still took 8.01× LLVM. Shared symbols, metadata and remote uses require dependency evidence or a full independent check.</div>
+<p class="note">Native Rust uses opt-level 3, fat LTO and one codegen unit. LLVM has a native LTO driver and release libraries. The archive also covers standard release and a separate native LLVMCore comparison.</p>
+<footer>LLVMKit　 /　 Analysis and transformation <span>01　 /　 02</span></footer></article>
+<article>
+<div class="tag">LLVMKit　 /　 Architecture <span>Experiments and limits</span></div>
+<header><h1>Reuse evidence while it is valid</h1><p>Measure every graph visit, every refreshed analysis and every checked edit. Keep the independent verifier and all ownership guarantees.</p></header>
+<div class="pair"><div><b>Dominators</b><p>On 512 edges, immediate parents and intervals used 10% of current action time. Still 9.34× LLVM.</p>1,024-edge gross requests<br><b>35.67 MB → 0.96 MB</b></div><div><b>Repeated operand edits</b><p>For a same-function argument on an ordinary add, a new tree per replacement is redundant.</p>1,024 checked replacements<br><b>100.40 ms → 1.12 ms</b></div></div>
+<h2>Reader cost depends on edit history</h2>
+<p>48-byte stamped rows, 65,536 instructions. Each row compares a checked sequential reader with ordinary page links. Stop predicting adjacency after the first broken link.</p>
+<table><tr><th>Restricted model</th><th>Restart slices</th><th>Adaptive</th><th>Adaptive 95%</th></tr>
+<tr><td>Opcode scan</td><td>0.189×</td><td>0.215×</td><td>0.169 – 0.261</td></tr>
+<tr><td>Named operands</td><td>0.272×</td><td>0.309×</td><td>0.264 – 0.367</td></tr>
+<tr><td>Alternate retirement and reuse</td><td>1.275×</td><td>0.997×</td><td>0.901 – 1.170</td></tr></table>
+<h2>Can precise invalidation beat LLVM?</h2>
+<p>Eight independent bodies, 63 edits. Full use-count computations fell from <b>512 to 71 to 8</b> with local invalidation and then exact maintenance. Against LLVM maintaining the same delta, the model lost at 512 adds per body (1.89×) and won at 4,096 (0.63×). The algorithm is available to both. A general pass advantage remains unproven.</p>
+<h2>Recommended implementation sequence</h2>
+<ol><li>Require independent recomputation, execution, use order and recovery tests first. Keep exact identities, owner checks and lossless storage growth.</li>
+<li>Test adaptive stamped storage together with borrowed classified visits, dense local numbering and scratch reused within one read.</li>
+<li>Derive affected checks and cache dependencies from structural edits. Reject stale entries even when the pass incorrectly reports preservation.</li>
+<li>Test complete pipelines, allocator traffic, peak memory, p95 and full lifetime. Require a second host before claiming leadership.</li></ol>
+<p class="note">Six process pairs per cell on two placements, alternating randomized order. Paired median ratios and 2,000 hierarchical bootstrap replicates. No outlier removal. Rust 1.96 on an EPYC 9V74 guest. Limited compiler input and incomplete pass coverage. No general D18 or performance certification. Open index.html for all estimates and RESULTS.md for methods and exclusions.</p>
+<footer>Research only　 /　 Production paused <span>02　 /　 02</span></footer></article></body></html>
