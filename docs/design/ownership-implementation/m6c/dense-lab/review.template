@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How much speed survives? • LLVMKit engineering lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;background:#f4f3ee;color:#192f3e;font:16px/1.53 system-ui,sans-serif}
+main,header,footer{max-width:1070px;margin:auto;padding:20px clamp(13px,3vw,34px)}
+header{background:#102b3c;color:#f8f6f0;padding-block:38px;border-bottom:5px solid #23b9a2}header p{max-width:700px;color:#d4e4e6}
+h1,h2,h3,p{margin:0 0 .72em}h1{font-size:clamp(35px,6vw,65px);line-height:1.04;letter-spacing:-.05em;max-width:740px}
+h2{font-size:clamp(24px,4vw,36px);line-height:1.1;letter-spacing:-.04em}
+h3{font-size:18px}.tag,small,label{display:block;font:600 12px/1.45 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.07em;color:#44616e}
+.tag{color:#61e5ce;margin-bottom:16px}nav{display:flex;flex-wrap:wrap;gap:14px}a{color:inherit;text-underline-offset:4px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:7px;margin:20px 0}
+.stats div{border-top:1px solid #618393;padding:10px 0;font-size:13px;color:#cbe1e6}.stats b{font-size:28px;display:block;color:white}
+section{margin-bottom:20px;padding:clamp(13px,3vw,28px);border:1px solid #d5dad9;border-radius:12px;background:white}
+small{margin-bottom:12px;color:#00685e}.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:15px 0}
+label{flex:1 1 124px;min-width:0}select,button{width:100%;margin-top:5px;min-height:44px;background:white;font:16px system-ui;color:inherit;border:1px solid #97adae;border-radius:6px;padding:6px;max-width:100%}
+button{cursor:pointer}button:focus,select:focus{outline:3px solid #f9ad54}
+.row{border-top:1px solid #dce5e4;padding:11px 0;display:grid;grid-template-columns:minmax(122px,185px) 1fr;gap:10px;align-items:center}
+.row strong{font-size:14px}i{font-style:normal;color:#4f6571;font-size:13px;display:block;overflow-wrap:anywhere}
+.track{background:#eef1f1;height:11px;border-radius:2px;position:relative;margin:3px 0}.fill{height:100%;border-radius:2px;background:#068679}
+.ref{background:#8094a6}.hot{background:#c0562a}.key{display:inline-block;width:10px;height:10px;background:#068679;margin-right:5px}
+.key.ref{background:#8094a6}.pair{display:flex;justify-content:space-between;font-size:13px;gap:6px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.note{padding:14px;background:#f3f6f4;border-left:3px solid #068679;font-size:14px;margin:14px 0 0}
+.item{background:#f7f9f8;padding:12px;border-radius:6px;margin:10px 0;overflow-wrap:anywhere}.item b{font-variant-numeric:tabular-nums}
+summary{cursor:pointer;padding:7px 0}#list{max-height:690px;overflow:auto}#list details{border-top:1px solid #dfe5e5}
+#list .bar{position:relative;background:#d7dfdf;height:2px;margin:13px 0 9px}.bar div{position:absolute;height:5px;top:-2px;background:#077974}
+.bar b{position:absolute;top:-5px;height:12px;width:3px;background:#13354d}.bar .parity{background:#ce571e;width:1px;top:-7px;height:16px}
+#counts{padding-bottom:10px}code{overflow-wrap:anywhere}footer{font-size:14px}svg{display:block;width:100%;overflow:visible}
+@media(max-width:570px){.row{grid-template-columns:1fr;gap:4px}.row strong{display:flex;gap:7px;flex-wrap:wrap;justify-content:space-between}header{padding-top:23px}
+main{padding:10px}body{font-size:15px}.item{padding:9px}#list{max-height:620px}}
+</style>
+<header><div class="tag">LLVMKit / M6C &nbsp;·&nbsp; Engineering report 02</div><h1>How much speed survives integration?</h1>
+<p>One controlled graph adds responsibilities. A second experiment changes the existing crate. Only the latter carries LLVMKit’s existing implementation.</p>
+<div id="stats" class="stats"></div><nav><a href="#stage">Integration</a><a href="#scale">Growth</a><a href="#store">Memory</a><a href="#explore">All pairs</a></nav></header>
+<main>
+<section id="stage"><small>01 / model A · 4,096 attempts</small><h2>The cost of adding responsibilities</h2>
+<p>Each row is a direct, randomized comparison. Read the two bars together. Separate runs have different baselines, so their differences cannot be added.</p>
+<div class="controls"><label>Operands<select id="op"><option value="high">High fan-out</option><option value="bounded">Bounded</option><option value="repeat">Repeated</option></select></label><label>Metric<select id="unit"><option value="wall">Emit · wall</option><option value="cpu">Emit · CPU</option><option value="total">Total · wall</option><option value="totalcpu">Total · CPU</option></select></label></div>
+<i><span class="key ref"></span>Reference &nbsp; <span class="key"></span>Candidate &nbsp; · &nbsp; median ns/attempt · paired 95% interval</i>
+<div id="ladder"></div>
+<div class="note">The restricted graph already has checked publication, a folder, immediate reverse links and owner checks. Slot replaces the directory with a birth serial. The mixed prototype is still missing general CFG, symbol and verifier coverage.</div></section>
+<section><small>02 / real crate B · 4,096 high fan-out</small><h2>The gap to LLVM remains</h2>
+<div id="crate"></div>
+<p class="note">In the tiled copy, payloads have permanent addresses and ordinary uses can form intervals. The original APIs, general payloads, verification and typed publication machinery still run.</p></section>
+<section id="scale"><small>03 / native growth</small><h2>Three more adds can change the allocation</h2><p>Two parameters and the return share the array. Compare adjacent counts below each power of two. The last three adds cross the capacity threshold during emission.</p><div id="curve"></div><div class="controls"><label>Exact count<select id="capacity"></select></label></div><div id="cliff"></div>
+<p class="note">The first paged variant still grows its separate directory. The 48-byte paged slot variant removes that second growth event. At one million the sample has only twelve pairs.</p></section>
+<section id="store"><small>04 / instrumented workers</small><h2>Where memory goes</h2>
+<div class="controls"><label>Graph size<select id="amount"><option>4096</option><option selected>100000</option><option>262144</option></select></label><label>Measure<select id="cost"><option value="live">Private live B/add</option><option value="peak">Peak change B/add</option><option value="net">Net requests B/add</option><option value="alloc">Allocations</option><option value="retained">After drop B/add</option></select></label></div>
+<div id="storage"></div><i>Median of three independent probes. Private dirty and RSS high-water changes are process measurements. Net requests include slack. No upstream allocator count from Rust instrumentation. Peak includes independent audit and printing.</i></section>
+<section><small>05 / deterministic profiles</small><h2>Work per add</h2>
+<div class="controls"><label>Simulated event<select id="event"><option value="Ir">Instructions</option><option value="Dr">Reads</option><option value="Dw">Writes</option><option value="Bc">Branches</option><option value="Bcm">Mispredictions</option><option value="D1mw">D1 write misses</option></select></label></div>
+<div id="prof"></div><i>Callgrind release configuration. These are simulated events. Counts do not predict native elapsed time by themselves.</i></section>
+<section id="explore"><small>06 / evidence browser</small><h2>Explore all comparisons</h2>
+<p>Below 1× favors the candidate. A short line marks the bootstrap interval. Open a row for phase times, percentiles and session spread. Both clocks are available.</p>
+<div class="controls" id="filters"></div><button id="reset">Reset filters</button><div id="counts"></div><div id="list"></div></section>
+<section><small>07 / how to read this</small><h2>What would change the decision?</h2>
+<p>Port a single representative slice with all invariants, then repeat against both LLVM builds. Require every lost guarantee to block acceptance, regardless of speed.</p>
+<p>Six fresh process sessions rotate between two placements. Intervals resample sessions and consecutive balanced order cycles. Ratios use the median of paired ratios. Clock noise and guest steal remain in the data. Repeated blocks inside one session are correlated.</p>
+<p>Step measures an entire seven-step trace. Middle measures one deletion. Prune deletes half the inputs. Other amounts are per requested source operation or loop iteration. Different audit and printer implementations make whole-life model ratios diagnostic.</p>
+<i>Research, no production changes. Read RESULTS.md, REPLAY.md and UPSTREAM.md in the archive for provenance, limitations and the full plan.</i></section>
+</main><footer>LLVMKit · Research only · No network required</footer>
+<script id="facts" type="application/json">@@JSON@@</script>
+<script>@@JS@@</script></html>

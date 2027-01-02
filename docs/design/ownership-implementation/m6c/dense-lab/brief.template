@@ -1,0 +1,50 @@
+<!doctype html><meta charset="utf-8"><title>LLVMKit · Dense publication | Executive review</title>
+<style>@page{size:A4;margin:0}*{box-sizing:border-box}body{margin:0;color:#153247;font:10.3pt/1.39 system-ui,sans-serif}
+article{width:210mm;height:296mm;padding:16mm 17mm;position:relative;page-break-after:always}article:last-child{page-break-after:avoid}
+h1{font-size:29pt;line-height:1.04;letter-spacing:-.04em;margin:8mm 0 4mm}h2{font-size:15pt;margin:5mm 0 2mm;letter-spacing:-.025em}
+p{margin:2.5mm 0}header,footer{font:bold 9pt monospace;letter-spacing:.1em;color:#08705e}footer{position:absolute;bottom:13mm;left:17mm;right:17mm;padding-top:3mm;border-top:1px solid #bbd0d5}
+b{color:#006958}span{float:right}section{padding:4mm 5mm;background:#e6f4f1;border-left:3px solid #0a8675;margin:5mm 0}
+.grid{display:grid;grid-template-columns:37mm 1fr 22mm 31mm;align-items:center;gap:3mm;margin:3mm auto;font-size:10pt}
+.bar{background:#087e70;height:3mm}.warn{background:#bf562a}.ref{background:#587689}small{display:block;color:#4b6170;font-size:9pt}
+table{width:100%;border-collapse:collapse;font-size:10pt}td,th{padding:2mm;text-align:right;border-bottom:1px solid #d5e0e4}td:first-child,th:first-child{text-align:left}
+th{background:#153247;color:white}li{margin:2mm 0}ol{padding-left:6mm}</style>
+<article><header>LLVMKIT &nbsp; / &nbsp; M6C <span>PERFORMANCE LAB 02</span></header>
+<h1>The 48-byte model beats LLVM.<br>The real crate still trails.</h1>
+<p>Keep the semantic architecture. Test stamped instruction slots with direct reverse links in one complete compiler path before committing to a storage rewrite.</p>
+<h2>High fan-out · 4,096 adds</h2>
+<small>Median wall ns/add. Each ratio uses a paired LLVM reference in the same cohort.</small>
+<div class="grid"><strong>Worker</strong><strong>Less is faster</strong><strong>ns/add</strong><strong>Paired ratio</strong>
+Original dense<div class="bar" style="width:2.6%"></div>6.11<b>0.16×</b>
+Stamped model<div class="bar" style="width:6.4%"></div>15.05<b>0.385×</b>
+LLVM reference<div class="bar ref" style="width:15%"></div>35.23<strong>1.00×</strong>
+Tiled crate<div class="bar warn" style="width:56.8%"></div>133.34<strong>3.27×</strong>
+Indexed crate<div class="bar warn" style="width:57.6%"></div>135.29<strong>3.74×</strong>
+Production<div class="bar warn" style="width:100%"></div>234.69<strong>5.91×</strong></div>
+<small>Confirmation against rebuilt native LLVMCore measured 14.91 vs 27.27 ns/add. The model ratio was 0.503× [0.487, 0.540]. It cannot establish a full-library win.</small>
+<section><b>About 35% of the earlier 5.24 ns throughput survives</b> in the extended model. It exercises exact integer relationships, immediate links, retained identities, row reuse and interruption. Complete CFG, metadata, callbacks, module publication and independent verification still need a combined implementation.</section>
+<h2>Live memory at 100,000 adds</h2>
+<table><tr><th>Bytes per add</th><th>Original</th><th>Indexed</th><th>Tiled</th><th>LLVM</th><th>Stamped</th></tr>
+<tr><td>Live private</td><td>619</td><td>402</td><td>297</td><td>146</td><td>49</td></tr>
+<tr><td>Peak change</td><td>756</td><td>508</td><td>404</td><td>268</td><td>117</td></tr></table>
+<small>Independent process probes, three samples each. Includes resident allocator behavior. Peak includes auditing and printing. Reference is LLVM 22.1.4.</small>
+<footer>RESEARCH ONLY <span>01 / 02</span></footer></article>
+<article><header>LLVMKIT &nbsp; / &nbsp; M6C <span>DECISION BRIEF</span></header>
+<h1>Keep direct occurrence links.<br>Reject delayed expansion.</h1>
+<p>Consecutive-user intervals look compact until one deletion materializes thousands of entries. At 32,768 users a single middle erase in the tiled crate took 1.38 ms. The release LLVM reference took 4.49 µs. The paired median ratio was 359×.</p>
+<section><b>Tested alternative</b> &nbsp; Direct links in the stamped model handle arbitrary positions in the two-input chain. Alternating deletion cost 13.63 ns per erase vs 35.81 ns for native LLVM. Full replacement and metadata maintenance remain outside that result.</section>
+<h2>What worked and what still costs time</h2>
+<table><tr><th>Experiment</th><th>Paired effect</th><th>Reference</th></tr>
+<tr><td>Paged slots, one million adds</td><td>0.74×</td><td>LLVM native</td></tr>
+<tr><td>Fixed typed Add operands</td><td>0.16×</td><td>Tiled snapshots</td></tr>
+<tr><td>Sparse constant folding</td><td>0.97×</td><td>LLVM native</td></tr>
+<tr><td>Real nested GEP chain</td><td>7.21×</td><td>LLVM native</td></tr>
+<tr><td>Real direct calls</td><td>8.17×</td><td>LLVM native</td></tr>
+<tr><td>Real indirect calls</td><td>16.04×</td><td>LLVM release</td></tr></table>
+<h2>Recommended authorization</h2>
+<ol><li>Keep the stamped layout private. Preserve lossless widening, precise identity, typed positions and independent verification.</li>
+<li>Test a shared global, typed memory, call, branch, PHI, folding and deletion in the same authoritative store. Gate on D1–D18 before any migration.</li>
+<li>Reject a throughput win if end-to-end time, peak memory, tiny sessions, edit latency or downstream build costs regress beyond their gates.</li></ol>
+<h2>How confident are these numbers?</h2>
+<p>36,516 pairs across 479 cells and two CPU placements. Median guest steal was 18.8%. Balanced order, six fresh process sessions per file and bootstrap intervals expose uncertainty. Hardware performance counters were unavailable.</p>
+<small>See index.html for interactive cohorts, RESULTS.md for caveats and REPLAY.md for commands. These measurements do not certify a panic-free production implementation.</small>
+<footer>EPYC 9V74 &nbsp; / &nbsp; RUST 1.96 &nbsp; / &nbsp; LLVM 22.1.4 <span>02 / 02</span></footer></article>

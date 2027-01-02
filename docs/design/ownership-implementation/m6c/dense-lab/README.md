@@ -2,6 +2,14 @@
 
 Starting tree [9a66f315](https://github.com/r3bb1t/llvmkit/commit/9a66f315), [accepted constraints](../architecture.md), [consumer review](../consumer-review/REVIEW.md) and [first lab](../performance-lab/README.md). Nothing here changes production or approves a port.
 
+## Final evidence index
+
+**[Findings](RESULTS.md)** · **[Architecture, missing proofs and gates](DECISION.md)** · [Rebuild and audit](REPLAY.md) · [D11 provenance](UPSTREAM.md) · [Executive PDF](summary.pdf) · [Offline package](dense-review.zip)
+
+Download the ZIP and open `index.html` locally. GitHub raw HTML may display source on a phone. The dashboard includes an interactive stage comparison, growth points, memory and event profiles, and a filterable browser for all 479 comparisons, including unfavorable outcomes. Each row expands to show both clocks through the metric selector, phase medians, tails, placement and paired intervals.
+
+These milestones are chronological. For the final state use the links above. The old lab remains unchanged.
+
 ## Protocol frozen before measurement
 
 * A extends the small graph. Measure layout separately from semantics and charge for the actual responsibilities present. An omitted feature is an open cost. Include the old restricted build in the same process protocol.
@@ -53,3 +61,9 @@ The directory variant is much slower than direct slots. Restoring order links un
 [Replay](REPLAY.md) · [sparse, negative and hot constants plus per-step allocations](evidence/outliers.txt) · [100k loop and million-step application](evidence/sustain.txt) · [C++ and real Rust indirect calls and deletion](evidence/editcheck.txt) · [direct unlink controls](evidence/unlink.txt) · [checked-base and forced specialization](evidence/special.txt) · [compile costs](evidence/build.jsonl) · [rust-analyzer](evidence/latency.txt).
 
 The 479-cell cumulative index covers 36,516 pairs in 510 session groups. All 85 raw files are covered by `python3 audit_data.py`. The interval representation fails the middle edit screen. The explicit local occurrence candidate avoids this expansion. Full conclusions follow after cross-checking the graphs.
+
+## Final independent assessment
+
+The later deletion probes use matched upstream and Rust edit phases. When erasing alternate rows from a 32,768-add function, directly linked occurrences avoid the measured interval expansion. [Specialization](evidence/special.txt) retains failed attempts to reduce checked arithmetic and force inlining. A smaller source-level check count does not guarantee faster machine code. A full, semantically conformant implementation has yet to be demonstrated. Start with the one-slice gate in [DECISION.md](DECISION.md).
+
+The final [summary](evidence/summary.json), [noise analysis](evidence/noise.json), [clock samples](data), [visual source](review.js) and [audit](audit_data.py) correspond to the same 36,516 pairs. No published doctrine, production, M7 or CI change.
